@@ -48,8 +48,8 @@ describe("member more screen", () => {
     expect(html).toContain("Notifications");
     expect(html).toContain("Declarations");
     expect(html).toContain("Statements");
-    expect(html).toContain("Payment Proofs");
     expect(html).toContain("Reports");
+    expect(html).toContain("Settings");
     expect(html).toContain("Log out");
     expect(html).toContain("Sign out from this device");
     expect(html).toContain("lucide-chevron-right");

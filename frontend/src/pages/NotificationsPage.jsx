@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Bell, FileBarChart, RefreshCw, Wifi, WifiOff } from "lucide-react";
+import { ArrowLeft, Bell, FileBarChart, RefreshCw } from "lucide-react";
 import { api } from "../api/client.js";
-import { Alert, Badge, Button, Card, EmptyState, MobileBottomNav, Skeleton } from "../components/ui/index.jsx";
+import { Alert, Badge, Button, EmptyState, MobileBottomNav, Skeleton } from "../components/ui/index.jsx";
 import { useNotificationUnread } from "../contexts/NotificationUnreadContext.jsx";
 import { Page } from "../layouts/AppLayouts.jsx";
 import { memberMobileNavItems } from "./member/memberMobileNav.js";
@@ -92,6 +92,7 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
   const [localEvents, setLocalEvents] = useState(initialEvents || []);
   const [localLoading, setLocalLoading] = useState(initialEvents === null && !useSharedTracker);
   const [localError, setLocalError] = useState("");
+  const [filter, setFilter] = useState("all");
   const { markAllRead, markRead } = shared;
   const events = useSharedTracker ? shared.events : localEvents;
   const loading = useSharedTracker ? shared.loading : localLoading;
@@ -120,6 +121,19 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
   }, [initialEvents, useSharedTracker]);
 
   const view = useMemo(() => notificationsViewModel(events), [events]);
+  const filteredEvents = useMemo(() => events.filter((event) => {
+    if (filter === "declarations") return String(event.type || "").startsWith("DECLARATION");
+    if (filter === "loans") return String(event.type || "").startsWith("LOAN");
+    if (filter === "financial") return /PENALTY|COMMON_INTEREST|MONTHLY_CLOSING/.test(String(event.type || ""));
+    return true;
+  }), [events, filter]);
+  const groupedEvents = useMemo(() => filteredEvents.reduce((groups, event) => {
+    const date = event.createdAt ? new Date(event.createdAt) : new Date();
+    const key = Number.isNaN(date.getTime()) ? "Recent" : date.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+    if (!groups[key]) groups[key] = [];
+    groups[key].push(event);
+    return groups;
+  }, {}), [filteredEvents]);
   const openReports = () => setPage?.(role === "MEMBER" ? "my-reports" : "reports");
   async function markEventRead(event) {
     if (!event?.id || event.readAt) return;
@@ -185,15 +199,16 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
             <p>Declarations, loans, penalties, common interest, and monthly closings in one transparent feed.</p>
           </div>
         </section>
-        <div className="metrics notifications-metrics">
-          <Card title="All Events" value={view.total} note="Recent activity" icon={Bell} />
-          <Card title="Declarations" value={view.declarationCount} note="Submitted or approved" icon={connected ? Wifi : WifiOff} tone="green" />
-          <Card title="Loans" value={view.loanCount} note="Requests and disbursements" icon={FileBarChart} tone="blue" />
-          <Card title="Financial Posts" value={view.financialCount} note="Penalties, CI, closing" icon={Bell} tone="amber" />
+        <div className="notifications-filter-bar" role="group" aria-label="Filter notifications">
+          {[
+            ["all", `All ${view.total}`],
+            ["declarations", `Declarations ${view.declarationCount}`],
+            ["loans", `Loans ${view.loanCount}`],
+            ["financial", `Financial ${view.financialCount}`],
+          ].map(([id, label]) => (
+            <button key={id} type="button" className={filter === id ? "active" : ""} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>
+          ))}
         </div>
-        {/* <div className="admin-mobile-action-row notifications-mobile-actions mobile-only" aria-label="Notification quick actions">
-          <Button type="button" variant="secondary" icon={FileBarChart} onClick={openReports}>Reports</Button>
-        </div> */}
         <section className="panel">
           <div className="panel-head notifications-panel-head">
             <h2>Recent Notifications</h2>
@@ -202,12 +217,17 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
               <Button type="button" size="sm" variant="secondary" onClick={markVisibleRead} disabled={!events.some((event) => !event.readAt)}>Mark all read</Button>
             </div>
           </div>
-          {loading ? <Skeleton lines={8} /> : events.length ? (
+          {loading ? <Skeleton lines={8} /> : filteredEvents.length ? (
             <div className="notification-list">
-              {events.map((event) => <NotificationCard key={event.id} event={event} onOpenTarget={openTarget} onMarkRead={markEventRead} />)}
+              {Object.entries(groupedEvents).map(([date, dateEvents]) => (
+                <section className="notification-date-group" key={date} aria-labelledby={`notifications-${date.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`}>
+                  <h3 className="notification-date-heading" id={`notifications-${date.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`}>{date}</h3>
+                  {dateEvents.map((event) => <NotificationCard key={event.id} event={event} onOpenTarget={openTarget} onMarkRead={markEventRead} />)}
+                </section>
+              ))}
             </div>
           ) : (
-            <EmptyState title="No notifications yet" message="Submitted declarations and financial actions will appear here in real time." />
+            <EmptyState title="No matching notifications" message="Try another category or wait for new group activity." />
           )}
         </section>
       </Page>

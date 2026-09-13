@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { api } from "../api/client.js";
 import { BrandMark } from "../components/BrandMark.jsx";
-import { Badge, IconButton, Select } from "../components/ui/index.jsx";
+import { Badge, IconButton, MobileBottomNav as SharedMobileBottomNav, Select } from "../components/ui/index.jsx";
 import { useNotificationUnread } from "../contexts/NotificationUnreadContext.jsx";
 import "../styles/layouts.css";
 
@@ -137,7 +137,7 @@ function Sidebar({ nav, page, setPage, open, setOpen, user }) {
   );
 }
 
-function MobileBottomNav({ nav, page, setPage, user }) {
+function PortalMobileBottomNav({ nav, page, setPage, user }) {
   const priorityIds = user.role === "MEMBER"
     ? ["member-dashboard", "my-declaration", "my-savings", "my-loans", "my-reports"]
     : ["dashboard", "members", "declarations", "loans", "reports"];
@@ -145,27 +145,12 @@ function MobileBottomNav({ nav, page, setPage, user }) {
     .map((id) => nav.find(([navId]) => navId === id))
     .filter(Boolean);
 
-  return (
-    <nav className="mobile-bottom-nav fixed bottom-[max(10px,env(safe-area-inset-bottom))] left-1/2 z-[9] hidden w-[min(452px,calc(100vw-20px))] -translate-x-1/2 grid-cols-5 gap-1 rounded-mobile border border-mist bg-cream/95 p-1.5 shadow-lift backdrop-blur md:hidden" aria-label={`${user.role === "MEMBER" ? "Member" : "Admin"} quick navigation`}>
-      {items.map(([id, label, Icon]) => (
-        <button
-          key={id}
-          type="button"
-          className={cx(
-            "grid min-h-[52px] min-w-0 place-items-center gap-1 rounded-[16px] border-0 bg-transparent text-[10px] font-black text-charcoal",
-            page === id && "active bg-cream text-emerald shadow-[inset_0_-3px_0_#D9A227]"
-          )}
-          aria-current={page === id ? "page" : undefined}
-          onClick={() => setPage(id)}
-        >
-          <span className="mobile-nav-icon-wrap relative inline-grid min-h-[22px] min-w-[22px] place-items-center overflow-visible">
-            <Icon size={18} aria-hidden="true" />
-          </span>
-          <span className="mobile-nav-label max-w-full overflow-hidden text-ellipsis whitespace-nowrap">{label.replace("My ", "").replace("Monthly ", "")}</span>
-        </button>
-      ))}
-    </nav>
-  );
+  return <SharedMobileBottomNav
+    active={page}
+    items={items.map(([id, label, icon]) => ({ id, label: label.replace("My ", "").replace("Monthly ", ""), icon }))}
+    onChange={setPage}
+    label={`${user.role === "MEMBER" ? "Member" : "Admin"} quick navigation`}
+  />;
 }
 
 function Topbar({ user, page, setPage, onLogout }) {
@@ -275,7 +260,7 @@ export function AppLayout({ user, page, setPage, onLogout, children }) {
         <Topbar user={user} page={page} setPage={setPage} onLogout={onLogout} />
         {open && <button className="overlay" aria-label="Close navigation" onClick={() => setOpen(false)}><X aria-hidden="true" /></button>}
         <main id="main-content" className="content px-6 py-6" tabIndex="-1">{children}</main>
-        {user.role !== "MEMBER" ? <MobileBottomNav nav={nav} page={page} setPage={setPage} user={user} /> : null}
+        {user.role !== "MEMBER" ? <PortalMobileBottomNav nav={nav} page={page} setPage={setPage} user={user} /> : null}
       </div>
     </div>
   );
@@ -287,7 +272,7 @@ export function Page({ title, actions, children, className = "" }) {
   return (
     <section className={className || undefined} aria-labelledby={titleId}>
       <div className="page-head mb-5 flex min-w-0 items-center justify-between gap-4 border-l-4 border-emerald pl-3.5">
-        <h1 id={titleId} className="text-2xl font-extrabold leading-tight text-charcoal">{title}</h1>
+        <h1 id={titleId} className="text-[26px] font-bold leading-tight text-charcoal">{title}</h1>
         {renderedActions ? <div className="button-row flex flex-wrap items-center gap-2.5" aria-label={`${title} actions`}>{renderedActions}</div> : null}
       </div>
       {children}

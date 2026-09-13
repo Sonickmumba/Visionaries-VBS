@@ -9,7 +9,6 @@ import {
   PiggyBank,
   Scale,
   Send,
-  Users,
 } from "lucide-react";
 import { api } from "../../api/client.js";
 import { BrandMark } from "../../components/BrandMark.jsx";
@@ -328,26 +327,8 @@ export function AdminDashboardPage({ setPage, dashboardApi = api, initialData = 
           <DashboardHero view={view} setPage={setPage} />
           <QuickActions actions={view.quickActions} setPage={setPage} />
 
-          <section className="dashboard-context mb-5 grid gap-3 lg:grid-cols-3">
-            <div className="grid grid-cols-[auto_1fr] items-center gap-x-2.5 rounded-app border border-mist bg-cream p-3 shadow-soft">
-              <CalendarDays size={18} aria-hidden="true" />
-              <span className="text-xs font-black uppercase text-charcoal/75">Active Cycle</span>
-              <strong className="font-extrabold text-charcoal">{view.cycleName}</strong>
-            </div>
-            <div className="grid grid-cols-[auto_1fr] items-center gap-x-2.5 rounded-app border border-mist bg-cream p-3 shadow-soft">
-              <CheckCircle2 size={18} aria-hidden="true" />
-              <span className="text-xs font-black uppercase text-charcoal/75">Current Month</span>
-              <strong className="font-extrabold text-charcoal">{view.monthLabel}</strong>
-            </div>
-            <div className="grid grid-cols-[auto_1fr] items-center gap-x-2.5 rounded-app border border-mist bg-cream p-3 shadow-soft">
-              <Users size={18} aria-hidden="true" />
-              <span className="text-xs font-black uppercase text-charcoal/75">Declaration Status</span>
-              <strong className="font-extrabold text-charcoal">{view.declarations.awaiting_review || 0} awaiting review</strong>
-            </div>
-          </section>
-
-          <div className="metrics dashboard-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {view.cards.map((card) => (
+          <div className="metrics dashboard-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4" aria-label="Key cycle metrics">
+            {view.cards.filter((card) => ["Savings Collected", "Loans Outstanding", "Declarations Approved", "Unpaid Penalties"].includes(card.title)).map((card) => (
               <button className="dashboard-card block border-0 bg-transparent p-0 text-left" type="button" key={card.title} onClick={() => setPage?.(card.page)}>
                 <Card {...card} />
               </button>

@@ -131,3 +131,15 @@ export async function acceptInvitationToken(client, { token, passwordHash }) {
   );
   return updated.rows[0];
 }
+
+export async function resetPasswordWithToken(client, token, passwordHash) {
+  const record = await consumeToken(client, { token, tokenType: "PASSWORD_RESET" });
+  if (!record.is_active || !record.email_verified_at) throw badRequest("Invalid reset link");
+  const params = [record.user_id];
+  await client.query("UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1",
+    [record.user_id, passwordHash]);
+  await client.query(`UPDATE auth_email_tokens SET used_at = now()
+    WHERE user_id = $1 AND token_type = 'PASSWORD_RESET' AND used_at IS NULL`, params);
+  await client.query(`DELETE FROM user_sessions WHERE sess #>> '{passport,user}' = $1
+    OR sess #>> '{pendingAdminMfa,userId}' = $1`, params);
+}

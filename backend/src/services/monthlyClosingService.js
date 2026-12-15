@@ -38,15 +38,7 @@ function normalizeSums(row = {}) {
   };
 }
 
-export async function getClosingLedgerSums(client, { cycleId, cycleMemberId, cycleMonthId, scope }) {
-  const monthOperator = scope === "previous" ? "<" : "=";
-  const runQuery = typeof client === "function" ? client : client.query.bind(client);
-  const result = await runQuery(
-    `WITH selected_month AS (
-       SELECT month_number FROM cycle_months WHERE id = $3
-     )
-     SELECT
-       COALESCE(SUM(CASE WHEN lt.transaction_type = 'SAVINGS_DEPOSIT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS savings_deposit,
+const aggregateColumns = `COALESCE(SUM(CASE WHEN lt.transaction_type = 'SAVINGS_DEPOSIT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS savings_deposit,
        COALESCE(SUM(CASE WHEN lt.transaction_type = 'SAVINGS_INTEREST' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS savings_interest,
        COALESCE(SUM(CASE WHEN lt.transaction_type IN ('LOAN_DISBURSEMENT','LOAN_TOP_UP','CONVERTED_PENALTY_LOAN') AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS new_loan,
        COALESCE(SUM(CASE WHEN lt.transaction_type = 'LOAN_DISBURSEMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS original_loan,
@@ -59,7 +51,43 @@ export async function getClosingLedgerSums(client, { cycleId, cycleMemberId, cyc
        COALESCE(SUM(CASE WHEN lt.transaction_type = 'COMMON_INTEREST_PAYMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS common_interest_paid,
        COALESCE(SUM(CASE WHEN lt.transaction_type = 'PENALTY_ASSESSMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS penalties_assessed,
        COALESCE(SUM(CASE WHEN lt.transaction_type = 'PENALTY_PAYMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS penalties_paid,
-       COALESCE(SUM(CASE WHEN lt.transaction_type = 'CONVERTED_PENALTY_LOAN' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS penalties_converted
+       COALESCE(SUM(CASE WHEN lt.transaction_type = 'CONVERTED_PENALTY_LOAN' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS penalties_converted`;
+
+// One indexed scan separates opening history and current activity for all members.
+export async function closingBalances(client, { cycleId, cycleMonthId }) {
+  const query = typeof client === "function" ? client : client.query.bind(client);
+  const { rows } = await query(
+    `SELECT lt.cycle_member_id, cm.month_number = chosen.month_number AS current_month,
+       ${aggregateColumns}
+     FROM ledger_transactions lt
+     JOIN cycle_months cm ON cm.id = lt.cycle_month_id
+     JOIN cycle_months chosen ON chosen.id = $2 AND chosen.cycle_id = lt.cycle_id
+     LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id = lt.id
+     WHERE lt.cycle_id=$1 AND NOT lt.is_reversal AND lt.cycle_member_id IS NOT NULL
+       AND cm.month_number <= chosen.month_number
+     GROUP BY lt.cycle_member_id, (cm.month_number = chosen.month_number)`,
+    [cycleId,cycleMonthId]);
+  const balances = new Map();
+  for (const row of rows) {
+    const pair = balances.get(row.cycle_member_id) || {};
+    pair[row.current_month ? "current" : "previous"] = normalizeSums(row);
+    balances.set(row.cycle_member_id, pair);
+  }
+  return id => {
+    const pair = balances.get(id);
+    return { previous: pair?.previous || emptyClosingSums(), current: pair?.current || emptyClosingSums() };
+  };
+}
+
+export async function getClosingLedgerSums(client, { cycleId, cycleMemberId, cycleMonthId, scope }) {
+  const monthOperator = scope === "previous" ? "<" : "=";
+  const runQuery = typeof client === "function" ? client : client.query.bind(client);
+  const result = await runQuery(
+    `WITH selected_month AS (
+       SELECT month_number FROM cycle_months WHERE id = $3
+     )
+     SELECT
+       ${aggregateColumns}
      FROM ledger_transactions lt
      JOIN cycle_months cm ON cm.id = lt.cycle_month_id
      LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id = lt.id

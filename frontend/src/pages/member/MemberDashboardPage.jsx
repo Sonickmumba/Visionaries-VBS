@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Banknote, Bell, CheckCircle2, ClipboardList, FileBarChart, FileText, Menu, PiggyBank, Receipt, RefreshCw, Scale } from "lucide-react";
+import { AlertTriangle, Banknote, Bell, CheckCircle2, ChevronDown, ClipboardList, FileBarChart, FileText, Menu, PiggyBank, Receipt, RefreshCw, Scale } from "lucide-react";
 import { api } from "../../api/client.js";
 import { BrandMark } from "../../components/BrandMark.jsx";
 import {
@@ -10,14 +10,12 @@ import {
   DataTable,
   EmptyState,
   MobileActionTile,
-  MobileBottomNav,
   MobileListCard,
   MobileMetricCard,
   MobileScreenShell,
   Skeleton,
 } from "../../components/ui/index.jsx";
 import { Page } from "../../layouts/AppLayouts.jsx";
-import { memberMobileNavItems } from "./memberMobileNav.js";
 import "../../styles/member-dashboard.css";
 
 const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
@@ -118,6 +116,18 @@ function DetailValue({ label, value }) {
   return <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><strong className="text-xs font-black uppercase text-charcoal/70">{label}</strong><span className="break-words text-sm font-extrabold text-charcoal">{value}</span></div>;
 }
 
+function MobileDisclosure({ title, badge, children, ariaLabel }) {
+  return (
+    <details className="member-mobile-disclosure" aria-label={ariaLabel || title}>
+      <summary>
+        <span>{title}</span>
+        <span className="member-mobile-disclosure-meta">{badge}<ChevronDown size={18} aria-hidden="true" /></span>
+      </summary>
+      <div className="member-mobile-disclosure-body">{children}</div>
+    </details>
+  );
+}
+
 function nextRequiredAction(totals) {
   if (totals.penaltyDue > 0) return "Resolve penalty";
   if (totals.commonInterestDue > 0) return "Declare common interest";
@@ -161,17 +171,9 @@ function MemberMobileHero({ portal, totals, activeMembership, setPage }) {
 }
 
 function MemberDashboardMobile({ portal, totals, transactions, penalties, activeMembership, setPage, loading, load }) {
-  const bottomNav = (
-    <MobileBottomNav
-      active="member-dashboard"
-      items={memberMobileNavItems}
-      onChange={setPage}
-    />
-  );
-
   return (
     <div className="member-mobile-dashboard">
-      <MobileScreenShell bottomNav={bottomNav}>
+      <MobileScreenShell>
         <MemberMobileHero portal={portal} totals={totals} activeMembership={activeMembership} setPage={setPage} />
 
         <div className="member-mobile-metrics mockup-grid grid grid-cols-2 gap-2.5" aria-label="Member financial summary">
@@ -212,11 +214,10 @@ function MemberDashboardMobile({ portal, totals, transactions, penalties, active
           </div>
         </section>
 
-        <section className="member-mobile-section member-mobile-secondary" aria-label={`Group Pool Snapshot ${totals.groupPoolScope}`}>
-          <div className="member-mobile-section-head">
-            <h2>Group Pool Snapshot {totals.groupPoolScope}</h2>
-            <Badge text="Latest Calculated" tone="blue" />
-          </div>
+        <MobileDisclosure
+          title={`Group Pool Snapshot ${totals.groupPoolScope}`}
+          badge={<Badge text="Latest Calculated" tone="blue" />}
+        >
           <div className="member-mobile-pool">
             <MobileMetricCard label="Pool Contributions" value={money(totals.groupPool.poolContributions)} note={totals.groupPoolScope} icon={PiggyBank} />
             <MobileMetricCard label="Loans Issued" value={money(totals.groupPool.loansIssued)} note={totals.groupPoolScope} icon={Banknote} tone="blue" />
@@ -224,26 +225,24 @@ function MemberDashboardMobile({ portal, totals, transactions, penalties, active
             <MobileMetricCard label="CI Pool" value={money(totals.groupPool.commonInterestPool)} note="Common interest charge" icon={Scale} tone="purple" />
             <MobileMetricCard label="Group Accumulated Savings" value={money(totals.groupPool.totalAccumulatedSavings)} note="All members" icon={PiggyBank} />
           </div>
-        </section>
+        </MobileDisclosure>
 
-        <section className="member-mobile-section member-mobile-secondary">
-          <div className="member-mobile-section-head">
-            <h2>Cycle Position</h2>
-            <Badge text={titleCase(totals.borrowingStatus)} tone={statusTone(totals.borrowingStatus)} />
-          </div>
+        <MobileDisclosure
+          title="Cycle Position"
+          badge={<Badge text={titleCase(totals.borrowingStatus)} tone={statusTone(totals.borrowingStatus)} />}
+        >
           <div className="member-mobile-position">
             <DetailValue label="Minimum Borrowing" value={money(activeMembership?.minimum_borrowing_amount)} />
             <DetailValue label="Cumulative Borrowed" value={money(totals.borrowed)} />
             <DetailValue label="Borrowing Shortfall" value={money(totals.borrowingShortfall)} />
             <DetailValue label="Cycle Status" value={titleCase(activeMembership?.cycle_status)} />
           </div>
-        </section>
+        </MobileDisclosure>
 
-        <section className="member-mobile-section member-mobile-secondary">
-          <div className="member-mobile-section-head">
-            <h2>Penalty Snapshot</h2>
-            <Badge text={`${penalties.length} records`} tone={totals.penaltyDue > 0 ? "red" : "green"} />
-          </div>
+        <MobileDisclosure
+          title="Penalty Snapshot"
+          badge={<Badge text={`${penalties.length} records`} tone={totals.penaltyDue > 0 ? "red" : "green"} />}
+        >
           <div className="member-mobile-list">
             {penalties.slice(0, 3).length ? penalties.slice(0, 3).map((penalty, index) => (
               <MobileListCard
@@ -256,7 +255,7 @@ function MemberDashboardMobile({ portal, totals, transactions, penalties, active
               />
             )) : <p className="muted">No penalties found.</p>}
           </div>
-        </section>
+        </MobileDisclosure>
       </MobileScreenShell>
     </div>
   );

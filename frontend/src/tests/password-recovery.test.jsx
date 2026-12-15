@@ -66,10 +66,14 @@ describe("password recovery screens", () => {
     expect(forgot).toContain("Account recovery");
     expect(forgot).toContain("We only send reset instructions to registered account emails.");
     expect(forgot).toContain("auth-mobile-summary");
+    expect(forgot).toContain("account access screen");
+    expect(forgot).toContain("name@example.com");
     expect(forgot).toContain("Send Reset Link");
     expect(reset).toContain("Set new password");
     expect(reset).toContain("Reset token");
     expect(reset).toContain("Confirm new password");
+    expect(reset).toContain("Show new password");
+    expect(reset).toContain("Show confirm password");
     expect(resetFromLink).not.toContain("Back to welcome");
   });
 });

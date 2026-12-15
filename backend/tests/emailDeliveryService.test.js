@@ -6,11 +6,9 @@ const resendMocks = vi.hoisted(() => ({
 }));
 
 vi.mock("resend", () => ({
-  Resend: vi.fn(() => ({
-    emails: {
-      send: resendMocks.send,
-    },
-  })),
+  Resend: class {
+    emails = { send: resendMocks.send };
+  },
 }));
 
 describe("email delivery service", () => {

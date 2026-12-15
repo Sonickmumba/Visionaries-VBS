@@ -1,16 +1,9 @@
 import React, { useEffect, useState } from "react";
-import { ArrowLeft, MailCheck, Send } from "lucide-react";
+import { ArrowLeft, Mail, MailCheck, Send } from "lucide-react";
 import { api } from "../../api/client.js";
-import { Alert, Button, Field } from "../../components/ui/index.jsx";
-import { AuthLayout } from "../../layouts/AppLayouts.jsx";
+import { Alert, Button } from "../../components/ui/index.jsx";
 import { DevEmailLink } from "./DevEmailLink.jsx";
-import {
-  authActionsClass,
-  authCardClass,
-  authEyebrowClass,
-  authFormHeadClass,
-  authIconClass,
-} from "./authTailwind.js";
+import { AuthAccessField, AuthAccessShell } from "./AuthAccessShell.jsx";
 import "../../styles/auth.css";
 
 export async function verifyEmailToken({ token, authApi = api }) {
@@ -66,32 +59,27 @@ export function EmailVerificationPage({ token = "", email = "", onBackToLogin, a
   }
 
   return (
-    <AuthLayout>
-      <section className={authCardClass}>
-        <div className={authFormHeadClass}>
-          <span className={authIconClass}><MailCheck size={20} aria-hidden="true" /></span>
-          <div>
-            <span className={authEyebrowClass}>Email verification</span>
-            <h2 className="mt-1 text-2xl font-extrabold text-charcoal">{status === "success" ? "Email verified" : "Verify your email"}</h2>
-            <p className="mt-2 text-sm leading-6 text-charcoal/70">{token ? "We are checking your verification link." : "Enter your email to request a fresh verification link."}</p>
-          </div>
-        </div>
-
+    <AuthAccessShell
+      eyebrow="Email verification"
+      title={status === "success" ? "Email verified" : "Verify your email"}
+      description={token ? "We are securely checking your verification link." : "Enter your email to request a fresh verification link."}
+      note={status === "success" ? "Your account email is confirmed and ready for secure sign in." : "Verification links are sent only to the email registered on your account."}
+      icon={MailCheck}
+    >
+      <div className="grid gap-4">
         {status === "verifying" ? <Alert title="Checking link">Please wait while we verify your email.</Alert> : null}
         {message ? <Alert tone={status === "success" || status === "sent" ? "success" : "danger"} title={status === "error" ? "Verification failed" : "Verification update"}>{message}</Alert> : null}
         <DevEmailLink delivery={delivery} />
 
         {status !== "success" ? (
-          <form onSubmit={resend} className="auth-inline-form grid gap-3">
-            <Field label="Email" type="email" value={resendEmail} onChange={setResendEmail} placeholder="name@example.com" />
-            <Button icon={Send} loading={loading} disabled={loading || !resendEmail}>Resend Email</Button>
+          <form onSubmit={resend} className="grid gap-3">
+            <AuthAccessField label="Email" type="email" value={resendEmail} onChange={setResendEmail} placeholder="name@example.com" autoComplete="email" icon={Mail} required />
+            <Button className="min-h-12 w-full" icon={Send} loading={loading} disabled={loading || !resendEmail}>Resend Email</Button>
           </form>
         ) : null}
 
-        <div className={authActionsClass}>
-          <Button type="button" variant={status === "success" ? "primary" : "secondary"} icon={ArrowLeft} onClick={onBackToLogin}>Back to Login</Button>
-        </div>
-      </section>
-    </AuthLayout>
+        <Button className="w-full" type="button" variant={status === "success" ? "primary" : "secondary"} icon={ArrowLeft} onClick={onBackToLogin}>Back to Login</Button>
+      </div>
+    </AuthAccessShell>
   );
 }

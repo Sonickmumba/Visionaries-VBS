@@ -1,3 +1,4 @@
+import { financialWrite, runIdempotent } from "../../services/idempotencyService.js";
 import express from "express";
 import { z } from "zod";
 import { query, withTransaction } from "../../db/pool.js";
@@ -5,7 +6,6 @@ import { requireAuth, requireRole } from "../../middleware/auth.js";
 import { requireConsistentCycleReferences, requireCycleMemberAccessFromParam, requireUnlockedMonthFromBody } from "../../middleware/domainGuards.js";
 import { validate } from "../../middleware/validate.js";
 import { audit } from "../../services/auditService.js";
-import { runIdempotent } from "../../services/idempotencyService.js";
 import { postLedger } from "../../services/ledgerService.js";
 import { badRequest, conflict } from "../../utils/httpError.js";
 
@@ -84,7 +84,10 @@ savingsRouter.post("/deposits", requireRole("ADMIN"), validate(z.object({
   try {
     const result = await withTransaction(async (client) => {
       const idem = await runIdempotent(client, req, "POST /api/savings/deposits", async () => {
-        const cycle = (await client.query("SELECT * FROM cycles WHERE id = $1", [req.body.cycleId])).rows[0];
+        const cycle = (await client.query(`SELECT c.savings_cap FROM cycles c
+          JOIN cycle_members cm ON cm.cycle_id = c.id
+          WHERE c.id = $1 AND cm.id = $2 FOR NO KEY UPDATE OF cm`,
+          [req.body.cycleId, req.body.cycleMemberId])).rows[0];
         const current = await client.query(
           `SELECT COALESCE(SUM(lt.amount),0) AS total
            FROM ledger_transactions lt
@@ -140,7 +143,7 @@ savingsRouter.post("/contributions", requireRole("ADMIN"), validate(z.object({
   notes: z.string().optional().nullable(),
 })), requireConsistentCycleReferences(), requireUnlockedMonthFromBody(), async (req, res, next) => {
   try {
-    const result = await withTransaction(async (client) => {
+    const result = await financialWrite(req, res, async (client) => {
       const existing = await client.query(
         `SELECT id FROM contribution_payments
          WHERE cycle_id = $1 AND cycle_member_id = $2 AND contribution_type = $3

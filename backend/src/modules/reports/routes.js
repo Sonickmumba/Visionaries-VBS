@@ -1,3 +1,4 @@
+import { csvEscape } from "../../utils/csv.js";
 import express from "express";
 import { query } from "../../db/pool.js";
 import { requireAuth, requireRole } from "../../middleware/auth.js";
@@ -9,11 +10,6 @@ reportsRouter.use(requireAuth);
 
 function isPrivileged(user) {
   return ["ADMIN", "AUDITOR"].includes(user.role);
-}
-
-function csvEscape(value) {
-  if (value === null || value === undefined) return "";
-  return `"${String(value).replaceAll("\"", "\"\"")}"`;
 }
 
 function sendReport(req, res, payload, { filename = "report", rows = payload.data?.rows || [], columns = null } = {}) {
@@ -829,8 +825,9 @@ reportsRouter.get("/center", async (req, res, next) => {
            ORDER BY month_number LIMIT 1`,
           [cycle.id]
         );
-    const fallbackMonth = await query("SELECT * FROM cycle_months WHERE cycle_id = $1 ORDER BY month_number LIMIT 1", [cycle.id]);
-    const cycleMonth = monthResult.rows[0] || fallbackMonth.rows[0] || null;
+    const cycleMonth = monthResult.rows[0] || (await query(
+      "SELECT * FROM cycle_months WHERE cycle_id = $1 ORDER BY month_number LIMIT 1", [cycle.id]
+    )).rows[0] || null;
 
     const members = await query(
       `SELECT cm.id AS cycle_member_id, cm.status AS cycle_member_status,
@@ -852,7 +849,8 @@ reportsRouter.get("/center", async (req, res, next) => {
       const memberWhere = selectedMemberId ? "AND cm.id = $2" : "";
       if (selectedMemberId) params.push(selectedMemberId);
       rows = (await query(
-        `SELECT cm.id AS cycle_member_id, m.member_code, m.first_name, m.last_name,
+        `WITH balances AS (
+          SELECT lt.cycle_member_id,
           COALESCE(SUM(CASE WHEN lt.transaction_type = 'SAVINGS_DEPOSIT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS savings_principal,
           COALESCE(SUM(CASE WHEN lt.transaction_type = 'SAVINGS_INTEREST' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS savings_interest,
           COALESCE(SUM(CASE WHEN lt.transaction_type IN ('LOAN_DISBURSEMENT','LOAN_TOP_UP','CONVERTED_PENALTY_LOAN') AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS borrowed,
@@ -862,12 +860,26 @@ reportsRouter.get("/center", async (req, res, next) => {
           COALESCE(SUM(CASE WHEN lt.transaction_type = 'COMMON_INTEREST_ASSESSMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS common_interest,
           COALESCE(SUM(CASE WHEN lt.transaction_type = 'PENALTY_ASSESSMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS penalties,
           COALESCE(SUM(CASE WHEN lt.transaction_type = 'PENALTY_PAYMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS penalties_paid
+          FROM ledger_transactions lt
+          LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id=lt.id
+          WHERE lt.cycle_id=$1 AND NOT lt.is_reversal
+            ${selectedMemberId ? "AND lt.cycle_member_id=$2" : ""}
+          GROUP BY lt.cycle_member_id
+        )
+        SELECT cm.id AS cycle_member_id, m.member_code, m.first_name, m.last_name,
+          COALESCE(b.savings_principal,0) AS savings_principal,
+          COALESCE(b.savings_interest,0) AS savings_interest,
+          COALESCE(b.borrowed,0) AS borrowed,
+          COALESCE(b.principal_repaid,0) AS principal_repaid,
+          COALESCE(b.loan_interest_assessed,0) AS loan_interest_assessed,
+          COALESCE(b.loan_interest_repaid,0) AS loan_interest_repaid,
+          COALESCE(b.common_interest,0) AS common_interest,
+          COALESCE(b.penalties,0) AS penalties,
+          COALESCE(b.penalties_paid,0) AS penalties_paid
          FROM cycle_members cm
-         JOIN members m ON m.id = cm.member_id
-         LEFT JOIN ledger_transactions lt ON lt.cycle_member_id = cm.id AND lt.cycle_id = $1 AND lt.is_reversal = FALSE
-         LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id = lt.id
-         WHERE cm.cycle_id = $1 ${memberWhere}
-         GROUP BY cm.id, m.member_code, m.first_name, m.last_name
+         JOIN members m ON m.id=cm.member_id
+         LEFT JOIN balances b ON b.cycle_member_id=cm.id
+         WHERE cm.cycle_id=$1 ${memberWhere}
          ORDER BY m.first_name, m.last_name`,
         params
       )).rows;

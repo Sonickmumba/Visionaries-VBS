@@ -7,8 +7,8 @@ import {
   Button,
   CurrencyInput,
   DataTable,
+  Pagination,
   EmptyState,
-  MobileBottomNav,
   MobileMetricCard,
   MobileScreenShell,
   MobileStepper,
@@ -20,7 +20,6 @@ import {
 } from "../../components/ui/index.jsx";
 import { Page } from "../../layouts/AppLayouts.jsx";
 import { chooseActiveMembership } from "./MemberDashboardPage.jsx";
-import { memberMobileNavItems } from "./memberMobileNav.js";
 import "../../styles/member-declaration.css";
 
 const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
@@ -194,12 +193,19 @@ export async function loadMemberDeclarationData({ memberApi = api } = {}) {
   ]);
   const months = cycleDetail.months || [];
   const declarations = declarationsResponse.data || [];
+  const pagination = declarationsResponse.pagination;
+  // Keep the active form independent from the history page being viewed.
+  const activeDeclarations = pagination?.totalPages > 1
+    ? (await memberApi(`/declarations?cycleId=${activeMembership.cycle_id}&limit=250`)).data
+    : declarations;
   return {
     me,
     activeMembership,
     cycleDetail,
     months,
     declarations,
+    activeDeclarations,
+    pagination,
     selectedMonth: pickDefaultMonth(months),
   };
 }
@@ -339,7 +345,20 @@ export function MemberDeclarationPage({
     [months, selectedMonthId, data?.selectedMonth],
   );
   const declarations = data?.declarations || [];
-  const currentDeclaration = declarations.find((declaration) => declaration.cycle_month_id === selectedMonth?.id) || null;
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const history = data?.pagination;
+  async function changeHistory(page) {
+    setHistoryBusy(true);
+    try {
+      const response = await memberApi(`/declarations?page=${page}`);
+      setData(previous => ({ ...previous, declarations: response.data, pagination: response.pagination }));
+    } catch (err) { setError(err.message); }
+    finally { setHistoryBusy(false); }
+  }
+  const historyPager = history?.totalPages > 1 && (
+    <Pagination page={history.page} totalPages={history.totalPages} disabled={historyBusy} onPageChange={changeHistory} />
+  );
+  const currentDeclaration = (data?.activeDeclarations || declarations).find((declaration) => declaration.cycle_month_id === selectedMonth?.id) || null;
 
   async function load() {
     setLoading(true);
@@ -463,13 +482,6 @@ export function MemberDeclarationPage({
   const enteredSavings = Number(form.savingsAmount || 0);
   const enteredLoans = Number(form.loanRequestAmount || 0) + Number(form.loanTopUpAmount || 0);
   const enteredRepayments = Number(form.principalRepaymentAmount || 0) + Number(form.loanInterestRepaymentAmount || 0);
-  const bottomNav = (
-    <MobileBottomNav
-      active="my-declaration"
-      items={memberMobileNavItems}
-      onChange={setPage}
-    />
-  );
 
   return (
     <Page
@@ -493,7 +505,7 @@ export function MemberDeclarationPage({
       ) : (
         <>
           <div className="member-declaration-mobile">
-            <MobileScreenShell bottomNav={bottomNav}>
+            <MobileScreenShell>
               <MemberDeclarationMobileHero
                 selectedMonth={selectedMonth}
                 declarationStatus={declarationStatus}
@@ -586,10 +598,11 @@ export function MemberDeclarationPage({
               <section className="member-mobile-section">
                 <div className="member-mobile-section-head flex items-center justify-between gap-3">
                   <h2 className="text-base font-extrabold text-charcoal">History</h2>
-                  <Badge text={`${declarations.length} records`} tone="blue" />
+                  <Badge text={`${history?.total ?? declarations.length} records`} tone="blue" />
                 </div>
                 <div className="member-mobile-list grid gap-2.5">
-                  {declarations.slice(0, 5).length ? declarations.slice(0, 5).map((declaration) => (
+                  {historyPager}
+                  {declarations.length ? declarations.map((declaration) => (
                     <article key={declaration.id} className="member-mobile-history-card flex items-center justify-between gap-2.5 rounded-mobile border border-mist bg-cream p-3 shadow-soft">
                       <div className="grid min-w-0 gap-1">
                         <strong>{declaration.month_number ? `Month ${declaration.month_number}` : dateOnly(declaration.submitted_at)}</strong>
@@ -692,8 +705,9 @@ export function MemberDeclarationPage({
           <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
             <div className="panel-head mb-3 flex items-center justify-between gap-3">
               <h2 className="text-lg font-extrabold text-charcoal">My Declaration History</h2>
-              <Badge text={`${declarations.length} records`} tone="blue" />
+              <Badge text={`${history?.total ?? declarations.length} records`} tone="blue" />
             </div>
+            {historyPager}
             <DataTable
               columns={["Month", "Submitted", "Savings", "Loan Request", "Repayments", "Common Interest", "Status"]}
               rows={declarations.map((declaration) => [

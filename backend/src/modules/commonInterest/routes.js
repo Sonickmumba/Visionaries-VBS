@@ -1,6 +1,7 @@
+import { financialWrite } from "../../services/idempotencyService.js";
 import express from "express";
 import { z } from "zod";
-import { query, withTransaction } from "../../db/pool.js";
+import { query } from "../../db/pool.js";
 import { requireAuth, requireRole } from "../../middleware/auth.js";
 import { requireConsistentCycleReferences, requireUnlockedMonthFromBody } from "../../middleware/domainGuards.js";
 import { validate } from "../../middleware/validate.js";
@@ -58,14 +59,14 @@ commonInterestRouter.post("/calculate", requireRole("ADMIN"), validate(z.object(
   allocationMethod: z.enum(["ONLY_NON_BORROWERS_EQUAL", "NON_BORROWERS_AND_BELOW_MINIMUM_PROPORTIONAL", "ALL_MEMBERS_EQUAL"]),
 })), requireConsistentCycleReferences({ cycleMemberField: null }), requireUnlockedMonthFromBody(), async (req, res, next) => {
   try {
-    const result = await withTransaction(async (client) => {
+    const result = await financialWrite(req, res, async (client) => {
       return postCommonInterestRun(client, {
         ...req.body,
         userId: req.user.id,
         req,
       });
     });
-    queueActivityNotification(query, {
+    if (!res.getHeader("Idempotency-Replayed")) queueActivityNotification(query, {
       type: "COMMON_INTEREST_POSTED",
       title: "Common interest posted",
       message: "Common interest was calculated and allocated for a cycle month.",

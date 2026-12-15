@@ -5,13 +5,11 @@ import {
   Alert,
   Badge,
   EmptyState,
-  MobileBottomNav,
   MobileScreenShell,
   Skeleton,
 } from "../../components/ui/index.jsx";
 import { Page } from "../../layouts/AppLayouts.jsx";
 import { chooseActiveMembership, memberDashboardTotals } from "./MemberDashboardPage.jsx";
-import { memberMobileNavItems } from "./memberMobileNav.js";
 import "../../styles/member-more.css";
 
 const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
@@ -56,7 +54,6 @@ export function MemberMorePage({ setPage, onLogout, memberApi = api, initialData
   const name = memberName(data?.me?.member);
   const totals = useMemo(() => memberDashboardTotals(data), [data]);
   const estimatedShareout = Math.max(0, totals.accumulatedSavings - totals.outstandingLoan - totals.penaltyDue - totals.commonInterestDue);
-  const bottomNav = <MobileBottomNav active="member-more" items={memberMobileNavItems} onChange={setPage} />;
 
   const menu = [
     { title: "Notifications", subtitle: "Group activity and approvals", icon: Bell, page: "my-notifications" },
@@ -75,7 +72,7 @@ export function MemberMorePage({ setPage, onLogout, memberApi = api, initialData
         <EmptyState title="No active cycle membership" message="Ask an administrator to enroll you into a cycle before your profile can show cycle position." />
       ) : (
         <div className="member-more-mobile">
-          <MobileScreenShell bottomNav={bottomNav}>
+          <MobileScreenShell>
             <section className="member-more-hero" aria-label="Member profile summary">
               <div className="member-more-topbar">
                 <button type="button" onClick={() => setPage?.("member-more")} aria-label="Open menu"><Menu size={18} aria-hidden="true" /></button>

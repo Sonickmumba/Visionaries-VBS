@@ -1,0 +1,823 @@
+/* Shared portal polish. Keep business and financial behavior in page modules. */
+:root {
+  --portal-page: #F7F4EE;
+  --portal-surface: #FFFFFF;
+  --portal-surface-subtle: #F3F5F4;
+  --portal-text: #1F2933;
+  --portal-muted: #68727D;
+  --portal-line: #E6E8EB;
+  --portal-success: #127A5A;
+  --portal-warning: #D9A227;
+  --portal-danger: #E25D5D;
+  --portal-info: #2F6FB0;
+  --portal-violet: #6D5BD0;
+  --portal-teal: #0F766E;
+  --portal-shadow: 0 6px 18px rgba(31, 41, 51, 0.06);
+  --portal-shadow-raised: 0 16px 40px rgba(31, 41, 51, 0.13);
+}
+
+html {
+  font-family: Poppins, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  text-size-adjust: 100%;
+}
+
+body,
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  letter-spacing: 0;
+}
+
+body {
+  color: var(--portal-text);
+  background: var(--portal-page);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.app-shell {
+  background: var(--portal-page);
+}
+
+.app-shell .main {
+  min-width: 0;
+  background: var(--portal-page);
+}
+
+.app-shell .content {
+  width: min(100%, 1580px);
+  margin-inline: auto;
+  padding: 24px clamp(18px, 2.2vw, 34px) 38px;
+}
+
+.app-shell h1,
+.app-shell h2,
+.app-shell h3,
+.app-shell p {
+  letter-spacing: 0;
+}
+
+.app-shell h1 {
+  font-size: clamp(24px, 2vw, 28px);
+  font-weight: 700;
+}
+
+.app-shell h2 {
+  font-size: clamp(18px, 1.4vw, 20px);
+  font-weight: 700;
+}
+
+.app-shell h3 {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.app-shell p,
+.app-shell td,
+.app-shell input,
+.app-shell select,
+.app-shell textarea {
+  font-size: 14px;
+}
+
+.app-shell small,
+.app-shell .muted,
+.app-shell .field-hint,
+.app-shell .field-error {
+  color: var(--portal-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.app-shell .page-head {
+  min-height: 52px;
+  margin-bottom: 20px;
+  border-left-width: 3px;
+  padding-left: 14px;
+}
+
+.app-shell .page-head h1 {
+  margin: 0;
+  color: var(--portal-text);
+}
+
+.app-shell .page-head .button-row {
+  justify-content: flex-end;
+}
+
+.app-shell .panel,
+.app-shell .metric,
+.app-shell .tw-app-card,
+.app-shell .mobile-list-card,
+.app-shell .mobile-metric-card,
+.app-shell .mobile-action-tile,
+.app-shell .mobile-upload-card {
+  border-color: var(--portal-line);
+  background: var(--portal-surface);
+  box-shadow: var(--portal-shadow);
+}
+
+.app-shell .panel {
+  border-radius: 8px;
+}
+
+.app-shell .metric {
+  min-width: 0;
+  border-left-width: 4px;
+  border-radius: 8px;
+}
+
+.app-shell .metric > span {
+  color: var(--portal-muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: none;
+}
+
+.app-shell .metric > strong {
+  color: var(--portal-text);
+  font-size: clamp(20px, 1.8vw, 24px);
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.app-shell .metric > small {
+  color: var(--portal-muted);
+  font-weight: 500;
+}
+
+.app-shell .metric.blue {
+  border-left-color: var(--portal-info);
+  color: var(--portal-info);
+}
+
+.app-shell .metric.teal {
+  border-left-color: var(--portal-teal);
+  color: var(--portal-teal);
+}
+
+.app-shell .badge {
+  min-height: 24px;
+  max-width: 100%;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-transform: none;
+  white-space: normal;
+}
+
+.app-shell .badge.blue {
+  color: var(--portal-info);
+  background: color-mix(in srgb, var(--portal-info) 10%, white);
+}
+
+.app-shell .badge.purple {
+  color: var(--portal-violet);
+  background: color-mix(in srgb, var(--portal-violet) 10%, white);
+}
+
+.app-shell .badge.green {
+  color: var(--portal-success);
+  background: color-mix(in srgb, var(--portal-success) 10%, white);
+}
+
+.app-shell .badge.amber {
+  color: #6D4E00;
+  background: color-mix(in srgb, var(--portal-warning) 18%, white);
+}
+
+.app-shell .badge.red {
+  color: #B73333;
+  background: color-mix(in srgb, var(--portal-danger) 10%, white);
+}
+
+.app-shell .btn,
+.app-shell .icon-btn {
+  min-height: 44px;
+  border-radius: 8px;
+  font-weight: 700;
+  box-shadow: none;
+}
+
+.app-shell .icon-btn {
+  width: 44px;
+  height: 44px;
+}
+
+.app-shell .btn.btn-sm {
+  min-height: 36px;
+  padding: 7px 12px;
+  font-size: 13px;
+}
+
+.app-shell .btn.secondary,
+.app-shell .icon-btn.secondary {
+  background: var(--portal-surface);
+  border-color: #CFD5D9;
+}
+
+.app-shell .btn.secondary:hover,
+.app-shell .icon-btn.secondary:hover {
+  border-color: var(--portal-success);
+  background: color-mix(in srgb, var(--portal-success) 5%, white);
+}
+
+.app-shell .field-label {
+  color: var(--portal-text);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: none;
+}
+
+.app-shell .field input,
+.app-shell .field select,
+.app-shell .field textarea,
+.app-shell .currency-input {
+  min-height: 44px;
+  border-color: #CFD5D9;
+  background: var(--portal-surface);
+}
+
+.app-shell .tabs {
+  gap: 4px;
+  border-color: var(--portal-line);
+  background: var(--portal-surface-subtle);
+  padding: 4px;
+}
+
+.app-shell .tabs button {
+  min-height: 40px;
+  border: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.app-shell .table-wrap {
+  border-color: var(--portal-line);
+  background: var(--portal-surface);
+  box-shadow: none;
+}
+
+.app-shell table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.app-shell th {
+  background: var(--portal-surface-subtle);
+  color: #4E5964;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: none;
+}
+
+.app-shell th,
+.app-shell td {
+  border-bottom-color: var(--portal-line);
+  padding: 12px 14px;
+  vertical-align: middle;
+}
+
+.app-shell tbody tr:hover td {
+  background: color-mix(in srgb, var(--portal-success) 3%, white);
+}
+
+.app-shell .form-grid,
+.app-shell .filters,
+.app-shell [class*="-filters"] {
+  align-items: end;
+}
+
+.app-shell .panel-head {
+  min-height: 40px;
+  margin-bottom: 14px;
+}
+
+.app-shell .panel-head h2 {
+  margin: 0;
+}
+
+.app-shell .metrics {
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 14px;
+}
+
+.app-shell .declaration-hero,
+.app-shell .savings-hero,
+.app-shell .loan-hero,
+.app-shell .common-interest-hero,
+.app-shell .penalty-hero,
+.app-shell .closing-hero,
+.app-shell .ledger-audit-hero,
+.app-shell .reports-hero,
+.app-shell .settings-hero,
+.app-shell .shareout-hero,
+.app-shell .admin-dashboard-hero,
+.app-shell .member-dashboard-hero {
+  border-radius: 8px;
+  background: linear-gradient(135deg, #0D3B2E 0%, #127A5A 100%);
+  box-shadow: 0 12px 30px rgba(13, 59, 46, 0.16);
+}
+
+.app-shell .declaration-filters,
+.app-shell .savings-filters,
+.app-shell .loan-filters,
+.app-shell .common-interest-filters,
+.app-shell .penalty-filters,
+.app-shell .closing-filters,
+.app-shell .ledger-filters,
+.app-shell .audit-filters,
+.app-shell .reports-filters,
+.app-shell .member-filters {
+  border-radius: 8px;
+  background: var(--portal-surface-subtle);
+  box-shadow: none;
+}
+
+.app-shell .declaration-mobile-cards article,
+.app-shell .savings-mobile-cards article,
+.app-shell .loan-mobile-cards article,
+.app-shell .common-interest-mobile-cards article,
+.app-shell .penalty-mobile-cards article,
+.app-shell .closing-mobile-cards article,
+.app-shell .ledger-audit-mobile-cards article,
+.app-shell .reports-mobile-cards article,
+.app-shell .settings-mobile-cards article,
+.app-shell .member-mobile-cards article,
+.app-shell .shareout-mobile-cards article {
+  border-radius: 8px;
+  background: var(--portal-surface);
+  box-shadow: var(--portal-shadow);
+}
+
+.app-shell .ledger-audit-metrics .metric,
+.app-shell .settings-metrics .metric,
+.app-shell .reports-metrics .metric {
+  box-shadow: none;
+}
+
+.app-shell .detail-grid > div,
+.app-shell [class*="-card-values"] > div,
+.app-shell [class*="-detail-grid"] > div {
+  background: var(--portal-surface-subtle);
+  box-shadow: none;
+}
+
+.app-shell .ui-alert {
+  box-shadow: none;
+}
+
+.ui-overlay {
+  align-items: center;
+  overflow-y: auto;
+  background: rgba(16, 24, 21, 0.58);
+  backdrop-filter: blur(4px);
+}
+
+.ui-modal,
+.ui-drawer {
+  max-height: min(86vh, 900px);
+  background: var(--portal-surface);
+}
+
+.ui-modal {
+  display: flex;
+  flex-direction: column;
+}
+
+.ui-modal-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.ui-modal header,
+.ui-modal footer,
+.ui-drawer header,
+.ui-drawer footer {
+  flex: 0 0 auto;
+  background: var(--portal-surface);
+}
+
+.mobile-bottom-nav {
+  overflow: visible;
+}
+
+.mobile-bottom-nav button {
+  touch-action: manipulation;
+}
+
+.mobile-bottom-nav button.active {
+  color: var(--portal-success);
+  background: color-mix(in srgb, var(--portal-success) 9%, white);
+  box-shadow: inset 0 -3px 0 var(--portal-warning);
+}
+
+.mobile-bottom-nav .mobile-nav-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.mobile-nav-badge,
+.top-unread-badge {
+  border-color: white;
+}
+
+.admin-dashboard-page .dashboard-metrics,
+.member-dashboard-page .member-dashboard-metrics {
+  margin-bottom: 20px;
+}
+
+.admin-dashboard-page .admin-quick-actions button {
+  min-height: 76px;
+  border-radius: 8px;
+  background: var(--portal-surface);
+  box-shadow: var(--portal-shadow);
+}
+
+.admin-dashboard-page .admin-quick-actions button > span {
+  background: var(--portal-surface-subtle);
+}
+
+.admin-dashboard-page .dashboard-priorities button {
+  background: var(--portal-surface-subtle);
+  box-shadow: none;
+}
+
+.admin-dashboard-page .dashboard-step {
+  background: var(--portal-surface);
+}
+
+.member-mobile-disclosure {
+  border: 1px solid var(--portal-line);
+  border-radius: 8px;
+  background: var(--portal-surface);
+  box-shadow: var(--portal-shadow);
+  overflow: hidden;
+}
+
+.member-mobile-disclosure summary {
+  min-height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  color: var(--portal-text);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+}
+
+.member-mobile-disclosure summary::-webkit-details-marker {
+  display: none;
+}
+
+.member-mobile-disclosure-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.member-mobile-disclosure summary svg {
+  flex: 0 0 auto;
+  color: var(--portal-muted);
+  transition: transform 160ms ease;
+}
+
+.member-mobile-disclosure[open] summary svg {
+  transform: rotate(180deg);
+}
+
+.member-mobile-disclosure-body {
+  display: grid;
+  gap: 10px;
+  border-top: 1px solid var(--portal-line);
+  padding: 12px;
+}
+
+.notifications-page .notifications-filter-bar {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 16px;
+  overflow-x: auto;
+  padding: 2px 1px 8px;
+  scrollbar-width: thin;
+}
+
+.notifications-page .notifications-filter-bar button {
+  flex: 0 0 auto;
+  min-height: 40px;
+  border: 1px solid var(--portal-line);
+  border-radius: 999px;
+  background: var(--portal-surface);
+  color: var(--portal-muted);
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.notifications-page .notifications-filter-bar button.active {
+  border-color: var(--portal-success);
+  background: var(--portal-success);
+  color: white;
+}
+
+.notifications-page .notification-date-group {
+  display: grid;
+  gap: 10px;
+}
+
+.notifications-page .notification-date-heading {
+  margin: 8px 0 0;
+  color: var(--portal-muted);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.notifications-page .notification-card {
+  background: var(--portal-surface);
+  box-shadow: none;
+}
+
+.notifications-page .notification-card.unread {
+  background: color-mix(in srgb, var(--portal-success) 4%, white);
+}
+
+@media (min-width: 768px) {
+  .app-shell .sidebar {
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .app-shell .topbar {
+    min-height: 72px;
+    background: rgba(255, 255, 255, 0.96);
+    box-shadow: 0 1px 0 var(--portal-line);
+  }
+
+  .app-shell .mobile-bottom-nav {
+    display: none;
+  }
+}
+
+@media (max-width: 767px) {
+  body {
+    font-size: 14px;
+  }
+
+  .app-shell .topbar {
+    min-height: 62px;
+    padding: max(9px, env(safe-area-inset-top)) 12px 9px;
+    background: var(--portal-surface);
+  }
+
+  .member-shell .topbar {
+    display: none;
+  }
+
+  .app-shell .content {
+    width: 100%;
+    padding: 12px 12px calc(92px + env(safe-area-inset-bottom));
+  }
+
+  .member-shell .content {
+    padding: 0 0 calc(84px + env(safe-area-inset-bottom));
+  }
+
+  .app-shell .member-mobile-dashboard .mobile-shell-inner {
+    padding: 0 0 18px;
+  }
+
+  .app-shell .member-mobile-dashboard .member-mobile-hero {
+    margin-inline: 0;
+  }
+
+  .app-shell .member-mobile-dashboard .mobile-shell-inner > :not(.member-mobile-hero) {
+    margin-inline: 12px;
+  }
+
+  .app-shell .member-savings-page .mobile-shell-inner,
+  .app-shell .member-loans-page .mobile-shell-inner,
+  .app-shell .member-penalties-page .mobile-shell-inner,
+  .app-shell .member-declaration-page .mobile-shell-inner,
+  .app-shell .member-statement-page .mobile-shell-inner,
+  .app-shell .member-reports-page .mobile-shell-inner,
+  .app-shell .member-more-page .mobile-shell-inner {
+    width: 100%;
+    max-width: none;
+    padding: 0 14px calc(92px + env(safe-area-inset-bottom));
+  }
+
+  .app-shell .member-savings-hero,
+  .app-shell .member-loans-hero,
+  .app-shell .member-penalties-hero,
+  .app-shell .member-declaration-hero,
+  .app-shell .member-statement-hero,
+  .app-shell .member-reports-hero,
+  .app-shell .member-more-hero {
+    margin-right: -14px;
+    margin-left: -14px;
+  }
+
+  .app-shell .page-head {
+    align-items: flex-start;
+    min-height: 44px;
+    margin-bottom: 14px;
+  }
+
+  .app-shell .page-head h1 {
+    font-size: 22px;
+  }
+
+  .app-shell .page-head .button-row {
+    width: 100%;
+  }
+
+  .app-shell .btn,
+  .app-shell .btn.btn-sm,
+  .app-shell .icon-btn,
+  .app-shell .tabs button {
+    min-height: 44px;
+  }
+
+  .app-shell .button-row {
+    gap: 8px;
+  }
+
+  .app-shell .button-row .btn {
+    flex: 1 1 auto;
+  }
+
+  .app-shell .panel {
+    padding: 14px;
+  }
+
+  .app-shell .metric > strong {
+    font-size: 19px;
+  }
+
+  .app-shell .mobile-shell-inner {
+    max-width: none;
+    padding: 14px;
+  }
+
+  .member-mobile-dashboard .mobile-shell-inner {
+    padding: 0 12px 18px;
+  }
+
+  .app-shell .mobile-bottom-nav {
+    position: fixed;
+    right: auto;
+    bottom: 0;
+    left: 50%;
+    z-index: 30;
+    display: grid;
+    width: min(480px, 100vw);
+    min-height: 72px;
+    transform: translateX(-50%);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 2px;
+    border: 1px solid var(--portal-line);
+    border-bottom: 0;
+    border-radius: 20px 20px 0 0;
+    background: rgba(255, 255, 255, 0.97);
+    padding: 7px 6px max(7px, env(safe-area-inset-bottom));
+    box-shadow: 0 -8px 28px rgba(31, 41, 51, 0.12);
+    backdrop-filter: blur(14px);
+  }
+
+  .app-shell .mobile-bottom-nav button {
+    min-height: 52px;
+    border-radius: 12px;
+    font-size: 12px;
+  }
+
+  .app-shell .member-loans-bottom-actions .btn,
+  .app-shell .member-savings-progress-stats strong,
+  .app-shell .member-mobile-position strong,
+  .app-shell .member-statement-mobile-context strong,
+  .app-shell .member-statement-mobile-totals strong,
+  .app-shell .member-statement-snapshot-card strong {
+    font-size: 12px;
+  }
+
+  .app-shell .member-loans-breakdown-icon,
+  .app-shell .member-cycle-position-icon,
+  .app-shell .mobile-list-icon,
+  .app-shell .mobile-icon-disc {
+    background: var(--portal-surface-subtle);
+  }
+
+  .ui-overlay {
+    align-items: end;
+    padding: 0;
+  }
+
+  .ui-modal {
+    width: 100%;
+    max-height: min(90svh, 900px);
+    border-right: 0;
+    border-bottom: 0;
+    border-left: 0;
+    border-radius: 18px 18px 0 0;
+  }
+
+  .ui-modal header,
+  .ui-modal footer,
+  .ui-modal-body {
+    padding-inline: 16px;
+  }
+
+  .ui-modal footer .button-row,
+  .ui-modal footer .btn {
+    width: 100%;
+  }
+
+  .ui-drawer {
+    width: min(92vw, 420px);
+  }
+
+  .table-wrap:not(.keep-table-mobile) {
+    border: 0;
+    overflow: visible;
+  }
+
+  .table-wrap:not(.keep-table-mobile) table,
+  .table-wrap:not(.keep-table-mobile) tbody,
+  .table-wrap:not(.keep-table-mobile) tr,
+  .table-wrap:not(.keep-table-mobile) td {
+    display: block;
+    width: 100%;
+  }
+
+  .table-wrap:not(.keep-table-mobile) thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+
+  .table-wrap:not(.keep-table-mobile) tr {
+    margin-bottom: 10px;
+    border: 1px solid var(--portal-line);
+    border-radius: 8px;
+    background: var(--portal-surface);
+    box-shadow: var(--portal-shadow);
+    overflow: hidden;
+  }
+
+  .table-wrap:not(.keep-table-mobile) td {
+    display: grid;
+    grid-template-columns: minmax(104px, 38%) minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+    border-bottom: 1px solid var(--portal-line);
+    padding: 10px 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .table-wrap:not(.keep-table-mobile) td:last-child {
+    border-bottom: 0;
+  }
+
+  .table-wrap:not(.keep-table-mobile) td::before {
+    content: attr(data-label);
+    color: var(--portal-muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+}
+
+@media (max-width: 380px) {
+  .app-shell .content {
+    padding-inline: 10px;
+  }
+
+  .member-shell .content {
+    padding-inline: 0;
+  }
+
+  .app-shell .mobile-shell-inner {
+    padding-inline: 10px;
+  }
+
+  .app-shell .mobile-bottom-nav .mobile-nav-label {
+    font-size: 11px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

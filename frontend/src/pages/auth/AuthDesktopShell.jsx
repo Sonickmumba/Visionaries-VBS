@@ -1,6 +1,7 @@
 import React from "react";
-import { ArrowLeft, Landmark, UsersRound } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import splashArtwork from "../../assets/auth/background-image-splash.webp";
+import { BrandMark } from "../../components/BrandMark.jsx";
 
 const desktopShellClass =
   "relative hidden min-h-[100dvh] w-full flex-col overflow-hidden bg-forest font-sans text-charcoal md:flex";
@@ -12,21 +13,6 @@ const desktopVisualStyle = {
   backgroundRepeat: "no-repeat",
 };
 
-function AuthEmblem() {
-  return (
-    <span
-      className="relative grid h-12 w-12 shrink-0 place-items-center rounded-full border-2 border-solid border-gold bg-cream text-forest shadow-[0_8px_20px_rgba(0,0,0,0.2)]"
-      aria-label="Visionaries Village Banking"
-    >
-      <span className="absolute inset-[3px] rounded-full border border-solid border-forest/20" aria-hidden="true" />
-      <Landmark className="relative -translate-y-1" size={25} strokeWidth={1.8} aria-hidden="true" />
-      <span className="absolute bottom-1.5 grid h-4 w-7 place-items-center rounded-full bg-gold text-forest">
-        <UsersRound size={13} strokeWidth={2.2} aria-hidden="true" />
-      </span>
-    </span>
-  );
-}
-
 export function AuthDesktopShell({ eyebrow, title, subtitle, children, variant = "login", onBackToWelcome }) {
   const isSignup = variant === "signup";
 
@@ -35,7 +21,7 @@ export function AuthDesktopShell({ eyebrow, title, subtitle, children, variant =
       <header className="relative z-[2] flex min-h-20 w-full items-center border-b border-solid border-cream/15 bg-forest/20 px-6 backdrop-blur-[2px] lg:px-10 xl:px-14">
         <div className="mx-auto flex w-full max-w-[1440px] items-center justify-between gap-6">
           <div className="flex min-w-0 items-center gap-3.5 text-cream">
-            <AuthEmblem />
+            <BrandMark size="sm" className="shrink-0 text-cream [&_.brand-mark]:!h-12 [&_.brand-mark]:!w-12" />
             <div className="min-w-0">
               <strong className="block truncate text-[16px] font-semibold leading-5 text-cream">Visionaries Village Banking</strong>
               <small className="mt-0.5 block truncate text-[10px] font-medium leading-4 text-cream/75">
@@ -62,7 +48,7 @@ export function AuthDesktopShell({ eyebrow, title, subtitle, children, variant =
         <div className="hidden self-center lg:block">
           {!isSignup ? (
             <div className="max-w-[560px] text-cream drop-shadow-[0_4px_18px_rgba(0,0,0,0.35)]">
-              <p className="m-0 font-serif text-[44px] font-semibold leading-[1.08] xl:text-[54px]">
+              <p className="m-0 font-sans text-[44px] font-extrabold leading-[1.08] xl:text-[54px]">
                 Welcome back
                 <span className="mt-1 block text-gold">to your community.</span>
               </p>
@@ -70,7 +56,17 @@ export function AuthDesktopShell({ eyebrow, title, subtitle, children, variant =
                 Secure records. Transparent banking. Shared progress.
               </p>
             </div>
-          ) : null}
+          ) : (
+            <div className="max-w-[570px] text-cream drop-shadow-[0_4px_18px_rgba(0,0,0,0.35)]">
+              <p className="m-0 font-sans text-[42px] font-extrabold leading-[1.08] xl:text-[52px]">
+                Join your community.
+                <span className="mt-1 block text-gold">Build progress together.</span>
+              </p>
+              <p className="mb-0 mt-5 max-w-[500px] text-[14px] font-medium leading-6 text-cream/90">
+                Create secure member access for transparent savings, loans, declarations, and statements.
+              </p>
+            </div>
+          )}
         </div>
 
         <section
@@ -88,7 +84,7 @@ export function AuthDesktopShell({ eyebrow, title, subtitle, children, variant =
           ) : null}
 
           <header className={isSignup ? "mb-4" : "mb-7"}>
-            <p className="mb-2 text-[11px] font-extrabold uppercase tracking-[0.06em] text-emerald">{eyebrow}</p>
+            <p className="mb-2 text-[11px] font-extrabold uppercase tracking-normal text-emerald">{eyebrow}</p>
             <h2 className="m-0 text-[32px] font-extrabold leading-[1.15] text-charcoal">{title}</h2>
             <p className="mb-0 mt-2 max-w-[440px] text-[14px] font-normal leading-[1.55] text-charcoal/70">{subtitle}</p>
           </header>

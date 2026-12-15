@@ -135,3 +135,15 @@ export async function sendAdminMfaEmail({ to, code }) {
     `,
   });
 }
+
+export async function sendPasswordResetEmail({ to, token }) {
+  const link = `${env.frontendOrigin}/?resetToken=${encodeURIComponent(token)}`;
+  return sendEmail({
+    to,
+    subject: "Reset your Visionaries Village Banking password",
+    text: `Reset your password within 30 minutes: ${link}. Ignore this email if you did not request it.`,
+    html: `<p><a href="${link}">Reset your password</a> within 30 minutes.</p>
+      <p>If you did not request this, you can ignore this email.</p>`,
+    devLink: link,
+  });
+}

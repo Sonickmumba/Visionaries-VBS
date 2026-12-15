@@ -116,7 +116,7 @@ describe("member savings screen", () => {
     expect(html).toContain("One-Time Contributions");
     expect(html).toContain("Approved declaration savings deposit");
     expect(html).toContain("K17,250");
-    expect(html).toContain("aria-label=\"Primary mobile navigation\"");
+    expect(html).toContain("mobile-shell has-bottom-nav");
   });
 
   it("routes my-savings to the dedicated member savings page", () => {

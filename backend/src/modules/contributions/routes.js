@@ -1,6 +1,7 @@
+import { financialWrite } from "../../services/idempotencyService.js";
 import express from "express";
 import { z } from "zod";
-import { query, withTransaction } from "../../db/pool.js";
+import { query } from "../../db/pool.js";
 import { requireAuth, requireRole } from "../../middleware/auth.js";
 import { requireConsistentCycleReferences, requireCycleMemberAccessFromParam, requireUnlockedMonthFromBody } from "../../middleware/domainGuards.js";
 import { validate } from "../../middleware/validate.js";
@@ -22,7 +23,7 @@ const contributionSchema = z.object({
 
 contributionsRouter.post("/", requireRole("ADMIN"), validate(contributionSchema), requireConsistentCycleReferences(), requireUnlockedMonthFromBody(), async (req, res, next) => {
   try {
-    const result = await withTransaction(async (client) => {
+    const result = await financialWrite(req, res, async (client) => {
       const existing = await client.query(
         `SELECT id FROM contribution_payments
          WHERE cycle_id = $1 AND cycle_member_id = $2 AND contribution_type = $3

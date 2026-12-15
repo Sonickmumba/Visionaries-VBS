@@ -1,3 +1,4 @@
+import { requireReview } from "../reviews/routes.js";
 import express from "express";
 import { z } from "zod";
 import { query, withTransaction } from "../../db/pool.js";
@@ -357,7 +358,7 @@ penaltiesRouter.post("/:id/convert-to-loan", requireRole("ADMIN"), validate(z.ob
   }
 });
 
-penaltiesRouter.post("/:id/waive", requireRole("ADMIN"), validate(z.object({ reason: z.string().min(1) })), requireUnlockedMonthForPenaltyParam(), async (req, res, next) => {
+penaltiesRouter.post("/:id/waive", requireRole("ADMIN"), validate(z.object({ reason: z.string().min(1) })), requireUnlockedMonthForPenaltyParam(), requireReview, async (req, res, next) => {
   try {
     const result = await withTransaction(async (client) => {
       const idem = await runIdempotent(client, req, `POST /api/penalties/${req.params.id}/waive`, async () => {
@@ -410,7 +411,7 @@ penaltiesRouter.post("/:id/waive", requireRole("ADMIN"), validate(z.object({ rea
   }
 });
 
-penaltiesRouter.post("/:id/reverse", requireRole("ADMIN"), validate(z.object({ reason: z.string().min(1) })), requireUnlockedMonthForPenaltyParam(), async (req, res, next) => {
+penaltiesRouter.post("/:id/reverse", requireRole("ADMIN"), validate(z.object({ reason: z.string().min(1) })), requireUnlockedMonthForPenaltyParam(), requireReview, async (req, res, next) => {
   try {
     const result = await withTransaction(async (client) => {
       const idem = await runIdempotent(client, req, `POST /api/penalties/${req.params.id}/reverse`, async () => {

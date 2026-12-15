@@ -10,7 +10,7 @@ Full-stack village banking application for Visionaries cycle-based savings, loan
 
 ## Prerequisites
 
-- Node.js 20 or newer
+- Node.js 22.12+ (22.x) or 24.x recommended for development
 - npm
 - Docker Desktop or another Docker Compose compatible runtime
 

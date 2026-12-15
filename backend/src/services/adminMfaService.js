@@ -27,6 +27,8 @@ export function assertAdminMfaCode(req, code) {
     throw unauthorized("Admin verification code has expired. Please sign in again.");
   }
   if (hashCode(String(code || "")) !== challenge.codeHash) {
+    challenge.failures = (challenge.failures || 0) + 1;
+    if (challenge.failures >= 5) clearAdminMfa(req);
     throw unauthorized("Invalid admin verification code.");
   }
   return challenge.userId;

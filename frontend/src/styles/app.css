@@ -10,14 +10,18 @@
   --palette-dark-charcoal: #1F2933;
   --palette-soft-red: #E25D5D;
   --text: #1F2933;
-  --muted: #1F2933;
-  --surface: #F7F4EE;
+  --muted: #68727D;
+  --surface: #FFFFFF;
+  --surface-subtle: #F3F5F4;
   --line: #E6E8EB;
   --brand-green: #127A5A;
   --brand-green-deep: #0D3B2E;
   --brand-teal: #127A5A;
   --brand-gold: #D9A227;
   --brand-gold-soft: #F7F4EE;
+  --semantic-info: #2F6FB0;
+  --semantic-violet: #6D5BD0;
+  --semantic-teal: #0F766E;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 }

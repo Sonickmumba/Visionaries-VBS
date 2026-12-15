@@ -1,3 +1,4 @@
+import { workflowClient } from "./workflowClient.js";
 import { PassThrough, Readable } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -50,6 +51,7 @@ function inject({ method = "GET", url, headers = {}, body = null }) {
     req.method = method;
     req.url = url;
     req.headers = {
+      "idempotency-key": "workflow-test",
       host: "localhost",
       ...(body ? { "content-type": "application/json", "content-length": String(payload.length) } : {}),
       ...headers,
@@ -109,9 +111,7 @@ describe("API integration smoke tests", () => {
     mocks.query.mockReset();
     mocks.clientQuery.mockReset();
     mocks.withTransaction.mockReset();
-    mocks.withTransaction.mockImplementation(async (work) => work({
-      query: mocks.clientQuery,
-    }));
+    mocks.withTransaction.mockImplementation(work => work(workflowClient(mocks.clientQuery)));
     clearNotificationsForTests();
   });
 
@@ -596,7 +596,7 @@ describe("API integration smoke tests", () => {
       .mockResolvedValueOnce({
         rows: [{
           id: "month-1",
-          declaration_window_start: "2020-01-01",
+          within_window: true, declaration_window_start: "2020-01-01",
           declaration_window_end: "2030-01-03",
         }],
       });
@@ -1266,22 +1266,16 @@ describe("API integration smoke tests", () => {
       .mockResolvedValueOnce({ rows: [{ cycle_member_id: cycleMemberId }] })
       .mockResolvedValueOnce({ rows: [{ id: "penalty-type", amount: "100" }] })
       .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [{ id: "penalty-ledger", transaction_type: "PENALTY_ASSESSMENT", amount: "100" }] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [{ id: "penalty-row" }] })
-      .mockResolvedValueOnce({ rows: [previousSums] })
-      .mockResolvedValueOnce({ rows: [currentSums] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [{ id: "savings-interest-ledger", transaction_type: "SAVINGS_INTEREST", amount: "322.5" }] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [{ id: "loan-interest-ledger", transaction_type: "LOAN_INTEREST_ASSESSMENT", amount: "300" }] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] }) // penalty header
+      .mockResolvedValueOnce({ rows: [] }) // penalty lines
+      .mockResolvedValueOnce({ rows: [] }) // penalty record
+      .mockResolvedValueOnce({ rows: [
+        { ...previousSums, cycle_member_id: cycleMemberId, current_month: false },
+        { ...currentSums, cycle_member_id: cycleMemberId, current_month: true },
+      ] })
+      .mockResolvedValueOnce({ rows: [] }) // interest headers
+      .mockResolvedValueOnce({ rows: [] }) // interest lines
+      .mockResolvedValueOnce({ rows: [] }) // existing common interest
       .mockResolvedValueOnce({ rows: [cycle] })
       .mockResolvedValueOnce({ rows: [{ id: cycleMonthId, cycle_id: cycleId }] })
       .mockResolvedValueOnce({ rows: [{ contributions: "3000", loans: "500" }] })
@@ -1303,14 +1297,14 @@ describe("API integration smoke tests", () => {
         }],
       })
       .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [{ id: "common-interest-ledger", transaction_type: "COMMON_INTEREST_ASSESSMENT", amount: "375" }] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [{ id: "common-interest-allocation", final_charge: "375" }] })
       .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [previousSums] })
-      .mockResolvedValueOnce({ rows: [currentSums] })
+      .mockResolvedValueOnce({ rows: [
+        { ...previousSums, cycle_member_id: cycleMemberId, current_month: false },
+        { ...currentSums, cycle_member_id: cycleMemberId, current_month: true },
+      ] })
       .mockResolvedValueOnce({
         rows: [{
           id: "snapshot-1",
@@ -1354,13 +1348,13 @@ describe("API integration smoke tests", () => {
     expect(response.body.data.commonInterest.allocations).toHaveLength(1);
     expect(mocks.clientQuery.mock.calls.some((call) => call[0].includes("INSERT INTO penalties"))).toBe(true);
     expect(mocks.clientQuery.mock.calls.some((call) => call[1]?.[3] === "SAVINGS_INTEREST")).toBe(true);
-    expect(mocks.clientQuery.mock.calls.some((call) => call[1]?.[3] === "LOAN_INTEREST_ASSESSMENT")).toBe(true);
+    expect(mocks.clientQuery.mock.calls.some((call) => call[1]?.[13] === "LOAN_INTEREST_ASSESSMENT")).toBe(true);
     expect(mocks.clientQuery.mock.calls.some((call) => call[0].includes("INSERT INTO member_monthly_snapshots"))).toBe(true);
     expect(mocks.clientQuery.mock.calls.some((call) => call[0].includes("INSERT INTO cycle_month_summaries"))).toBe(true);
     expect(mocks.clientQuery.mock.calls.some((call) => call[0].includes("UPDATE cycle_months SET status = 'LOCKED'"))).toBe(true);
     expect(mocks.clientQuery.mock.calls.some((call) => call[0].includes("INSERT INTO audit_logs") && call[1]?.[1] === "APPROVE")).toBe(true);
     expect(mocks.clientQuery.mock.calls.find((call) => call[1]?.[3] === "SAVINGS_INTEREST")[1][4]).toBe(322.5);
-    expect(mocks.clientQuery.mock.calls.find((call) => call[1]?.[3] === "LOAN_INTEREST_ASSESSMENT")[1][4]).toBe(300);
+    expect(mocks.clientQuery.mock.calls.find((call) => call[1]?.[13] === "LOAN_INTEREST_ASSESSMENT")[1][14]).toBe(300);
     expect(mocks.clientQuery.mock.calls.find((call) => call[0].includes("INSERT INTO common_interest_allocations"))[1][10]).toBe(375);
   });
 
@@ -1379,7 +1373,6 @@ describe("API integration smoke tests", () => {
   it("allows members to open the read-only reports center for all cycle members", async () => {
     mocks.query
       .mockResolvedValueOnce({ rows: [{ id: "11111111-1111-4111-8111-111111111111", name: "Main Cycle", minimum_borrowing_amount: 20000 }] })
-      .mockResolvedValueOnce({ rows: [{ id: "22222222-2222-4222-8222-222222222222", month_number: 1, status: "OPEN" }] })
       .mockResolvedValueOnce({ rows: [{ id: "22222222-2222-4222-8222-222222222222", month_number: 1, status: "OPEN" }] })
       .mockResolvedValueOnce({
         rows: [
@@ -1403,7 +1396,7 @@ describe("API integration smoke tests", () => {
     expect(response.body.data.rows).toHaveLength(2);
     expect(response.body.data.rows.map((row) => row.first_name)).toEqual(["Mary", "John"]);
     expect(mocks.query.mock.calls[3][0]).not.toContain("m.user_id");
-    expect(mocks.query.mock.calls[4][0]).not.toContain("m.user_id");
+    expect(mocks.query.mock.calls[2][0]).not.toContain("m.user_id");
   });
 
   it("allows members to view group converted-penalty reports without admin actions", async () => {

@@ -17,6 +17,7 @@ import {
   Button,
   Card,
   DataTable,
+  Pagination,
   EmptyState,
   Select,
   Skeleton,
@@ -233,14 +234,14 @@ function RunResult({ result }) {
         <div>
           <span className="text-xs font-black uppercase text-emerald">Approved Run</span>
           <h2 className="my-0.5 text-xl font-extrabold text-charcoal">Monthly Closing Posted</h2>
-          <p className="m-0 text-sm font-extrabold text-charcoal/75">{(result.snapshots || []).length} member snapshots created.</p>
+          <p className="m-0 text-sm font-extrabold text-charcoal/75">{result.snapshotCount ?? (result.snapshots || []).length} member snapshots created.</p>
         </div>
         <Badge text={run.status || "APPROVED"} tone="green" />
       </div>
       <div className="detail-grid closing-detail-grid grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         <DetailValue label="Run Number" value={run.run_number || "-"} />
         <DetailValue label="Approved" value={dateOnly(run.approved_at || run.completed_at)} />
-        <DetailValue label="Snapshots" value={(result.snapshots || []).length} />
+        <DetailValue label="Snapshots" value={result.snapshotCount ?? (result.snapshots || []).length} />
         <DetailValue label="Common Interest Pool" value={money(commonInterestRun.common_interest_pool || summary.common_interest_pool)} />
       </div>
       <div className="closing-overview-strip">
@@ -281,6 +282,7 @@ export function MonthlyClosingPage({
   const [lockMonth, setLockMonth] = useState(false);
   const [preview, setPreview] = useState(initialPreview);
   const [result, setResult] = useState(initialResult);
+  const [page, setPage] = useState(1);
   const [activeTab, setActiveTab] = useState("overview");
   const [errors, setErrors] = useState({});
   const [message, setMessage] = useState("");
@@ -319,6 +321,7 @@ export function MonthlyClosingPage({
     setError("");
     try {
       const response = await closingApi(closingPreviewQuery({ cycleId, cycleMonthId }));
+      setPage(1);
       setPreview(response.data);
       if (clearResult) setResult(null);
     } catch (err) {
@@ -362,6 +365,9 @@ export function MonthlyClosingPage({
   const totals = preview?.totals || {};
   const members = preview?.members || [];
   const exceptions = useMemo(() => closingExceptions(members), [members]);
+  const visible = activeTab === "exceptions" ? exceptions : members;
+  const pageCount = Math.ceil(visible.length / 50);
+  const pageRows = visible.slice((page - 1) * 50, page * 50);
   const stepIndex = closingStepIndex(preview, result);
 
   return (
@@ -371,7 +377,7 @@ export function MonthlyClosingPage({
       actions={(
         <>
           <Button type="button" icon={RefreshCw} onClick={loadPreview} loading={loading}>Refresh Preview</Button>
-          <Button type="button" variant="danger" icon={FileCheck2} onClick={runClosing} loading={busy === "run"} disabled={preview?.cycleMonth?.status === "LOCKED"}>
+          <Button type="button" variant="danger" icon={FileCheck2} onClick={runClosing} loading={busy === "run"} disabled={loading || !preview?.cycleMonth || preview.cycleMonth.status === "LOCKED"}>
             Run Closing
           </Button>
         </>
@@ -381,16 +387,17 @@ export function MonthlyClosingPage({
       {error ? <Alert tone="danger" title="Monthly closing failed">{error}</Alert> : null}
       {errors.locked ? <Alert tone="warning" title="Month locked">{errors.locked}</Alert> : null}
 
+      {busy === "run" && <p role="status">Processing monthly closing. Waiting for the final ledger totals…</p>}
       <ClosingHero preview={preview} totals={totals} exceptions={exceptions} />
 
       <div className="admin-mobile-action-row closing-mobile-actions-row mobile-only flex gap-2" aria-label="Monthly closing quick actions">
         <Button type="button" icon={RefreshCw} onClick={loadPreview} loading={loading}>Refresh</Button>
-        <Button type="button" variant="danger" icon={FileCheck2} onClick={runClosing} loading={busy === "run"} disabled={preview?.cycleMonth?.status === "LOCKED"}>
+        <Button type="button" variant="danger" icon={FileCheck2} onClick={runClosing} loading={busy === "run"} disabled={loading || !preview?.cycleMonth || preview.cycleMonth.status === "LOCKED"}>
           Run
         </Button>
       </div>
 
-      <section className="panel closing-context mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
+      <fieldset disabled={busy === "run"} className="panel closing-context mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
         <div className="form-grid three grid gap-3 md:grid-cols-3">
           <Select
             label="Cycle"
@@ -420,7 +427,7 @@ export function MonthlyClosingPage({
           <input type="checkbox" checked={lockMonth} onChange={(event) => setLockMonth(event.target.checked)} />
           <span><Lock size={15} aria-hidden="true" /> Lock month after approval</span>
         </label>
-      </section>
+      </fieldset>
 
       <section className="panel closing-steps-panel mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
         <div className="panel-head mb-3 flex items-center justify-between gap-3">
@@ -444,7 +451,7 @@ export function MonthlyClosingPage({
 
           <Tabs
             active={activeTab}
-            onChange={setActiveTab}
+            onChange={tab => { setPage(1); setActiveTab(tab); }}
             label="Monthly closing tabs"
             tabs={[
               { id: "overview", label: "Overview" },
@@ -483,17 +490,20 @@ export function MonthlyClosingPage({
             </section>
           ) : null}
 
+          {["members","exceptions"].includes(activeTab) && pageCount > 1 && (
+            <Pagination page={page} totalPages={pageCount} onPageChange={setPage} />
+          )}
           {activeTab === "members" ? (
             <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
               <div className="panel-head mb-3 flex items-center justify-between gap-3">
                 <h2 className="m-0 text-lg font-extrabold text-charcoal">Member Snapshots</h2>
                 <Badge text={`${members.length} members`} tone="blue" />
               </div>
-              <MemberSnapshotCards members={members} />
+              <MemberSnapshotCards members={pageRows} />
               <div className="closing-desktop-table">
                 <DataTable
                   columns={["Member", "Declaration", "Loan B/F", "New Loan", "Loan Interest", "Repayments", "Loan C/F", "Borrowing Status", "Penalty"]}
-                  rows={members.map((member) => [
+                  rows={pageRows.map((member) => [
                     memberName(member),
                     <Badge text={statusLabel(member.declarationStatus)} tone={statusTone(member.declarationStatus)} />,
                     money(member.loanBroughtForward),
@@ -516,11 +526,11 @@ export function MonthlyClosingPage({
                 <h2 className="m-0 text-lg font-extrabold text-charcoal">Exceptions</h2>
                 <Badge text={`${exceptions.length} items`} tone={exceptions.length ? "amber" : "green"} />
               </div>
-              <ExceptionCards exceptions={exceptions} />
+              <ExceptionCards exceptions={pageRows} />
               <div className="closing-desktop-table">
                 <DataTable
                   columns={["Member", "Issue", "Expected Closing Action", "Amount"]}
-                  rows={exceptions.map((member) => {
+                  rows={pageRows.map((member) => {
                     const missed = member.declarationStatus === "MISSED";
                     return [
                       memberName(member),

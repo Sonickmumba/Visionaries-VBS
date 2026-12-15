@@ -22,7 +22,7 @@ export function sessionMiddleware() {
     store: sessionStore(),
     resave: false,
     saveUninitialized: false,
-    rolling: true,
+    rolling: false,
     cookie: {
       httpOnly: true,
       secure: env.nodeEnv === "production",

@@ -78,21 +78,21 @@ describe("notifications", () => {
     expect(html).toContain("Month 2");
     expect(html).toContain("Open Reports");
     expect(html).toContain("Mark all read");
-    expect(html).toContain("Notification quick actions");
-    const actionStart = html.indexOf('aria-label="Notification quick actions"');
-    const actionEnd = html.indexOf("</div><section", actionStart);
-    const actionHtml = html.slice(actionStart, actionEnd);
-    expect(actionHtml).toContain("Reports");
-    expect(actionHtml).not.toContain("Refresh");
+    expect(html).toContain('aria-label="Filter notifications"');
+    expect(html).toContain("All 3");
+    expect(html).toContain("Declarations 1");
+    expect(html).toContain("Loans 1");
+    expect(html).toContain("Financial 1");
+    expect(html).toContain("Monday, Jun 22");
   });
 
   it("renders member notifications without duplicating alerts in the bottom nav", () => {
     const html = renderToStaticMarkup(<NotificationsPage initialEvents={events} setPage={() => {}} role="MEMBER" />);
 
     expect(html).toContain("member-notifications-shell");
-    expect(html).toContain("Primary mobile navigation");
     expect(html).toContain("Reports");
     expect(html).not.toContain("Alerts");
+    expect(html).not.toContain("Primary mobile navigation");
   });
 
   it("renders a notification card with report action", () => {
@@ -139,11 +139,9 @@ describe("notifications", () => {
     expect(source).toContain("actionTarget");
     expect(source).toContain("target.adminPage");
     expect(source).toContain("target.memberPage");
-    expect(source).toContain("memberMobileNavItems");
-    expect(source).toContain("my-notifications");
     expect(source).toContain("member-notifications-shell");
-    expect(source).toContain("notifications-mobile-actions");
-    expect(css).toContain(".notifications-mobile-actions");
+    expect(source).toContain("notifications-filter-bar");
+    expect(source).toContain("notification-date-group");
     expect(css).toContain("grid-template-columns: minmax(0, 1fr)");
     expect(css).toContain(".notifications-mobile-topbar");
     expect(css).toContain(".member-notifications-shell .mobile-bottom-nav");

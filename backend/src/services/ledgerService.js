@@ -1,7 +1,15 @@
+import { insertRows } from "../db/batch.js";
+import { randomUUID } from "node:crypto";
 import { badRequest } from "../utils/httpError.js";
 
 function cents(value = 0) {
-  return Math.round(Number(value || 0) * 100);
+  const number = Number(value);
+  if (number === 0) return 0;
+  if (!Number.isFinite(number) || Math.abs(number) >= 1e12) throw badRequest("Invalid ledger amount");
+  // Match NUMERIC(14,2) per line, including decimal ties, before summing.
+  const [whole, fraction = ""] = Math.abs(number) < 0.001 ? ["0"] : String(Math.abs(number)).split(".");
+  return Math.sign(number) * (Number(whole) * 100 + Number(fraction.padEnd(2, "0").slice(0, 2))
+    + (Number(fraction[2]) >= 5 ? 1 : 0));
 }
 
 function validateLedgerEntries({ amount, sourceTable, sourceId, entries }) {
@@ -27,14 +35,17 @@ function validateLedgerEntries({ amount, sourceTable, sourceId, entries }) {
     if (entryDebit === 0 && entryCredit === 0) {
       throw badRequest("Ledger entry must contain a debit or credit amount");
     }
-    debit += entryDebit;
-    credit += entryCredit;
+    const debitNgwee = cents(entryDebit);
+    const creditNgwee = cents(entryCredit);
+    if (!debitNgwee && !creditNgwee) throw badRequest("Ledger amount is below one ngwee");
+    debit += debitNgwee;
+    credit += creditNgwee;
   }
 
-  if (cents(debit) !== cents(credit)) {
+  if (debit !== credit) {
     throw badRequest("Ledger entries must balance");
   }
-  if (cents(amount) !== cents(debit)) {
+  if (cents(amount) !== debit) {
     throw badRequest("Ledger transaction amount must match the balanced debit and credit total");
   }
 }
@@ -90,7 +101,7 @@ export async function reverseLedgerTransaction(client, {
   if (!reason?.trim()) throw badRequest("Reversal reason is required");
 
   const original = (await client.query(
-    "SELECT * FROM ledger_transactions WHERE id = $1",
+    "SELECT * FROM ledger_transactions WHERE id = $1 FOR UPDATE",
     [ledgerTransactionId]
   )).rows[0];
   if (!original) {
@@ -156,4 +167,28 @@ export async function reverseLedgerTransaction(client, {
   }
 
   return { original, reversal };
+}
+
+// Caller owns the transaction. Assign IDs before inserting so links never
+// depend on the order of rows returned by PostgreSQL.
+export async function postLedgerBatch(client, postings) {
+  const headers = [];
+  const lines = [];
+  for (const posting of postings) {
+    validateLedgerEntries(posting);
+    const id = randomUUID();
+    const { cycleId, cycleMonthId, cycleMemberId, transactionType, amount, description,
+      sourceTable, sourceId, postedBy, entries } = posting;
+    headers.push([cycleId, cycleMonthId, cycleMemberId, transactionType, amount, description,
+      sourceTable, sourceId, postedBy, id]);
+    for (const entry of entries) {
+      lines.push([id, cycleId, entry.cycleMemberId ?? cycleMemberId, entry.accountType,
+        entry.debit || 0, entry.credit || 0, entry.memo || null]);
+    }
+  }
+  await insertRows(client, `INSERT INTO ledger_transactions
+    (cycle_id,cycle_month_id,cycle_member_id,transaction_type,amount,description,source_table,source_id,posted_by,id)`, headers);
+  await insertRows(client, `INSERT INTO ledger_entries
+    (ledger_transaction_id,cycle_id,cycle_member_id,account_type,debit,credit,memo)`, lines);
+  return headers.map(row => row.at(-1));
 }

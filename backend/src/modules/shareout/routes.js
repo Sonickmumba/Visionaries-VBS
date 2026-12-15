@@ -1,3 +1,4 @@
+import { financialWrite } from "../../services/idempotencyService.js";
 import express from "express";
 import { z } from "zod";
 import { query, withTransaction } from "../../db/pool.js";
@@ -103,7 +104,7 @@ shareoutRouter.post("/post", requireRole("ADMIN"), validate(z.object({
   notes: z.string().optional().nullable(),
 })), async (req, res, next) => {
   try {
-    const result = await withTransaction(async (client) => postShareout(client, {
+    const result = await financialWrite(req, res, async (client) => postShareout(client, {
       cycleId: req.body.cycleId,
       postedBy: req.user.id,
       notes: req.body.notes || null,

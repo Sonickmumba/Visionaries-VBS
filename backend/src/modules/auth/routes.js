@@ -1,3 +1,4 @@
+import { sendPasswordResetEmail } from "../../services/emailDeliveryService.js";
 import express from "express";
 import bcrypt from "bcryptjs";
 import { promisify } from "node:util";
@@ -13,6 +14,8 @@ import { audit } from "../../services/auditService.js";
 import { assertAdminMfaCode, beginAdminMfa, clearAdminMfa, shouldRequireAdminMfa } from "../../services/adminMfaService.js";
 import {
   acceptInvitationToken,
+  createAuthEmailToken,
+  resetPasswordWithToken,
   sendSignupVerification,
   verifyEmailToken,
 } from "../../services/emailVerificationService.js";
@@ -24,7 +27,12 @@ export const authRouter = express.Router();
 const authRateLimit = createRateLimiter({
   windowMs: env.authRateLimitWindowMs,
   max: env.authRateLimitMax,
-  keyGenerator: (req) => `${req.ip || req.socket?.remoteAddress || "unknown"}:${String(req.body?.email || "").toLowerCase()}`,
+  keyGenerator(req) {
+    const client = req.ip || req.socket?.remoteAddress || "unknown";
+    const account = req.path === "/mfa/verify" ? req.session?.pendingAdminMfa?.userId
+      : req.path === "/reset-password" ? "reset" : req.body?.email;
+    return `${client}:${String(account || "").toLowerCase()}`;
+  },
   prefix: "auth",
 });
 
@@ -82,6 +90,7 @@ async function loginWithRegeneratedSession(req, user) {
     await promisify(req.session.regenerate.bind(req.session))();
   }
   await promisify(req.login.bind(req))(user);
+  req.session.authenticatedAt = Date.now();
   return ensureCsrfToken(req);
 }
 
@@ -133,7 +142,7 @@ authRouter.post("/mfa/verify", authRateLimit, validate(mfaVerifySchema), async (
       [userId]
     );
     const user = result.rows[0];
-    if (!user) throw unauthorized("Invalid admin verification code.");
+    if (!user?.email_verified_at || user.role !== "ADMIN") throw unauthorized("Invalid admin verification code.");
 
     clearAdminMfa(req);
     const csrfToken = await loginWithRegeneratedSession(req, user);
@@ -246,6 +255,7 @@ authRouter.post("/accept-invite", authRateLimit, validate(acceptInvitationSchema
       });
       return accepted;
     });
+    if (shouldRequireAdminMfa(user)) return res.json({ signInRequired: true });
     const csrfToken = await loginWithRegeneratedSession(req, user);
     res.json({ message: "Invitation accepted.", user, csrfToken });
   } catch (error) {
@@ -285,10 +295,42 @@ authRouter.get("/me", requireAuth, async (req, res, next) => {
   }
 });
 
-authRouter.post("/forgot-password", authRateLimit, (req, res) => {
-  res.json({ message: "If the email exists, a reset link will be sent." });
+authRouter.post("/forgot-password", authRateLimit, validate(z.object({
+  email: z.string().email(),
+})), async (req, res, next) => {
+  try {
+    const reset = await withTransaction(async client => {
+      const { rows: [user] } = await client.query(
+        "SELECT id, email FROM users WHERE email = $1 AND is_active AND email_verified_at IS NOT NULL FOR UPDATE",
+        [req.body.email.toLowerCase()]
+      );
+      if (!user) return null;
+      const token = await createAuthEmailToken(client, {
+        userId: user.id, tokenType: "PASSWORD_RESET", ttlHours: 0.5, req,
+      });
+      return { to: user.email, token };
+    });
+    res.json({ message: "If the email exists, a reset link will be sent." });
+    if (reset) {
+      sendPasswordResetEmail(reset).then(delivery => {
+        if (delivery.skipped) console.warn("Password reset email delivery skipped");
+      }).catch(() => console.error("Password reset email delivery failed"));
+    }
+  } catch (error) {
+    next(error);
+  }
 });
 
-authRouter.post("/reset-password", authRateLimit, (req, res) => {
-  res.json({ message: "Password reset endpoint is scaffolded for email provider integration." });
+authRouter.post("/reset-password", authRateLimit, validate(z.object({
+  token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  password: z.string().min(10).refine(value => Buffer.byteLength(value) <= 72),
+}).strict()), async (req, res, next) => {
+  try {
+    validatePasswordPolicy(req.body.password);
+    const hash = await bcrypt.hash(req.body.password, 12);
+    await withTransaction(client => resetPasswordWithToken(client, req.body.token, hash));
+    res.json({ message: "Your password has been reset. Sign in with your new password." });
+  } catch (error) {
+    next(error);
+  }
 });

@@ -1,6 +1,8 @@
+import { requireReview } from "../reviews/routes.js";
+import { financialWrite } from "../../services/idempotencyService.js";
 import express from "express";
 import { z } from "zod";
-import { query, withTransaction } from "../../db/pool.js";
+import { query } from "../../db/pool.js";
 import { requireAuth, requireRole } from "../../middleware/auth.js";
 import { validate } from "../../middleware/validate.js";
 import { audit } from "../../services/auditService.js";
@@ -98,9 +100,9 @@ ledgerRouter.get("/:id", async (req, res, next) => {
 
 ledgerRouter.post("/:id/reverse", requireRole("ADMIN"), validate(z.object({
   reason: z.string().min(3),
-})), async (req, res, next) => {
+})), requireReview, async (req, res, next) => {
   try {
-    const result = await withTransaction(async (client) => {
+    const result = await financialWrite(req, res, async (client) => {
       const { original, reversal } = await reverseLedgerTransaction(client, {
         ledgerTransactionId: req.params.id,
         reason: req.body.reason,

@@ -30,6 +30,7 @@ export const env = {
   emailDevFallback: process.env.EMAIL_DEV_FALLBACK === "true",
   emailVerificationTtlHours: Number(process.env.EMAIL_VERIFICATION_TTL_HOURS || 24),
   invitationTtlHours: Number(process.env.INVITATION_TTL_HOURS || 72),
+  dualApproval: process.env.NODE_ENV === "production" || process.env.DUAL_APPROVAL === "true",
   adminMfaRequired: process.env.ADMIN_MFA_REQUIRED === "true",
   adminMfaTtlMinutes: Number(process.env.ADMIN_MFA_TTL_MINUTES || 10),
 };
@@ -38,6 +39,17 @@ export function validateProductionEnv(config = env, rawEnv = process.env) {
   if (config.nodeEnv !== "production") return;
 
   const errors = [];
+  try {
+    const origin = new URL(config.frontendOrigin);
+    if (origin.protocol !== "https:" || origin.origin !== config.frontendOrigin) throw new Error();
+  } catch { errors.push("FRONTEND_ORIGIN must be an HTTPS origin without a path."); }
+  if (!config.adminMfaRequired) errors.push("ADMIN_MFA_REQUIRED must be enabled.");
+  if (!(config.adminMfaTtlMinutes > 0 && config.adminMfaTtlMinutes <= 15)) errors.push("Invalid MFA lifetime.");
+  if (!(config.sessionMaxAgeMs > 0 && config.sessionMaxAgeMs <= 86400000)) errors.push("Invalid session lifetime.");
+  if (!Number.isSafeInteger(config.authRateLimitMax) || config.authRateLimitMax < 1 ||
+      !Number.isSafeInteger(config.authRateLimitWindowMs) || config.authRateLimitWindowMs < 1) {
+    errors.push("Set positive authentication rate limits.");
+  }
   if (!rawEnv.DATABASE_URL) errors.push("DATABASE_URL is required in production.");
   if (!rawEnv.FRONTEND_ORIGIN) errors.push("FRONTEND_ORIGIN is required in production.");
   if (config.frontendOrigin.includes("localhost") || config.frontendOrigin.includes("127.0.0.1")) {

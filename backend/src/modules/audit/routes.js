@@ -1,15 +1,10 @@
+import { csvEscape } from "../../utils/csv.js";
 import express from "express";
 import { query } from "../../db/pool.js";
 import { requireAuth, requireRole } from "../../middleware/auth.js";
 
 export const auditRouter = express.Router();
 auditRouter.use(requireAuth, requireRole("ADMIN", "AUDITOR"));
-
-function csvEscape(value) {
-  if (value === null || value === undefined) return "";
-  const normalized = typeof value === "object" ? JSON.stringify(value) : String(value);
-  return `"${normalized.replaceAll("\"", "\"\"")}"`;
-}
 
 function sendCsv(res, { filename, rows }) {
   const columns = Object.keys(rows[0] || {});

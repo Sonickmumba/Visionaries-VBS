@@ -37,6 +37,7 @@ describe("QA-004 backend regression suite", () => {
     const client = {
       calls: [],
       async query(sql, params = []) {
+        if (sql.includes("pg_advisory_xact_lock")) return { rows: [] };
         this.calls.push({ sql, params });
         if (sql.includes("SELECT response_status")) return { rows: stored.request_hash ? [stored] : [] };
         if (sql.includes("INSERT INTO idempotency_keys")) {

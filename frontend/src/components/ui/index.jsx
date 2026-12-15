@@ -1,4 +1,4 @@
-import React, { useId } from "react";
+import React, { useEffect, useId, useRef } from "react";
 import {
   AlertCircle,
   Bell,
@@ -30,27 +30,27 @@ const buttonToneClasses = {
 };
 
 const badgeToneClasses = {
-  green: "bg-cream text-emerald",
-  blue: "bg-mist text-emerald",
-  amber: "bg-cream text-gold",
-  red: "bg-cream text-alert",
+  green: "bg-emerald/10 text-emerald",
+  blue: "bg-info/10 text-info",
+  amber: "bg-gold/15 text-forest",
+  red: "bg-alert/10 text-alert",
   gray: "bg-mist text-charcoal",
-  purple: "bg-cream text-emerald",
+  purple: "bg-violet/10 text-violet",
 };
 
 const cardToneClasses = {
   green: "border-l-emerald text-emerald",
-  blue: "border-l-emerald text-emerald",
-  teal: "border-l-emerald text-emerald",
+  blue: "border-l-info text-info",
+  teal: "border-l-teal text-teal",
   amber: "border-l-gold text-gold",
   red: "border-l-alert text-alert",
 };
 
 const mobileToneClasses = {
   green: "text-emerald",
-  blue: "text-emerald",
+  blue: "text-info",
   amber: "text-gold",
-  purple: "text-emerald",
+  purple: "text-violet",
   red: "text-alert",
 };
 
@@ -71,7 +71,7 @@ export function Button({
       className={cn(
         `btn ${variant}`,
         "inline-flex items-center justify-center gap-2 rounded-app border font-extrabold leading-none transition disabled:cursor-not-allowed disabled:opacity-60",
-        size === "sm" ? "btn-sm min-h-8 px-2.5 py-1.5 text-[13px]" : "min-h-10 px-4 py-2 text-sm",
+        size === "sm" ? "btn-sm min-h-9 px-3 py-2 text-[13px]" : "min-h-11 px-4 py-2.5 text-sm",
         buttonToneClasses[variant] || buttonToneClasses.primary,
         loading && "is-loading cursor-progress",
         className,
@@ -101,7 +101,7 @@ export function IconButton({
       type={type}
       className={cn(
         `icon-btn ${variant}`,
-        "inline-grid h-10 w-10 place-items-center rounded-app border transition disabled:cursor-not-allowed disabled:opacity-60",
+        "inline-grid h-11 w-11 place-items-center rounded-app border transition disabled:cursor-not-allowed disabled:opacity-60",
         buttonToneClasses[variant] || buttonToneClasses.secondary,
         loading && "is-loading cursor-progress",
         className,
@@ -140,7 +140,7 @@ export function Input({ label, value, onChange, error, hint, required, className
     <FieldShell label={label} error={error} hint={hint} required={required} className={className} describedBy={props["aria-describedby"]}>
       {({ describedBy }) => (
         <input
-          className="min-h-10 rounded-app border border-mist bg-cream px-3 py-2 text-charcoal transition focus:border-emerald focus:outline-none"
+          className="min-h-11 rounded-app border border-mist bg-paper px-3 py-2 text-charcoal transition focus:border-emerald focus:outline-none"
           value={value ?? ""}
           aria-invalid={error ? "true" : undefined}
           aria-describedby={describedBy}
@@ -160,7 +160,7 @@ export function Select({ label, value, onChange, options = [], placeholder, erro
     <FieldShell label={label} error={error} hint={hint} required={required} className={className} describedBy={props["aria-describedby"]}>
       {({ describedBy }) => (
         <select
-          className="min-h-10 rounded-app border border-mist bg-cream px-3 py-2 text-charcoal transition focus:border-emerald focus:outline-none"
+          className="min-h-11 rounded-app border border-mist bg-paper px-3 py-2 text-charcoal transition focus:border-emerald focus:outline-none"
           value={value ?? ""}
           aria-invalid={error ? "true" : undefined}
           aria-describedby={describedBy}
@@ -187,10 +187,10 @@ export function CurrencyInput({ value, onChange, currency = "K", min = "0", step
   return (
     <FieldShell label={label} hint={hint} error={error} required={required} className={className} describedBy={props["aria-describedby"]}>
       {({ describedBy }) => (
-        <div className="currency-input grid min-h-10 grid-cols-[auto_1fr] items-center overflow-hidden rounded-app border border-mist bg-cream transition focus-within:border-emerald">
-          <span className="grid min-h-10 place-items-center border-r border-mist bg-mist px-3 text-charcoal" aria-hidden="true">{currency}</span>
+        <div className="currency-input grid min-h-11 grid-cols-[auto_1fr] items-center overflow-hidden rounded-app border border-mist bg-paper transition focus-within:border-emerald">
+          <span className="grid min-h-11 place-items-center border-r border-mist bg-mist px-3 text-charcoal" aria-hidden="true">{currency}</span>
           <input
-            className="min-h-10 border-0 bg-cream px-3 py-2 text-charcoal focus:outline-none"
+            className="min-h-11 border-0 bg-paper px-3 py-2 text-charcoal focus:outline-none"
             type="number"
             min={min}
             step={step}
@@ -213,7 +213,7 @@ export function Textarea({ label, value, onChange, error, hint, required, rows =
     <FieldShell label={label} error={error} hint={hint} required={required} className={className} describedBy={props["aria-describedby"]}>
       {({ describedBy }) => (
         <textarea
-          className="rounded-app border border-mist bg-cream px-3 py-2 text-charcoal transition focus:border-emerald focus:outline-none"
+          className="rounded-app border border-mist bg-paper px-3 py-2 text-charcoal transition focus:border-emerald focus:outline-none"
           rows={rows}
           value={value ?? ""}
           aria-invalid={error ? "true" : undefined}
@@ -230,7 +230,7 @@ export function Textarea({ label, value, onChange, error, hint, required, rows =
 export function Badge({ text, children, tone = "blue" }) {
   return (
     <span
-      className={cn(`badge ${tone}`, "inline-flex items-center rounded-full px-2 py-1 text-[11px] font-extrabold uppercase", badgeToneClasses[tone] || badgeToneClasses.blue)}
+      className={cn(`badge ${tone}`, "inline-flex items-center rounded-full px-2 py-1 text-xs font-bold", badgeToneClasses[tone] || badgeToneClasses.blue)}
       aria-label={typeof (children ?? text) === "string" ? children ?? text : undefined}
     >
       {children ?? text}
@@ -240,7 +240,7 @@ export function Badge({ text, children, tone = "blue" }) {
 
 export function Card({ title, value, note, tone = "green", icon: Icon = CheckCircle2, children }) {
   return (
-    <section className={cn(`metric ${tone}`, "rounded-app border border-mist border-l-[5px] bg-cream p-4 shadow-soft", cardToneClasses[tone] || cardToneClasses.green)} aria-label={`${title}: ${value}${note ? `. ${note}` : ""}`}>
+    <section className={cn(`metric ${tone}`, "rounded-app border border-mist border-l-[4px] bg-paper p-4 shadow-soft", cardToneClasses[tone] || cardToneClasses.green)} aria-label={`${title}: ${value}${note ? `. ${note}` : ""}`}>
       {Icon ? <Icon size={20} aria-hidden="true" /> : null}
       <span>{title}</span>
       <strong>{value}</strong>
@@ -309,12 +309,64 @@ export function Tabs({ tabs, active, onChange, label = "Tabs" }) {
   );
 }
 
+function useDialogAccessibility(open, onClose) {
+  const dialogRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const dialog = dialogRef.current;
+    const previouslyFocused = document.activeElement;
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const focusable = () => Array.from(dialog?.querySelectorAll(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ) || []);
+    focusable()[0]?.focus();
+
+    function handleKeyDown(event) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onCloseRef.current?.();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const items = focusable();
+      if (!items.length) {
+        event.preventDefault();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.body.style.overflow = originalOverflow;
+      previouslyFocused?.focus?.();
+    };
+  }, [open]);
+
+  return dialogRef;
+}
+
 export function Modal({ open, title, children, footer, onClose, size = "md" }) {
   const titleId = useId();
+  const dialogRef = useDialogAccessibility(open, onClose);
   if (!open) return null;
   return (
-    <div className="ui-overlay" role="presentation">
-      <section className={cn(`ui-modal ${size}`, "rounded-app border border-mist bg-cream shadow-lift")} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+    <div className="ui-overlay" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose?.()}>
+      <section ref={dialogRef} className={cn(`ui-modal ${size}`, "rounded-app border border-mist bg-paper shadow-lift")} role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <header>
           <h2 id={titleId}>{title}</h2>
           <IconButton label="Close dialog" icon={X} onClick={onClose} />
@@ -328,10 +380,11 @@ export function Modal({ open, title, children, footer, onClose, size = "md" }) {
 
 export function Drawer({ open, title, children, footer, onClose, side = "right" }) {
   const titleId = useId();
+  const dialogRef = useDialogAccessibility(open, onClose);
   if (!open) return null;
   return (
-    <div className="ui-overlay" role="presentation">
-      <aside className={cn(`ui-drawer ${side}`, "border border-mist bg-cream shadow-lift")} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+    <div className="ui-overlay" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose?.()}>
+      <aside ref={dialogRef} className={cn(`ui-drawer ${side}`, "border border-mist bg-paper shadow-lift")} role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <header>
           <h2 id={titleId}>{title}</h2>
           <IconButton label="Close drawer" icon={X} onClick={onClose} />
@@ -445,10 +498,10 @@ export function ConfirmDialog({
   );
 }
 
-export function MobileScreenShell({ children, bottomNav, className = "", labelledBy }) {
+export function MobileScreenShell({ children, bottomNav, className = "", labelledBy, reserveBottomNav = true }) {
   return (
-    <div className={cn(`mobile-shell ${bottomNav ? "has-bottom-nav" : ""}`, "min-h-screen bg-cream text-charcoal", className)} aria-labelledby={labelledBy}>
-      <div className="mobile-shell-inner mx-auto grid w-full max-w-[480px] gap-3.5 px-3.5 py-3.5">{children}</div>
+    <div className={cn(`mobile-shell ${bottomNav || reserveBottomNav ? "has-bottom-nav" : ""}`, "min-h-screen bg-cream text-charcoal", className)} aria-labelledby={labelledBy}>
+      <div className="mobile-shell-inner mx-auto grid w-full max-w-[480px] gap-4 px-4 py-4">{children}</div>
       {bottomNav}
     </div>
   );
@@ -490,7 +543,7 @@ export function MobileBottomNav({ items = [], active, onChange, label = "Primary
   const defaultIcons = [Home, FileText, Plus, Search, UserRound];
   const { unreadCount } = useNotificationUnread();
   return (
-    <nav className="mobile-bottom-nav fixed bottom-2 left-1/2 z-30 grid min-h-[66px] w-[min(452px,calc(100vw-20px))] -translate-x-1/2 grid-cols-[repeat(auto-fit,minmax(54px,1fr))] gap-1 rounded-[24px] border border-mist bg-cream/95 p-2 shadow-lift" aria-label={label}>
+    <nav className="mobile-bottom-nav fixed inset-x-0 bottom-0 z-30 grid min-h-[72px] w-full grid-cols-[repeat(auto-fit,minmax(54px,1fr))] gap-1 border-x-0 border-b-0 border-t border-mist bg-paper/95 px-2 pb-[max(8px,env(safe-area-inset-bottom))] pt-2 shadow-lift backdrop-blur" aria-label={label}>
       {items.map((item, index) => {
         const Icon = item.icon || defaultIcons[index] || Home;
         const selected = active === item.id;
@@ -499,7 +552,7 @@ export function MobileBottomNav({ items = [], active, onChange, label = "Primary
           <button
             key={item.id}
             type="button"
-            className={cn("grid min-h-[50px] min-w-0 place-items-center gap-0.5 rounded-2xl border-0 bg-transparent text-[11px] font-extrabold text-charcoal", selected ? "active bg-gradient-to-b from-emerald to-forest text-cream" : "")}
+            className={cn("grid min-h-[52px] min-w-0 place-items-center gap-0.5 border-0 bg-transparent text-xs font-bold text-charcoal", selected ? "active text-emerald" : "")}
             aria-current={selected ? "page" : undefined}
             onClick={() => onChange?.(item.id)}
           >
@@ -536,8 +589,8 @@ export function MobileHeroCard({ label, value, note, actionLabel, onAction, tone
 
 export function MobileMetricCard({ label, value, note, icon: Icon = CheckCircle2, tone = "green" }) {
   return (
-    <section className={cn(`mobile-metric-card ${tone}`, "flex min-h-[92px] items-start gap-2.5 rounded-mobile border border-mist bg-cream p-3 shadow-soft")} aria-label={`${label}: ${value}${note ? `. ${note}` : ""}`}>
-      {Icon ? <span className={cn("mobile-icon-disc grid h-8 w-8 place-items-center rounded-full bg-cream", mobileToneClasses[tone] || mobileToneClasses.green)}><Icon size={17} aria-hidden="true" /></span> : null}
+    <section className={cn(`mobile-metric-card ${tone}`, "flex min-h-[92px] items-start gap-2.5 rounded-mobile border border-mist bg-paper p-3 shadow-soft")} aria-label={`${label}: ${value}${note ? `. ${note}` : ""}`}>
+      {Icon ? <span className={cn("mobile-icon-disc grid h-8 w-8 place-items-center rounded-full bg-mist/60", mobileToneClasses[tone] || mobileToneClasses.green)}><Icon size={17} aria-hidden="true" /></span> : null}
       <div>
         <span>{label}</span>
         <strong>{value}</strong>
@@ -549,8 +602,8 @@ export function MobileMetricCard({ label, value, note, icon: Icon = CheckCircle2
 
 export function MobileActionTile({ label, icon: Icon = Plus, tone = "green", onClick, disabled = false }) {
   return (
-    <button type="button" className={cn(`mobile-action-tile ${tone}`, "grid min-h-20 place-items-center content-center gap-2 rounded-mobile border border-mist bg-cream p-3 text-center text-xs font-extrabold text-charcoal shadow-soft disabled:opacity-60")} onClick={onClick} disabled={disabled}>
-      <span className={cn("mobile-icon-disc grid h-8 w-8 place-items-center rounded-full bg-cream", mobileToneClasses[tone] || mobileToneClasses.green)}><Icon size={18} aria-hidden="true" /></span>
+    <button type="button" className={cn(`mobile-action-tile ${tone}`, "grid min-h-20 place-items-center content-center gap-2 rounded-mobile border border-mist bg-paper p-3 text-center text-xs font-extrabold text-charcoal shadow-soft disabled:opacity-60")} onClick={onClick} disabled={disabled}>
+      <span className={cn("mobile-icon-disc grid h-8 w-8 place-items-center rounded-full bg-mist/60", mobileToneClasses[tone] || mobileToneClasses.green)}><Icon size={18} aria-hidden="true" /></span>
       <strong>{label}</strong>
     </button>
   );
@@ -558,8 +611,8 @@ export function MobileActionTile({ label, icon: Icon = Plus, tone = "green", onC
 
 export function MobileListCard({ title, subtitle, meta, value, status, icon: Icon = UserRound, actionLabel = "View details", onAction }) {
   return (
-    <article className="mobile-list-card grid min-h-[74px] grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5 rounded-mobile border border-mist bg-cream p-3 shadow-soft">
-      <span className="mobile-list-icon grid h-8 w-8 place-items-center rounded-full bg-cream text-emerald"><Icon size={18} aria-hidden="true" /></span>
+    <article className="mobile-list-card grid min-h-[74px] grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5 rounded-mobile border border-mist bg-paper p-3 shadow-soft">
+      <span className="mobile-list-icon grid h-8 w-8 place-items-center rounded-full bg-mist/60 text-emerald"><Icon size={18} aria-hidden="true" /></span>
       <div>
         <h2>{title}</h2>
         {subtitle ? <p>{subtitle}</p> : null}

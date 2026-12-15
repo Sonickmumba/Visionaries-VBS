@@ -115,7 +115,7 @@ describe("member loans screen", () => {
     expect(html).not.toContain("Repayment Progress");
     expect(html).toContain("Loan disbursement");
     expect(html).toContain("K9,000");
-    expect(html).toContain("aria-label=\"Primary mobile navigation\"");
+    expect(html).toContain("mobile-shell has-bottom-nav");
   });
 
   it("routes my-loans to the dedicated member loan page", () => {

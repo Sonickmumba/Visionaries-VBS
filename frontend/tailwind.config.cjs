@@ -37,7 +37,7 @@ module.exports = {
       },
       borderRadius: {
         app: "8px",
-        mobile: "22px",
+        mobile: "10px",
       },
     },
   },

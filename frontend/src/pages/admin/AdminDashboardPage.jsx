@@ -11,7 +11,6 @@ import {
   Send,
 } from "lucide-react";
 import { api } from "../../api/client.js";
-import { BrandMark } from "../../components/BrandMark.jsx";
 import { Alert, Button, Card, EmptyState, Skeleton } from "../../components/ui/index.jsx";
 import { Page } from "../../layouts/AppLayouts.jsx";
 import "../../styles/dashboard.css";
@@ -238,25 +237,24 @@ function PriorityPanel({ priorities, setPage }) {
 
 function DashboardHero({ view, setPage }) {
   return (
-    <section className="admin-dashboard-hero mb-4 grid overflow-hidden rounded-mobile bg-gradient-to-br from-forest via-emerald to-forest p-5 text-cream shadow-lift md:grid-cols-[minmax(0,1fr)_auto]" aria-label="Admin dashboard summary">
-      <div className="admin-hero-copy grid gap-1">
-        <BrandMark size="sm" showText className="admin-hero-brand" />
-        <span className="text-xs font-black uppercase text-cream">Good day</span>
-        <h2 className="m-0 text-[28px] font-extrabold leading-tight text-cream">Visionaries Operations</h2>
-        <p className="m-0 text-sm font-extrabold text-cream/90">{view.cycleName} · {view.monthLabel}</p>
+    <section className="admin-dashboard-hero admin-context-band mb-4 grid overflow-hidden rounded-app bg-gradient-to-br from-forest via-emerald to-forest p-4 text-cream shadow-soft md:grid-cols-[minmax(180px,0.9fr)_minmax(360px,1.5fr)_auto] md:items-center" aria-label="Admin dashboard summary">
+      <div className="admin-hero-copy grid gap-0.5">
+        <span className="text-[10px] font-bold uppercase text-gold">Current operating period</span>
+        <h2 className="m-0 text-xl font-bold leading-tight text-cream">{view.cycleName}</h2>
+        <p className="m-0 text-xs font-medium text-cream/85">{view.monthLabel}</p>
       </div>
-      <div className="admin-hero-status grid min-w-[150px] self-start rounded-app border border-cream/20 bg-white/10 p-3 backdrop-blur" aria-label="Month status">
-        <span className="text-xs font-black uppercase text-cream">Status</span>
-        <strong className="text-sm font-extrabold capitalize text-cream">{view.monthStatus}</strong>
-      </div>
-      <div className="admin-hero-stats col-span-full mt-4 grid grid-cols-3 gap-2.5">
+      <div className="admin-hero-stats grid grid-cols-3 divide-x divide-cream/20">
         {view.heroStats.map(({ label, value, icon: Icon }) => (
-          <button key={label} type="button" className="grid min-h-[82px] content-start gap-1.5 rounded-app border border-cream/20 bg-white/10 p-3 text-left text-cream transition hover:bg-white/20" onClick={() => setPage?.(label === "Savings" ? "savings" : label === "Loans" ? "loans" : "declarations")}>
-            <Icon size={18} className="text-gold" aria-hidden="true" />
-            <span className="text-xs font-black uppercase text-cream">{label}</span>
-            <strong className="break-words text-lg font-extrabold leading-tight text-cream">{value}</strong>
+          <button key={label} type="button" className="grid min-h-[54px] grid-cols-[auto_minmax(0,1fr)] content-center items-center gap-x-2 border-0 bg-transparent px-3 text-left text-cream transition hover:bg-white/10" onClick={() => setPage?.(label === "Savings" ? "savings" : label === "Loans" ? "loans" : "declarations")}>
+            <Icon size={17} className="row-span-2 text-gold" aria-hidden="true" />
+            <span className="text-[10px] font-semibold uppercase text-cream/75">{label}</span>
+            <strong className="break-words text-sm font-bold leading-tight text-cream">{value}</strong>
           </button>
         ))}
+      </div>
+      <div className="admin-hero-status grid min-w-[142px] justify-items-end gap-1" aria-label="Month status">
+        <span className="text-[10px] font-semibold uppercase text-cream/70">Month status</span>
+        <strong className="rounded-full border border-cream/20 bg-white/10 px-3 py-1 text-xs font-bold capitalize text-cream">{view.monthStatus}</strong>
       </div>
     </section>
   );

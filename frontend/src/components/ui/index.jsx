@@ -498,9 +498,9 @@ export function ConfirmDialog({
   );
 }
 
-export function MobileScreenShell({ children, bottomNav, className = "", labelledBy }) {
+export function MobileScreenShell({ children, bottomNav, className = "", labelledBy, reserveBottomNav = true }) {
   return (
-    <div className={cn(`mobile-shell ${bottomNav ? "has-bottom-nav" : ""}`, "min-h-screen bg-cream text-charcoal", className)} aria-labelledby={labelledBy}>
+    <div className={cn(`mobile-shell ${bottomNav || reserveBottomNav ? "has-bottom-nav" : ""}`, "min-h-screen bg-cream text-charcoal", className)} aria-labelledby={labelledBy}>
       <div className="mobile-shell-inner mx-auto grid w-full max-w-[480px] gap-4 px-4 py-4">{children}</div>
       {bottomNav}
     </div>
@@ -543,7 +543,7 @@ export function MobileBottomNav({ items = [], active, onChange, label = "Primary
   const defaultIcons = [Home, FileText, Plus, Search, UserRound];
   const { unreadCount } = useNotificationUnread();
   return (
-    <nav className="mobile-bottom-nav fixed bottom-0 left-1/2 z-30 grid min-h-[72px] w-[min(480px,100vw)] -translate-x-1/2 grid-cols-[repeat(auto-fit,minmax(54px,1fr))] gap-1 rounded-t-[20px] border border-b-0 border-mist bg-paper/95 px-2 pb-[max(8px,env(safe-area-inset-bottom))] pt-2 shadow-lift backdrop-blur" aria-label={label}>
+    <nav className="mobile-bottom-nav fixed inset-x-0 bottom-0 z-30 grid min-h-[72px] w-full grid-cols-[repeat(auto-fit,minmax(54px,1fr))] gap-1 border-x-0 border-b-0 border-t border-mist bg-paper/95 px-2 pb-[max(8px,env(safe-area-inset-bottom))] pt-2 shadow-lift backdrop-blur" aria-label={label}>
       {items.map((item, index) => {
         const Icon = item.icon || defaultIcons[index] || Home;
         const selected = active === item.id;
@@ -552,7 +552,7 @@ export function MobileBottomNav({ items = [], active, onChange, label = "Primary
           <button
             key={item.id}
             type="button"
-            className={cn("grid min-h-[52px] min-w-0 place-items-center gap-0.5 rounded-xl border-0 bg-transparent text-xs font-bold text-charcoal", selected ? "active bg-forest text-cream" : "")}
+            className={cn("grid min-h-[52px] min-w-0 place-items-center gap-0.5 border-0 bg-transparent text-xs font-bold text-charcoal", selected ? "active text-emerald" : "")}
             aria-current={selected ? "page" : undefined}
             onClick={() => onChange?.(item.id)}
           >

@@ -28,6 +28,7 @@ describe("email verification and invitation screens", () => {
     expect(html).toContain("Verify your email");
     expect(html).toContain("Resend Email");
     expect(html).toContain("member@example.com");
+    expect(html).toContain("account access screen");
   });
 
   it("renders development email fallback links only when present", () => {
@@ -62,5 +63,7 @@ describe("email verification and invitation screens", () => {
     expect(html).toContain("Set your password");
     expect(html).toContain("Accept Invitation");
     expect(html).toContain("Confirm password");
+    expect(html).toContain("Show password");
+    expect(html).toContain("Show confirm password");
   });
 });

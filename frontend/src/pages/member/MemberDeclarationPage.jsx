@@ -8,7 +8,6 @@ import {
   CurrencyInput,
   DataTable,
   EmptyState,
-  MobileBottomNav,
   MobileMetricCard,
   MobileScreenShell,
   MobileStepper,
@@ -20,7 +19,6 @@ import {
 } from "../../components/ui/index.jsx";
 import { Page } from "../../layouts/AppLayouts.jsx";
 import { chooseActiveMembership } from "./MemberDashboardPage.jsx";
-import { memberMobileNavItems } from "./memberMobileNav.js";
 import "../../styles/member-declaration.css";
 
 const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
@@ -463,13 +461,6 @@ export function MemberDeclarationPage({
   const enteredSavings = Number(form.savingsAmount || 0);
   const enteredLoans = Number(form.loanRequestAmount || 0) + Number(form.loanTopUpAmount || 0);
   const enteredRepayments = Number(form.principalRepaymentAmount || 0) + Number(form.loanInterestRepaymentAmount || 0);
-  const bottomNav = (
-    <MobileBottomNav
-      active="my-declaration"
-      items={memberMobileNavItems}
-      onChange={setPage}
-    />
-  );
 
   return (
     <Page
@@ -493,7 +484,7 @@ export function MemberDeclarationPage({
       ) : (
         <>
           <div className="member-declaration-mobile">
-            <MobileScreenShell bottomNav={bottomNav}>
+            <MobileScreenShell>
               <MemberDeclarationMobileHero
                 selectedMonth={selectedMonth}
                 declarationStatus={declarationStatus}

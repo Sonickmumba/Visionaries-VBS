@@ -1,10 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Bell, FileBarChart, RefreshCw } from "lucide-react";
 import { api } from "../api/client.js";
-import { Alert, Badge, Button, EmptyState, MobileBottomNav, Skeleton } from "../components/ui/index.jsx";
+import { Alert, Badge, Button, EmptyState, Skeleton } from "../components/ui/index.jsx";
 import { useNotificationUnread } from "../contexts/NotificationUnreadContext.jsx";
 import { Page } from "../layouts/AppLayouts.jsx";
-import { memberMobileNavItems } from "./member/memberMobileNav.js";
 import "../styles/notifications.css";
 
 const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
@@ -169,9 +168,6 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
     const page = role === "MEMBER" ? target.memberPage : target.adminPage;
     setPage?.(page || fallbackPage, target.report ? { report: target.report } : null);
   };
-  const memberBottomNav = role === "MEMBER" ? (
-    <MobileBottomNav active="my-notifications" items={memberMobileNavItems} onChange={setPage} />
-  ) : null;
   const backPage = role === "MEMBER" ? "member-dashboard" : "dashboard";
 
   return (
@@ -231,7 +227,6 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
           )}
         </section>
       </Page>
-      {memberBottomNav}
     </div>
   );
 }

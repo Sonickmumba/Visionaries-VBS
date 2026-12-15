@@ -9,7 +9,6 @@ import {
   DataTable,
   EmptyState,
   MobileActionTile,
-  MobileBottomNav,
   MobileListCard,
   MobileMetricCard,
   MobileScreenShell,
@@ -17,7 +16,6 @@ import {
 } from "../../components/ui/index.jsx";
 import { Page } from "../../layouts/AppLayouts.jsx";
 import { chooseActiveMembership, memberDashboardTotals } from "./MemberDashboardPage.jsx";
-import { memberMobileNavItems } from "./memberMobileNav.js";
 import "../../styles/member-loans.css";
 
 const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
@@ -164,13 +162,6 @@ export function MemberLoansPage({
   const summary = useMemo(() => memberLoanSummary(data), [data]);
   const entries = data?.ledger?.data || [];
   const unpaidInterest = Math.max(0, summary.interestAssessed - summary.interestRepaid);
-  const bottomNav = (
-    <MobileBottomNav
-      active="my-loans"
-      items={memberMobileNavItems}
-      onChange={setPage}
-    />
-  );
 
   return (
     <Page
@@ -191,7 +182,7 @@ export function MemberLoansPage({
       ) : (
         <>
           <div className="member-loans-mobile">
-            <MobileScreenShell bottomNav={bottomNav}>
+            <MobileScreenShell>
               <MemberLoansMobileHero
                 summary={summary}
                 activeMembership={activeMembership}

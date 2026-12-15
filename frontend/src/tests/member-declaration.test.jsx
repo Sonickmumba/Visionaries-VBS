@@ -165,7 +165,7 @@ describe("member declaration screen", () => {
     expect(html).toContain("Declaration amount summary");
     expect(html).toContain("Declaration progress");
     expect(html).toContain("mobile-sticky-actions");
-    expect(html).toContain("aria-label=\"Primary mobile navigation\"");
+    expect(html).toContain("mobile-shell has-bottom-nav");
     expect(html).toContain("Declaration Window");
     expect(html).toContain("Loan requests are always open");
     expect(html).toContain("Savings, repayments, loan-interest payments");

@@ -1,11 +1,10 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Banknote, CalendarDays, ClipboardList, Download, FileBarChart, FileText, Menu, PiggyBank, Printer, Scale, Search, ShieldAlert, WalletCards } from "lucide-react";
 import { api } from "../../api/client.js";
-import { Alert, Badge, Button, MobileBottomNav, MobileListCard, MobileMetricCard, MobileScreenShell, Skeleton } from "../../components/ui/index.jsx";
+import { Alert, Badge, Button, MobileListCard, MobileMetricCard, MobileScreenShell, Skeleton } from "../../components/ui/index.jsx";
 import { ReportsPage } from "../admin/ReportsPage.jsx";
 import { buildCsv, escapeHtml } from "../../utils/exportSafety.js";
 import { chooseActiveMembership, memberDashboardTotals } from "./MemberDashboardPage.jsx";
-import { memberMobileNavItems } from "./memberMobileNav.js";
 import "../../styles/member-reports.css";
 
 const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
@@ -125,12 +124,11 @@ export function MemberReportsPage({ setPage, reportsApi, initialData, initialCyc
   const report = REPORTS.find((item) => item.id === selectedReport) || REPORTS[0];
   const rows = rowsForReport(report.id, mobileData?.statement);
   const selectedTotal = reportTotal(rows);
-  const bottomNav = <MobileBottomNav active="my-reports" items={memberMobileNavItems} onChange={setPage} />;
 
   return (
     <>
       <div className="member-reports-mobile">
-        <MobileScreenShell bottomNav={bottomNav}>
+        <MobileScreenShell>
           <header className="member-reports-topbar">
             <button type="button" onClick={() => setPage?.("member-more")} aria-label="Open menu"><Menu size={18} aria-hidden="true" /></button>
             <h1>Reports</h1>

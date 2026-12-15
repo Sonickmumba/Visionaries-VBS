@@ -45,7 +45,10 @@ describe("app layouts", () => {
     expect(html).toContain("Admin Portal");
     expect(html).toContain("Visionaries Village Banking");
     expect(html).toContain("brand-mark");
-    expect(html).toContain("Financial operations workspace");
+    expect(html).toContain("Cycle and month context");
+    expect(html).toContain("Overview");
+    expect(html).toContain("Operations");
+    expect(html).toContain("Governance");
     expect(html).toContain("Dashboard");
     expect(html).toContain("Cycle");
     expect(html).toContain("Month");
@@ -53,7 +56,8 @@ describe("app layouts", () => {
     expect(html).toContain("id=\"main-content\"");
     expect(html).toContain("aria-current=\"page\"");
     expect(html).toContain("aria-label=\"Admin navigation\"");
-    expect(html).toContain("sidebar-profile");
+    expect(html).toContain("sidebar-workspace");
+    expect(html).toContain("top-account");
     expect(html).toContain("Admin quick navigation");
     expect(html).toContain("Close navigation");
     expect(html).toContain("Open notifications");
@@ -61,14 +65,12 @@ describe("app layouts", () => {
 
   it("keeps notifications in the header instead of mobile bottom navigation", () => {
     const source = fs.readFileSync(path.join(process.cwd(), "src/layouts/AppLayouts.jsx"), "utf8");
-    const memberMobileNav = fs.readFileSync(path.join(process.cwd(), "src/pages/member/memberMobileNav.js"), "utf8");
 
     expect(source).toContain("Open notifications");
     expect(source).toContain("[\"dashboard\", \"members\", \"declarations\", \"loans\", \"reports\"]");
-    expect(source).toContain("[\"member-dashboard\", \"my-declaration\", \"my-savings\", \"my-loans\", \"my-reports\"]");
+    expect(source).toContain("[\"member-dashboard\", \"my-savings\", \"my-loans\", \"my-reports\", \"member-more\"]");
     expect(source).not.toContain("[\"dashboard\", \"declarations\", \"loans\", \"notifications\", \"reports\"]");
-    expect(memberMobileNav).not.toContain("my-notifications");
-    expect(memberMobileNav).not.toContain("Alerts");
+    expect(source).not.toContain("[\"member-dashboard\", \"my-savings\", \"my-loans\", \"my-notifications\", \"member-more\"]");
   });
 
   it("renders member shell with member navigation", () => {
@@ -79,10 +81,13 @@ describe("app layouts", () => {
     );
 
     expect(html).toContain("Member Portal");
-    expect(html).toContain("Transparent member access");
+    expect(html).toContain("Transparency");
     expect(html).toContain("My Statement");
     expect(html).toContain("aria-label=\"Member navigation\"");
-    expect(html).not.toContain("Member quick navigation");
+    expect(html).toContain("Member quick navigation");
+    expect(html).toContain(">Home<");
+    expect(html).toContain("Account");
+    expect(html).toContain(">More<");
   });
 
   it("keeps responsive shell, action, and table safeguards in CSS", () => {
@@ -109,26 +114,44 @@ describe("app layouts", () => {
     expect(layoutCss).toContain(".top-member-summary");
     expect(layoutCss).toContain(".top-unread-badge");
     expect(layoutCss).toContain(".mobile-bottom-nav");
-    expect(layoutCss).toContain("left: 50%");
-    expect(layoutCss).toContain("transform: translateX(-50%)");
-    expect(layoutCss).toContain("width: min(452px, calc(100vw - 20px))");
-    expect(layoutCss).toContain(".sidebar-profile");
+    expect(layoutCss).toContain(".mobile-bottom-nav");
     expect(layoutCss).toContain("backdrop-filter");
     expect(appCss).toContain(".admin-shell");
     expect(appCss).toContain(".member-shell");
     expect(appCss).toContain("--portal-accent");
     expect(appCss).toContain("background: var(--portal-sidebar");
     expect(appCss).toContain("border-left: 4px solid var(--portal-page-line");
-    expect(layoutCss).toContain(".member-shell .top-member-summary");
     expect(layoutCss).toContain("color: var(--portal-accent");
   });
 
   it("keeps the Tailwind shell mobile-first with a desktop-only sidebar column", () => {
     const source = fs.readFileSync(path.join(process.cwd(), "src/layouts/AppLayouts.jsx"), "utf8");
 
-    expect(source).toContain("grid-cols-1 bg-cream text-charcoal md:grid-cols-[248px_1fr]");
-    expect(source).toContain("sidebar h-screen overflow-y-auto bg-charcoal px-3.5 py-5 text-cream md:sticky md:top-0");
-    expect(source).not.toContain("grid-cols-[248px_1fr] bg-cream text-charcoal");
+    expect(source).toContain("grid-cols-1 bg-cream text-charcoal lg:grid-cols-[252px_1fr]");
+    expect(source).toContain("sidebar h-screen overflow-y-auto bg-charcoal px-3.5 py-4 text-cream lg:sticky lg:top-0");
+    expect(source).not.toContain("grid-cols-[252px_1fr] bg-cream text-charcoal");
     expect(source).not.toContain("sidebar sticky top-0 h-screen");
+  });
+
+  it("owns mobile navigation in the shared shell without page-level duplicates", () => {
+    const layoutSource = fs.readFileSync(path.join(process.cwd(), "src/layouts/AppLayouts.jsx"), "utf8");
+    const memberPages = [
+      "MemberDashboardPage.jsx",
+      "MemberDeclarationPage.jsx",
+      "MemberSavingsPage.jsx",
+      "MemberLoansPage.jsx",
+      "MemberStatementPage.jsx",
+      "MemberReportsPage.jsx",
+      "MemberPenaltiesPage.jsx",
+      "MemberMorePage.jsx",
+      "MemberShareoutPage.jsx",
+    ];
+
+    expect(layoutSource).toContain("<PortalMobileBottomNav");
+    memberPages.forEach((file) => {
+      const source = fs.readFileSync(path.join(process.cwd(), "src/pages/member", file), "utf8");
+      expect(source).not.toContain("<MobileBottomNav");
+      expect(source).not.toContain("memberMobileNavItems");
+    });
   });
 });

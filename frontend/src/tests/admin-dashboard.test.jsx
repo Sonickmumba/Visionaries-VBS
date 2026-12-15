@@ -56,9 +56,9 @@ describe("admin dashboard", () => {
     const html = renderToStaticMarkup(<AdminDashboardPage initialData={dashboardData} setPage={() => {}} />);
 
     expect(html).toContain("Admin Dashboard");
-    expect(html).toContain("brand-lockup");
-    expect(html).toContain("Visionaries Operations");
-    expect(html).toContain("Good day");
+    expect(html).toContain("Current operating period");
+    expect(html).toContain("admin-context-band");
+    expect(html).toContain("Month status");
     expect(html).toContain("Quick actions");
     expect(html).toContain("Review Declarations");
     expect(html).toContain("Approve Loans");

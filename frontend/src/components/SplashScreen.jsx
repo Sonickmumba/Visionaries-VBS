@@ -39,7 +39,7 @@ export function SplashScreen({ onContinue, loadingLabel = "Checking secure sessi
           <div className="pointer-events-none absolute right-[-90px] top-[-120px] h-[340px] w-[340px] rounded-full border border-gold/70 bg-gold/10 shadow-[0_0_80px_rgba(217,162,39,0.22)]" aria-hidden="true" />
           <div className="relative z-[1]">
             <BrandMark size="lg" className="splash-mark text-cream [&_.brand-mark]:!h-24 [&_.brand-mark]:!w-24" />
-            <p className="mb-3 mt-8 text-xs font-black uppercase tracking-[0.08em] text-gold">Village banking made clear</p>
+            <p className="mb-3 mt-8 text-xs font-black uppercase tracking-normal text-gold">Village banking made clear</p>
             <h1 className="m-0 max-w-[650px] text-[clamp(44px,5.2vw,72px)] font-black leading-none text-cream drop-shadow-[0_8px_22px_rgba(13,59,46,0.36)]">Visionaries Village Banking</h1>
             <p className="mt-5 max-w-[560px] text-[clamp(18px,1.8vw,24px)] font-semibold leading-snug text-cream/90">Stronger Together. Saving Today, Building Tomorrow.</p>
           </div>

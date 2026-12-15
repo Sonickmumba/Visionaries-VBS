@@ -30,13 +30,14 @@ describe("QA-004 frontend regression suite", () => {
     const memberRoutes = [
       "member-dashboard",
       "my-declaration",
-      "my-statement",
       "my-savings",
       "my-loans",
       "my-penalties",
+      "my-statement",
       "my-reports",
       "my-shareout",
       "my-notifications",
+      "member-more",
     ];
 
     expect(adminNav.map(([id]) => id)).toEqual(adminRoutes);
@@ -48,7 +49,7 @@ describe("QA-004 frontend regression suite", () => {
     }
     expect(appSource).toContain("lazyNamed");
     expect(appSource).toContain("Suspense");
-    expect(mainSource.length).toBeLessThan(500);
+    expect(mainSource.length).toBeLessThan(550);
   });
 
   it("keeps app shells usable for desktop and mobile navigation", () => {

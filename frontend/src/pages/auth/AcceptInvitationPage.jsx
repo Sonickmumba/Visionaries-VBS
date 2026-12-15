@@ -1,16 +1,9 @@
 import React, { useState } from "react";
-import { KeyRound, UserCheck } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff, KeyRound, Lock, UserCheck } from "lucide-react";
 import { api } from "../../api/client.js";
-import { Alert, Button, Field } from "../../components/ui/index.jsx";
-import { AuthLayout } from "../../layouts/AppLayouts.jsx";
+import { Alert, Button } from "../../components/ui/index.jsx";
 import { landingPageForRole } from "./LoginPage.jsx";
-import {
-  authActionsClass,
-  authCardClass,
-  authEyebrowClass,
-  authFormHeadClass,
-  authIconClass,
-} from "./authTailwind.js";
+import { AuthAccessField, AuthAccessShell } from "./AuthAccessShell.jsx";
 import "../../styles/auth.css";
 
 export function validateAcceptInviteForm({ password, confirmPassword }) {
@@ -31,6 +24,8 @@ export function AcceptInvitationPage({ token = "", onAccepted, onBackToLogin, au
   const [errors, setErrors] = useState({});
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   function update(field, value) {
     setForm((current) => ({ ...current, [field]: value }));
@@ -55,27 +50,50 @@ export function AcceptInvitationPage({ token = "", onAccepted, onBackToLogin, au
   }
 
   return (
-    <AuthLayout>
-      <form className={authCardClass} onSubmit={submit} noValidate>
-        <div className={authFormHeadClass}>
-          <span className={authIconClass}><UserCheck size={20} aria-hidden="true" /></span>
-          <div>
-            <span className={authEyebrowClass}>Account invitation</span>
-            <h2 className="mt-1 text-2xl font-extrabold text-charcoal">Set your password</h2>
-            <p className="mt-2 text-sm leading-6 text-charcoal/70">Accept the invitation, verify your email, and create your own password.</p>
-          </div>
-        </div>
-
+    <AuthAccessShell
+      eyebrow="Account invitation"
+      title="Set your password"
+      description="Accept your invitation and create a secure password for your account."
+      note="Use at least 10 characters. Your invitation token is validated securely when you continue."
+      icon={UserCheck}
+    >
+      <form className="grid gap-4" onSubmit={submit} noValidate>
         {!token ? <Alert tone="danger" title="Missing invitation">This invitation link is missing a token.</Alert> : null}
-        <Field label="Password" type="password" value={form.password} onChange={(value) => update("password", value)} error={errors.password} autoComplete="new-password" icon={KeyRound} />
-        <Field label="Confirm password" type="password" value={form.confirmPassword} onChange={(value) => update("confirmPassword", value)} error={errors.confirmPassword} autoComplete="new-password" />
+        <AuthAccessField
+          label="Password"
+          type={showPassword ? "text" : "password"}
+          value={form.password}
+          onChange={(value) => update("password", value)}
+          error={errors.password}
+          autoComplete="new-password"
+          icon={Lock}
+          required
+          action={(
+            <button type="button" className="grid h-10 w-10 place-items-center rounded-full border-0 bg-transparent text-forest hover:bg-emerald/10" onClick={() => setShowPassword((current) => !current)} aria-label={showPassword ? "Hide password" : "Show password"}>
+              {showPassword ? <EyeOff size={19} aria-hidden="true" /> : <Eye size={19} aria-hidden="true" />}
+            </button>
+          )}
+        />
+        <AuthAccessField
+          label="Confirm password"
+          type={showConfirmPassword ? "text" : "password"}
+          value={form.confirmPassword}
+          onChange={(value) => update("confirmPassword", value)}
+          error={errors.confirmPassword}
+          autoComplete="new-password"
+          icon={KeyRound}
+          required
+          action={(
+            <button type="button" className="grid h-10 w-10 place-items-center rounded-full border-0 bg-transparent text-forest hover:bg-emerald/10" onClick={() => setShowConfirmPassword((current) => !current)} aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}>
+              {showConfirmPassword ? <EyeOff size={19} aria-hidden="true" /> : <Eye size={19} aria-hidden="true" />}
+            </button>
+          )}
+        />
         {error ? <Alert tone="danger" title="Unable to accept invitation">{error}</Alert> : null}
 
-        <div className={authActionsClass}>
-          <Button loading={loading} disabled={loading || !token}>Accept Invitation</Button>
-          <Button type="button" variant="secondary" disabled={loading} onClick={onBackToLogin}>Back to Login</Button>
-        </div>
+        <Button className="min-h-12 w-full" icon={UserCheck} loading={loading} disabled={loading || !token}>Accept Invitation</Button>
+        <Button className="w-full" type="button" variant="secondary" icon={ArrowLeft} disabled={loading} onClick={onBackToLogin}>Back to Login</Button>
       </form>
-    </AuthLayout>
+    </AuthAccessShell>
   );
 }

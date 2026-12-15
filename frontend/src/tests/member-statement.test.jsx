@@ -124,7 +124,7 @@ describe("member statement screens", () => {
     expect(html).toContain("Statement financial summary");
     expect(html).toContain("Statement Period");
     expect(html).toContain("aria-label=\"Statement actions\"");
-    expect(html).toContain("aria-label=\"Primary mobile navigation\"");
+    expect(html).toContain("mobile-shell has-bottom-nav");
     expect(html).toContain("member-statement-snapshot-card");
     expect(html).toContain("Accumulated Savings");
     expect(html).toContain("K17,250");

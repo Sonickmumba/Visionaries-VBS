@@ -706,14 +706,19 @@ export function ReportsPage({
         <Button type="button" variant="secondary" icon={Download} onClick={exportCsv}>CSV</Button>
       </div>
 
-      <Tabs
-        active={report}
-        onChange={changeReport}
-        label="Report tabs"
-        tabs={Object.entries(REPORT_DEFINITIONS).map(([id, item]) => ({ id, label: item.label }))}
-      />
+      <div className="reports-workspace">
+        <aside className="reports-workspace-nav" aria-label="Report center navigation">
+          <span className="workspace-nav-label">Report center</span>
+          <Tabs
+            active={report}
+            onChange={changeReport}
+            label="Report tabs"
+            tabs={Object.entries(REPORT_DEFINITIONS).map(([id, item]) => ({ id, label: item.label }))}
+          />
+        </aside>
 
-      <section className="panel reports-filters mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
+        <div className="reports-workspace-main">
+          <section className="panel reports-filters mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
         <div className="form-grid three grid gap-3 md:grid-cols-3">
           <Select
             label="Cycle"
@@ -739,44 +744,46 @@ export function ReportsPage({
             options={members.map((member) => ({ value: member.cycle_member_id, label: `${member.first_name} ${member.last_name}` }))}
           />
         </div>
-      </section>
+          </section>
 
-      <div className="metrics reports-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <Card title="Report Rows" value={rows.length} note={definition.label} icon={FileBarChart} />
-        <Card title="Savings" value={money(totals.savings)} note="Principal or monthly total" icon={PiggyBank} />
-        <Card title="Loans" value={money(totals.loans)} note="Issued or borrowed" tone="blue" icon={Banknote} />
-        <Card title="Charges" value={money(totals.charges)} note="Common interest + penalties" tone="amber" icon={Scale} />
-      </div>
-
-      <Modal
-        open={Boolean(selectedRow)}
-        title="Report Details"
-        size="lg"
-        onClose={() => setSelectedRow(null)}
-      >
-        {selectedRow ? (
-          <div className="reports-detail-modal pr-0.5">
-            <ReportDetail selectedRow={selectedRow} definition={definition} onClose={() => setSelectedRow(null)} />
+          <div className="metrics reports-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+            <Card title="Report Rows" value={rows.length} note={definition.label} icon={FileBarChart} />
+            <Card title="Savings" value={money(totals.savings)} note="Principal or monthly total" icon={PiggyBank} />
+            <Card title="Loans" value={money(totals.loans)} note="Issued or borrowed" tone="blue" icon={Banknote} />
+            <Card title="Charges" value={money(totals.charges)} note="Common interest + penalties" tone="amber" icon={Scale} />
           </div>
-        ) : null}
-      </Modal>
 
-      <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
-        <div className="panel-head mb-3 flex items-center justify-between gap-3">
-          <h2 className="m-0 text-lg font-extrabold text-charcoal">{definition.label}</h2>
-          <Badge text={data?.cycle?.name || "Cycle context"} tone="blue" />
-        </div>
-        {loading ? <Skeleton lines={8} /> : rows.length ? (
-          <>
-            <ReportCards rows={rows} report={report} definition={definition} onSelect={setSelectedRow} />
-            <div className="reports-desktop-table">
-              <DataTable columns={definition.columns} rows={reportRows} empty="No report rows found." />
+          <Modal
+            open={Boolean(selectedRow)}
+            title="Report Details"
+            size="lg"
+            onClose={() => setSelectedRow(null)}
+          >
+            {selectedRow ? (
+              <div className="reports-detail-modal pr-0.5">
+                <ReportDetail selectedRow={selectedRow} definition={definition} onClose={() => setSelectedRow(null)} />
+              </div>
+            ) : null}
+          </Modal>
+
+          <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
+            <div className="panel-head mb-3 flex items-center justify-between gap-3">
+              <h2 className="m-0 text-lg font-extrabold text-charcoal">{definition.label}</h2>
+              <Badge text={data?.cycle?.name || "Cycle context"} tone="blue" />
             </div>
-          </>
-        ) : (
-          <EmptyState title="No report rows" message="Run another report, change filters, or post financial transactions first." />
-        )}
-      </section>
+            {loading ? <Skeleton lines={8} /> : rows.length ? (
+              <>
+                <ReportCards rows={rows} report={report} definition={definition} onSelect={setSelectedRow} />
+                <div className="reports-desktop-table">
+                  <DataTable columns={definition.columns} rows={reportRows} empty="No report rows found." />
+                </div>
+              </>
+            ) : (
+              <EmptyState title="No report rows" message="Run another report, change filters, or post financial transactions first." />
+            )}
+          </section>
+        </div>
+      </div>
     </Page>
   );
 }

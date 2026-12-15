@@ -9,7 +9,6 @@ import {
   DataTable,
   EmptyState,
   MobileActionTile,
-  MobileBottomNav,
   MobileHeader,
   MobileListCard,
   MobileMetricCard,
@@ -18,7 +17,6 @@ import {
 } from "../../components/ui/index.jsx";
 import { Page } from "../../layouts/AppLayouts.jsx";
 import { chooseActiveMembership, memberDashboardTotals } from "./MemberDashboardPage.jsx";
-import { memberMobileNavItems } from "./memberMobileNav.js";
 import "../../styles/member-penalties.css";
 
 const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
@@ -155,13 +153,6 @@ export function MemberPenaltiesPage({
   const activeMembership = data?.activeMembership;
   const penalties = data?.penalties || [];
   const summary = useMemo(() => memberPenaltySummary(data), [data]);
-  const bottomNav = (
-    <MobileBottomNav
-      active="my-penalties"
-      items={memberMobileNavItems}
-      onChange={setPage}
-    />
-  );
 
   return (
     <Page
@@ -182,7 +173,7 @@ export function MemberPenaltiesPage({
       ) : (
         <>
           <div className="member-penalties-mobile">
-            <MobileScreenShell bottomNav={bottomNav}>
+            <MobileScreenShell>
               <MobileHeader
                 eyebrow="Member Penalties"
                 title={memberName(data?.me?.member)}

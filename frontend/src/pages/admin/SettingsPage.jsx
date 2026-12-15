@@ -533,18 +533,22 @@ export function SettingsPage({
         <Card title="Penalty Types" value={metrics.penalties} note="Selected cycle" tone="amber" icon={AlertTriangle} />
       </div>
 
-      <Tabs
-        active={activeTab}
-        onChange={setActiveTab}
-        label="Settings tabs"
-        tabs={[
-          { id: "users", label: "Users" },
-          { id: "cycle", label: "Cycle Rules" },
-          { id: "penalties", label: "Penalty Types" },
-          { id: "app", label: "App Settings" },
-        ]}
-      />
-
+      <div className="settings-workspace">
+        <aside className="settings-workspace-nav" aria-label="Settings navigation">
+          <span className="workspace-nav-label">Configuration</span>
+          <Tabs
+            active={activeTab}
+            onChange={setActiveTab}
+            label="Settings tabs"
+            tabs={[
+              { id: "users", label: "Users" },
+              { id: "cycle", label: "Cycle Rules" },
+              { id: "penalties", label: "Penalty Types" },
+              { id: "app", label: "App Settings" },
+            ]}
+          />
+        </aside>
+        <div className="settings-workspace-main">
       {loading ? <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft"><Skeleton lines={8} /></section> : !context ? (
         <EmptyState title="No settings context" message="Refresh settings after the backend is available." />
       ) : (
@@ -704,6 +708,8 @@ export function SettingsPage({
           ) : null}
         </>
       )}
+        </div>
+      </div>
     </Page>
   );
 }

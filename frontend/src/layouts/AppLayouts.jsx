@@ -13,17 +13,19 @@ import {
   Lock,
   LogOut,
   Menu,
+  MoreHorizontal,
   PiggyBank,
   Receipt,
   Scale,
   Settings,
   HandCoins,
+  UserRound,
   Users,
   X,
 } from "lucide-react";
 import { api } from "../api/client.js";
 import { BrandMark } from "../components/BrandMark.jsx";
-import { Badge, IconButton, MobileBottomNav as SharedMobileBottomNav, Select } from "../components/ui/index.jsx";
+import { IconButton, MobileBottomNav as SharedMobileBottomNav, Select } from "../components/ui/index.jsx";
 import { useNotificationUnread } from "../contexts/NotificationUnreadContext.jsx";
 import "../styles/layouts.css";
 
@@ -52,27 +54,39 @@ export const adminNav = [
 export const memberNav = [
   ["member-dashboard", "My Dashboard", Gauge],
   ["my-declaration", "My Declaration", ClipboardList],
-  ["my-statement", "My Statement", Receipt],
   ["my-savings", "My Savings", PiggyBank],
   ["my-loans", "My Loans", Banknote],
   ["my-penalties", "My Penalties", AlertTriangle],
+  ["my-statement", "My Statement", Receipt],
   ["my-reports", "Reports", FileBarChart],
   ["my-shareout", "My Shareout", HandCoins],
   ["my-notifications", "Notifications", Bell],
+  ["member-more", "More", MoreHorizontal],
 ];
 
 export function routeLabel(page) {
   return [...adminNav, ...memberNav].find(([id]) => id === page)?.[1] || "Dashboard";
 }
 
-function roleTone(role) {
-  if (role === "ADMIN") return "green";
-  if (role === "AUDITOR") return "amber";
-  return "blue";
-}
-
 function portalLabel(role) {
   return role === "MEMBER" ? "Member Portal" : "Admin Portal";
+}
+
+const adminNavGroups = [
+  { label: "Overview", ids: ["dashboard", "cycles", "members"] },
+  { label: "Operations", ids: ["declarations", "savings", "loans", "common-interest", "penalties", "closing"] },
+  { label: "Governance", ids: ["ledger", "reports", "shareout", "audit", "notifications", "settings"] },
+];
+
+const memberNavGroups = [
+  { label: "My Finances", ids: ["member-dashboard", "my-declaration", "my-savings", "my-loans", "my-penalties"] },
+  { label: "Transparency", ids: ["my-statement", "my-reports", "my-shareout", "my-notifications"] },
+  { label: "Account", ids: ["member-more"] },
+];
+
+function userInitials(email) {
+  const value = String(email || "Visionaries User").split("@")[0].replace(/[._-]+/g, " ").trim();
+  return value.split(/\s+/).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join("") || "VV";
 }
 
 export function ProtectedRoute({ user, children, fallback = null }) {
@@ -98,11 +112,14 @@ export function AuthLayout({ children }) {
   );
 }
 
-function Sidebar({ nav, page, setPage, open, setOpen, user }) {
+function Sidebar({ nav, page, setPage, open, setOpen, user, onLogout }) {
+  const groups = user.role === "MEMBER" ? memberNavGroups : adminNavGroups;
+  const navById = new Map(nav.map((item) => [item[0], item]));
+
   return (
     <aside
       className={cx(
-        "sidebar h-screen overflow-y-auto bg-charcoal px-3.5 py-5 text-cream md:sticky md:top-0",
+        "sidebar h-screen overflow-y-auto bg-charcoal px-3.5 py-4 text-cream lg:sticky lg:top-0",
         user.role === "MEMBER" && "bg-forest",
         open && "open"
       )}
@@ -110,36 +127,52 @@ function Sidebar({ nav, page, setPage, open, setOpen, user }) {
       aria-hidden={!open && undefined}
     >
       <div className="sidebar-head flex items-start justify-between gap-2.5">
-        <div className="brand flex min-w-0 items-center gap-2.5 px-2.5 pb-6 pt-2.5 text-lg font-extrabold"><BrandMark size="sm" /> <span className="truncate">Visionaries Village Banking</span></div>
+        <div className="sidebar-brand flex min-w-0 items-center gap-2.5 px-2.5 py-2">
+          <BrandMark size="sm" />
+          <span className="sidebar-brand-copy grid min-w-0">
+            <strong>Visionaries</strong>
+            <small>Village Banking</small>
+          </span>
+        </div>
         <IconButton className="sidebar-close" label="Close navigation" icon={X} variant="ghost" onClick={() => setOpen(false)} />
       </div>
-      <div className="sidebar-profile mx-2.5 mb-4 grid gap-1.5 rounded-app border border-cream/10 bg-cream/10 p-3">
-        <span className="text-[11px] font-black uppercase text-cream">{user.role === "MEMBER" ? "Member Portal" : "Admin Portal"}</span>
-        <strong className="break-words text-sm leading-tight text-cream">{user.email || "Visionaries user"}</strong>
-        <Badge tone={roleTone(user.role)} text={user.role} />
+      <div className="sidebar-workspace mx-2.5 mb-4 flex items-center gap-2 rounded-app border border-cream/10 px-3 py-2.5">
+        <span className="sidebar-workspace-dot" aria-hidden="true" />
+        <span>{user.role === "MEMBER" ? "Member workspace" : "Admin workspace"}</span>
       </div>
-      <nav className="grid gap-1">
-        {nav.map(([id, label, Icon]) => (
-          <button
-            key={id}
-            className={cx(
-              "flex min-h-11 items-center gap-2.5 rounded-app border-0 bg-transparent px-3 py-2.5 text-left text-sm font-extrabold text-mist transition hover:bg-emerald hover:text-cream",
-              page === id && "active bg-emerald text-cream shadow-[inset_4px_0_0_#D9A227]"
-            )}
-            aria-current={page === id ? "page" : undefined}
-            onClick={() => { setPage(id); setOpen(false); }}
-          >
-            <Icon size={17} aria-hidden="true" /> {label}
-          </button>
+      <nav className="grid gap-4" aria-label={`${portalLabel(user.role)} sections`}>
+        {groups.map((group) => (
+          <section className="sidebar-nav-group grid gap-1" key={group.label} aria-label={group.label}>
+            <span className="sidebar-nav-label px-3 text-[10px] font-bold uppercase text-cream/50">{group.label}</span>
+            {group.ids.map((id) => navById.get(id)).filter(Boolean).map(([id, label, Icon]) => (
+              <button
+                key={id}
+                className={cx(
+                  "flex min-h-11 items-center gap-2.5 rounded-app border-0 bg-transparent px-3 py-2.5 text-left text-sm font-extrabold text-mist transition hover:bg-emerald hover:text-cream",
+                  page === id && "active bg-emerald text-cream shadow-[inset_4px_0_0_#D9A227]"
+                )}
+                aria-current={page === id ? "page" : undefined}
+                onClick={() => { setPage(id); setOpen(false); }}
+              >
+                <Icon size={17} aria-hidden="true" /> {label}
+              </button>
+            ))}
+          </section>
         ))}
       </nav>
+      <footer className="sidebar-footer">
+        <button type="button" className="sidebar-logout" onClick={onLogout}>
+          <LogOut size={17} aria-hidden="true" />
+          Log out
+        </button>
+      </footer>
     </aside>
   );
 }
 
 function PortalMobileBottomNav({ nav, page, setPage, user }) {
   const priorityIds = user.role === "MEMBER"
-    ? ["member-dashboard", "my-declaration", "my-savings", "my-loans", "my-reports"]
+    ? ["member-dashboard", "my-savings", "my-loans", "my-reports", "member-more"]
     : ["dashboard", "members", "declarations", "loans", "reports"];
   const items = priorityIds
     .map((id) => nav.find(([navId]) => navId === id))
@@ -147,7 +180,11 @@ function PortalMobileBottomNav({ nav, page, setPage, user }) {
 
   return <SharedMobileBottomNav
     active={page}
-    items={items.map(([id, label, icon]) => ({ id, label: label.replace("My ", "").replace("Monthly ", ""), icon }))}
+    items={items.map(([id, label, icon]) => ({
+      id,
+      label: id === "dashboard" || id === "member-dashboard" ? "Home" : label.replace("My ", "").replace("Monthly ", ""),
+      icon,
+    }))}
     onChange={setPage}
     label={`${user.role === "MEMBER" ? "Member" : "Admin"} quick navigation`}
   />;
@@ -192,20 +229,13 @@ function Topbar({ user, page, setPage, onLogout }) {
   return (
     <header className="topbar sticky top-0 z-[4] flex min-h-[76px] items-center justify-between gap-4 border-b border-mist bg-cream/95 px-6 py-3 shadow-soft backdrop-blur">
       <IconButton className="mobile-only" label="Open navigation" icon={Menu} onClick={() => window.dispatchEvent(new CustomEvent("open-mobile-nav"))} />
-      <div className="top-context grid min-w-0 flex-1 grid-cols-[minmax(220px,0.9fr)_minmax(320px,1.7fr)] items-center gap-4">
-        <div className="top-title-block grid min-w-0 gap-1">
-          <span className="top-eyebrow text-[11px] font-black uppercase text-emerald">Visionaries Village Banking</span>
-          <strong className="text-[17px] font-extrabold leading-tight text-forest">{portalLabel(user.role)}</strong>
-          <span className="truncate text-xs font-extrabold text-charcoal">{isMember ? "Transparent member access" : "Financial operations workspace"}</span>
-        </div>
-        {isMember ? (
-          <div className="top-member-summary grid w-[min(100%,480px)] min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 justify-self-end rounded-app border border-emerald bg-cream px-3 py-2 shadow-soft" aria-label="Member account context">
-            <span className="whitespace-nowrap text-[11px] font-black uppercase text-charcoal">Signed in as</span>
-            <strong className="truncate text-sm font-extrabold text-charcoal">{user.email || "Visionaries member"}</strong>
-            <small className="whitespace-nowrap border-l border-mist pl-2 text-[11px] font-black text-charcoal">Member access</small>
-          </div>
-        ) : (
-          <div className="top-selectors grid min-w-0 grid-cols-[minmax(170px,220px)_minmax(150px,220px)_minmax(170px,1fr)] items-center gap-2.5" aria-label="Cycle and month context">
+      <div className="mobile-topbar-title" aria-label={`${portalLabel(user.role)} current page`}>
+        <span>Visionaries</span>
+        <strong>{routeLabel(page)}</strong>
+      </div>
+      <div className="top-context min-w-0 flex-1">
+        {!isMember ? (
+          <div className="top-selectors grid min-w-0 grid-cols-[minmax(190px,240px)_minmax(170px,230px)_minmax(190px,1fr)] items-center gap-2.5" aria-label="Cycle and month context">
             <Select
               label="Cycle"
               value={cycleId}
@@ -228,15 +258,22 @@ function Topbar({ user, page, setPage, onLogout }) {
               <span className="truncate text-xs font-bold text-charcoal">{selectedMonth ? `Month ${selectedMonth.month_number} · ${String(selectedMonth.status || "").replaceAll("_", " ")}` : "No month selected"}</span>
             </span>
           </div>
-        )}
+        ) : <span className="member-topbar-context">Transparent member access</span>}
       </div>
       <div className="top-actions flex shrink-0 items-center gap-2">
-        <Badge tone={roleTone(user.role)} text={user.role} />
         <span className="top-notification-action relative inline-grid place-items-center overflow-visible">
           <IconButton label="Open notifications" icon={Bell} onClick={() => setPage?.(notificationsPage)} />
           {unreadCount > 0 ? <span className="top-unread-badge absolute -right-2 -top-2 inline-grid h-[18px] min-w-[18px] place-items-center rounded-full border-2 border-cream bg-alert px-1 text-[10px] font-black leading-none text-cream" aria-label={`${unreadCount} unread notifications`}>{unreadCount > 99 ? "99+" : unreadCount}</span> : null}
         </span>
-        <IconButton label="Log out" icon={LogOut} onClick={onLogout} />
+        <div className="top-account" aria-label={`${portalLabel(user.role)} account`}>
+          <span className="top-account-avatar" aria-hidden="true">{userInitials(user.email)}</span>
+          <span className="top-account-copy">
+            <strong>{user.email || "Visionaries user"}</strong>
+            <small>{portalLabel(user.role)}</small>
+          </span>
+          <UserRound size={17} aria-hidden="true" />
+        </div>
+        <IconButton className="desktop-logout" label="Log out" icon={LogOut} onClick={onLogout} />
       </div>
     </header>
   );
@@ -253,14 +290,14 @@ export function AppLayout({ user, page, setPage, onLogout, children }) {
   }, []);
 
   return (
-    <div className={cx("app-shell grid min-h-screen grid-cols-1 bg-cream text-charcoal md:grid-cols-[248px_1fr]", user.role === "MEMBER" ? "member-shell" : "admin-shell")}>
+    <div className={cx("app-shell grid min-h-screen grid-cols-1 bg-cream text-charcoal lg:grid-cols-[252px_1fr]", user.role === "MEMBER" ? "member-shell" : "admin-shell")} data-portal-role={user.role.toLowerCase()} data-current-page={page}>
       <a className="skip-link fixed left-3 top-3 z-[100] -translate-y-[160%] bg-charcoal px-3 py-2.5 font-extrabold text-cream no-underline focus:translate-y-0" href="#main-content">Skip to main content</a>
-      <Sidebar nav={nav} page={page} setPage={setPage} open={open} setOpen={setOpen} user={user} />
+      <Sidebar nav={nav} page={page} setPage={setPage} open={open} setOpen={setOpen} user={user} onLogout={onLogout} />
       <div className="main min-w-0">
         <Topbar user={user} page={page} setPage={setPage} onLogout={onLogout} />
         {open && <button className="overlay" aria-label="Close navigation" onClick={() => setOpen(false)}><X aria-hidden="true" /></button>}
         <main id="main-content" className="content px-6 py-6" tabIndex="-1">{children}</main>
-        {user.role !== "MEMBER" ? <PortalMobileBottomNav nav={nav} page={page} setPage={setPage} user={user} /> : null}
+        <PortalMobileBottomNav nav={nav} page={page} setPage={setPage} user={user} />
       </div>
     </div>
   );

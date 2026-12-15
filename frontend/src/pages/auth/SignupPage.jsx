@@ -26,8 +26,8 @@ const phoneBackgroundStyle = {
   backgroundSize: "cover",
   backgroundRepeat: "no-repeat",
 };
-const signupDesktopFormClass = "grid gap-4 text-charcoal lg:gap-2.5";
-const signupDesktopActionClass = "relative mt-1 flex min-h-14 w-full items-center justify-center rounded-[14px] border-0 bg-gradient-to-br from-emerald to-forest px-12 text-[16px] font-semibold text-cream shadow-[0_12px_28px_rgba(13,59,46,0.2)] transition hover:-translate-y-0.5 disabled:cursor-wait disabled:opacity-70 lg:min-h-11 lg:text-[15px]";
+const signupDesktopFormClass = "grid gap-4 text-charcoal md:gap-2.5";
+const signupDesktopActionClass = "relative mt-1 flex min-h-14 w-full items-center justify-center rounded-[14px] border-0 bg-gradient-to-br from-emerald to-forest px-12 text-[16px] font-semibold text-cream shadow-[0_12px_28px_rgba(13,59,46,0.2)] transition hover:-translate-y-0.5 disabled:cursor-wait disabled:opacity-70 md:min-h-11 md:text-[15px]";
 
 export function validateSignupForm({ firstName, lastName, email, password, confirmPassword }) {
   const errors = {};
@@ -77,11 +77,11 @@ export async function performSignup({ form, authApi = api }) {
 function AuthInput({ label, icon: Icon, error, action, desktop = false, ...props }) {
   if (desktop) {
     return (
-      <label className="grid gap-2 text-charcoal lg:gap-1.5">
-        <span className="text-[14px] font-semibold leading-5 lg:text-[12px] lg:leading-4">{label}</span>
-        <span className={`grid min-h-14 ${action ? "grid-cols-[24px_minmax(0,1fr)_40px]" : "grid-cols-[24px_minmax(0,1fr)]"} items-center gap-3 rounded-[14px] border border-solid bg-white px-4 text-forest transition focus-within:border-emerald focus-within:shadow-[0_0_0_3px_rgba(18,122,90,0.12)] lg:min-h-11 lg:rounded-[12px] ${error ? "border-alert" : "border-charcoal/20"}`}>
+      <label className="grid gap-2 text-charcoal md:gap-1.5">
+        <span className="text-[14px] font-semibold leading-5 md:text-[12px] md:leading-4">{label}</span>
+        <span className={`grid min-h-14 ${action ? "grid-cols-[24px_minmax(0,1fr)_40px]" : "grid-cols-[24px_minmax(0,1fr)]"} items-center gap-3 rounded-[14px] border border-solid bg-white px-4 text-forest transition focus-within:border-emerald focus-within:shadow-[0_0_0_3px_rgba(18,122,90,0.12)] md:min-h-11 md:rounded-[12px] ${error ? "border-alert" : "border-charcoal/20"}`}>
           {Icon ? <Icon size={19} strokeWidth={1.9} aria-hidden="true" /> : null}
-          <input className="min-w-0 border-0 bg-transparent text-[16px] font-medium text-charcoal outline-none placeholder:font-normal placeholder:text-charcoal/50 lg:text-[14px]" aria-label={label} aria-invalid={error ? "true" : undefined} {...props} />
+          <input className="min-w-0 border-0 bg-transparent text-[16px] font-medium text-charcoal outline-none placeholder:font-normal placeholder:text-charcoal/50 md:text-[14px]" aria-label={label} aria-invalid={error ? "true" : undefined} {...props} />
           {action}
         </span>
         {error ? <small className="text-[12px] font-semibold text-alert">{error}</small> : null}
@@ -145,7 +145,7 @@ export function SignupPage({ onSignup, onBackToLogin, onBackToWelcome, authApi =
   function renderTerms(desktop = false) {
     return (
       <>
-        <label className={`flex items-center gap-3 font-medium text-charcoal max-[430px]:gap-2 max-[430px]:text-xs ${desktop ? "text-[14px] lg:text-[12px]" : "text-[15px]"} ${errors.terms ? "text-alert" : ""}`}>
+        <label className={`flex items-center gap-3 font-medium text-charcoal max-[430px]:gap-2 max-[430px]:text-xs ${desktop ? "text-[14px] md:text-[12px]" : "text-[15px]"} ${errors.terms ? "text-alert" : ""}`}>
           <input className={`${desktop ? "h-5 w-5" : "h-6 w-6"} rounded-app border border-forest accent-emerald max-[430px]:h-[22px] max-[430px]:w-[22px] max-[380px]:h-5 max-[380px]:w-5`} type="checkbox" checked={acceptedTerms} onChange={(event) => {
             setAcceptedTerms(event.target.checked);
             if (errors.terms) setErrors((current) => ({ ...current, terms: "" }));
@@ -176,7 +176,7 @@ export function SignupPage({ onSignup, onBackToLogin, onBackToWelcome, authApi =
             </button>
           )}
         />
-        {desktop ? <small className="-mt-2 text-[13px] font-normal leading-5 text-charcoal/60 lg:text-[11px] lg:leading-4">Use at least 10 characters.</small> : null}
+        {desktop ? <small className="-mt-2 text-[13px] font-normal leading-5 text-charcoal/60 md:text-[11px] md:leading-4">Use at least 10 characters.</small> : null}
         <AuthInput
           label="Confirm Password"
           value={form.confirmPassword}
@@ -205,7 +205,7 @@ export function SignupPage({ onSignup, onBackToLogin, onBackToWelcome, authApi =
           <span className={desktop ? "absolute right-4 grid place-items-center text-gold" : "grid h-11 w-11 place-items-center rounded-full bg-gold text-forest max-[430px]:h-10 max-[430px]:w-10 max-[380px]:h-9 max-[380px]:w-9"}><ArrowRight size={21} aria-hidden="true" /></span>
           <span>Create Account</span>
         </button>
-        <p className={`my-0 text-center font-medium text-charcoal max-[430px]:text-sm max-[380px]:text-xs ${desktop ? "text-[14px] lg:text-[12px]" : "text-base"}`}>Already have an account? <button className="border-0 bg-transparent font-semibold text-forest hover:underline" type="button" disabled={loading} onClick={onBackToLogin}>Log In</button></p>
+        <p className={`my-0 text-center font-medium text-charcoal max-[430px]:text-sm max-[380px]:text-xs ${desktop ? "text-[14px] md:text-[12px]" : "text-base"}`}>Already have an account? <button className="border-0 bg-transparent font-semibold text-forest hover:underline" type="button" disabled={loading} onClick={onBackToLogin}>Log In</button></p>
       </>
     );
   }

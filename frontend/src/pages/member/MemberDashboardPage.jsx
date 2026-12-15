@@ -10,14 +10,12 @@ import {
   DataTable,
   EmptyState,
   MobileActionTile,
-  MobileBottomNav,
   MobileListCard,
   MobileMetricCard,
   MobileScreenShell,
   Skeleton,
 } from "../../components/ui/index.jsx";
 import { Page } from "../../layouts/AppLayouts.jsx";
-import { memberMobileNavItems } from "./memberMobileNav.js";
 import "../../styles/member-dashboard.css";
 
 const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
@@ -173,17 +171,9 @@ function MemberMobileHero({ portal, totals, activeMembership, setPage }) {
 }
 
 function MemberDashboardMobile({ portal, totals, transactions, penalties, activeMembership, setPage, loading, load }) {
-  const bottomNav = (
-    <MobileBottomNav
-      active="member-dashboard"
-      items={memberMobileNavItems}
-      onChange={setPage}
-    />
-  );
-
   return (
     <div className="member-mobile-dashboard">
-      <MobileScreenShell bottomNav={bottomNav}>
+      <MobileScreenShell>
         <MemberMobileHero portal={portal} totals={totals} activeMembership={activeMembership} setPage={setPage} />
 
         <div className="member-mobile-metrics mockup-grid grid grid-cols-2 gap-2.5" aria-label="Member financial summary">

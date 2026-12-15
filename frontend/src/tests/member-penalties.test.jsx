@@ -95,7 +95,7 @@ describe("member penalties screen", () => {
     expect(html).toContain("Penalty Register");
     expect(html).toContain("Failure to Declare");
     expect(html).toContain("K200");
-    expect(html).toContain("aria-label=\"Primary mobile navigation\"");
+    expect(html).toContain("mobile-shell has-bottom-nav");
   });
 
   it("routes my-penalties to the dedicated member penalties page", () => {

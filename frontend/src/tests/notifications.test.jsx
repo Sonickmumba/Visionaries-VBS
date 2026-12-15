@@ -90,9 +90,9 @@ describe("notifications", () => {
     const html = renderToStaticMarkup(<NotificationsPage initialEvents={events} setPage={() => {}} role="MEMBER" />);
 
     expect(html).toContain("member-notifications-shell");
-    expect(html).toContain("Primary mobile navigation");
     expect(html).toContain("Reports");
     expect(html).not.toContain("Alerts");
+    expect(html).not.toContain("Primary mobile navigation");
   });
 
   it("renders a notification card with report action", () => {
@@ -139,8 +139,6 @@ describe("notifications", () => {
     expect(source).toContain("actionTarget");
     expect(source).toContain("target.adminPage");
     expect(source).toContain("target.memberPage");
-    expect(source).toContain("memberMobileNavItems");
-    expect(source).toContain("my-notifications");
     expect(source).toContain("member-notifications-shell");
     expect(source).toContain("notifications-filter-bar");
     expect(source).toContain("notification-date-group");

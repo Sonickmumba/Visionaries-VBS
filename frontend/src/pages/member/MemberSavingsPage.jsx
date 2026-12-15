@@ -9,7 +9,6 @@ import {
   DataTable,
   EmptyState,
   MobileActionTile,
-  MobileBottomNav,
   MobileListCard,
   MobileMetricCard,
   MobileScreenShell,
@@ -17,7 +16,6 @@ import {
 } from "../../components/ui/index.jsx";
 import { Page } from "../../layouts/AppLayouts.jsx";
 import { chooseActiveMembership, memberDashboardTotals } from "./MemberDashboardPage.jsx";
-import { memberMobileNavItems } from "./memberMobileNav.js";
 import "../../styles/member-savings.css";
 
 const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
@@ -162,13 +160,6 @@ export function MemberSavingsPage({
   const summary = useMemo(() => memberSavingsSummary(data), [data]);
   const entries = data?.savings?.data || [];
   const contributions = data?.contributions || [];
-  const bottomNav = (
-    <MobileBottomNav
-      active="my-savings"
-      items={memberMobileNavItems}
-      onChange={setPage}
-    />
-  );
 
   return (
     <Page
@@ -189,7 +180,7 @@ export function MemberSavingsPage({
       ) : (
         <>
           <div className="member-savings-mobile">
-            <MobileScreenShell bottomNav={bottomNav}>
+            <MobileScreenShell>
               <MemberSavingsMobileHero
                 summary={summary}
                 activeMembership={activeMembership}

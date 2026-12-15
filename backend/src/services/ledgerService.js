@@ -1,7 +1,13 @@
 import { badRequest } from "../utils/httpError.js";
 
 function cents(value = 0) {
-  return Math.round(Number(value || 0) * 100);
+  const number = Number(value);
+  if (number === 0) return 0;
+  if (!Number.isFinite(number) || Math.abs(number) >= 1e12) throw badRequest("Invalid ledger amount");
+  // Match NUMERIC(14,2) per line, including decimal ties, before summing.
+  const [whole, fraction = ""] = Math.abs(number) < 0.001 ? ["0"] : String(Math.abs(number)).split(".");
+  return Math.sign(number) * (Number(whole) * 100 + Number(fraction.padEnd(2, "0").slice(0, 2))
+    + (Number(fraction[2]) >= 5 ? 1 : 0));
 }
 
 function validateLedgerEntries({ amount, sourceTable, sourceId, entries }) {
@@ -27,14 +33,17 @@ function validateLedgerEntries({ amount, sourceTable, sourceId, entries }) {
     if (entryDebit === 0 && entryCredit === 0) {
       throw badRequest("Ledger entry must contain a debit or credit amount");
     }
-    debit += entryDebit;
-    credit += entryCredit;
+    const debitNgwee = cents(entryDebit);
+    const creditNgwee = cents(entryCredit);
+    if (!debitNgwee && !creditNgwee) throw badRequest("Ledger amount is below one ngwee");
+    debit += debitNgwee;
+    credit += creditNgwee;
   }
 
-  if (cents(debit) !== cents(credit)) {
+  if (debit !== credit) {
     throw badRequest("Ledger entries must balance");
   }
-  if (cents(amount) !== cents(debit)) {
+  if (cents(amount) !== debit) {
     throw badRequest("Ledger transaction amount must match the balanced debit and credit total");
   }
 }
@@ -90,7 +99,7 @@ export async function reverseLedgerTransaction(client, {
   if (!reason?.trim()) throw badRequest("Reversal reason is required");
 
   const original = (await client.query(
-    "SELECT * FROM ledger_transactions WHERE id = $1",
+    "SELECT * FROM ledger_transactions WHERE id = $1 FOR UPDATE",
     [ledgerTransactionId]
   )).rows[0];
   if (!original) {

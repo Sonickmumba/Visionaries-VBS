@@ -126,7 +126,7 @@ export function PasswordRecoveryPage({
       eyebrow="Account recovery"
       title={mode === "forgot" ? "Reset access" : "Set new password"}
       description={mode === "forgot" ? "Request a secure reset link for your account email." : "Enter your reset token and choose a new password."}
-      note={mode === "forgot" ? "We only send reset instructions to registered account emails." : "Choose a password with at least 10 characters."}
+      note={mode === "forgot" ? "We only send reset instructions to registered account emails." : "Use at least 10 characters, including uppercase, lowercase, a number and a symbol."}
       icon={KeyRound}
       onBackToWelcome={onBackToWelcome && !initialToken ? onBackToWelcome : undefined}
       compact={mode === "reset"}

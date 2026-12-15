@@ -5,6 +5,11 @@ export function notFoundHandler(req, res, next) {
 }
 
 export function errorHandler(error, req, res, next) {
+  if (error.code === "VB001") return res.status(409).json({ error: "This month is locked." });
+  if (error.code === "VB002") return res.status(409).json({ error: "Repayment exceeds the outstanding loan balance." });
+  if (["one_disbursement_per_request", "one_reversal_per_transaction"].includes(error.constraint)) {
+    return res.status(409).json({ error: "This transaction has already been processed." });
+  }
   if (error instanceof ZodError) {
     return res.status(400).json({
       error: "Validation failed",

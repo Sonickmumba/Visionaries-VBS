@@ -1,3 +1,4 @@
+import { financialWrite } from "../../services/idempotencyService.js";
 import express from "express";
 import { z } from "zod";
 import { query, withTransaction } from "../../db/pool.js";
@@ -28,7 +29,10 @@ import {
 import { badRequest, forbidden, notFound } from "../../utils/httpError.js";
 
 export const declarationsRouter = express.Router();
-declarationsRouter.use(requireAuth);
+declarationsRouter.use(requireAuth, (req, res, next) => {
+  if (["GET", "HEAD"].includes(req.method)) return next();
+  return requireRole("ADMIN", "MEMBER")(req, res, next);
+});
 
 const declarationSchema = z.object({
   cycleId: z.string().uuid(),
@@ -238,17 +242,18 @@ declarationsRouter.get("/", async (req, res, next) => {
 
 declarationsRouter.post("/", validate(declarationSchema), requireConsistentCycleReferences(), requireCycleMemberAccessFromBody(), requireUnlockedMonthFromBody(), async (req, res, next) => {
   try {
-    const month = await query("SELECT * FROM cycle_months WHERE id = $1", [req.body.cycleMonthId]);
+    const month = await query(
+      `SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'Africa/Lusaka')::date
+        BETWEEN declaration_window_start AND declaration_window_end AS within_window
+       FROM cycle_months WHERE id = $1`, [req.body.cycleMonthId]);
     if (!month.rows[0]) {
       const error = new Error("Cycle month not found");
       error.status = 404;
       throw error;
     }
-    const now = new Date();
-    const m = month.rows[0];
-    const withinWindow = now >= new Date(m.declaration_window_start) && now <= new Date(`${m.declaration_window_end}T23:59:59`);
+    const withinWindow = month.rows[0].within_window;
     const status = resolveDeclarationStatus({ saveAsDraft: req.body.saveAsDraft, isWithinWindow: withinWindow, input: req.body });
-    const result = await withTransaction(async (client) => {
+    const result = await financialWrite(req, res, async (client) => {
       const existing = await client.query(
         "SELECT * FROM declarations WHERE cycle_month_id = $1 AND cycle_member_id = $2 FOR UPDATE",
         [req.body.cycleMonthId, req.body.cycleMemberId]
@@ -320,7 +325,7 @@ declarationsRouter.post("/", validate(declarationSchema), requireConsistentCycle
       });
       return rows[0];
     });
-    queueActivityNotification(query, {
+    if (!res.getHeader("Idempotency-Replayed")) queueActivityNotification(query, {
       type: result.status === "DRAFT" ? "DECLARATION_DRAFT_SAVED" : "DECLARATION_SUBMITTED",
       title: result.status === "DRAFT" ? "Declaration draft saved" : "Declaration submitted",
       message: result.status === "DRAFT"
@@ -350,7 +355,7 @@ declarationsRouter.post("/", validate(declarationSchema), requireConsistentCycle
 
 declarationsRouter.post("/missed", requireRole("ADMIN"), validate(missedDeclarationSchema), requireConsistentCycleReferences(), requireUnlockedMonthFromBody(), async (req, res, next) => {
   try {
-    const result = await withTransaction(async (client) => {
+    const result = await financialWrite(req, res, async (client) => {
       const existingDeclaration = await client.query(
         "SELECT * FROM declarations WHERE cycle_month_id = $1 AND cycle_member_id = $2 FOR UPDATE",
         [req.body.cycleMonthId, req.body.cycleMemberId]
@@ -426,7 +431,7 @@ declarationsRouter.post("/missed", requireRole("ADMIN"), validate(missedDeclarat
 
       return { declaration, penalty };
     });
-    queueActivityNotification(query, {
+    if (!res.getHeader("Idempotency-Replayed")) queueActivityNotification(query, {
       type: "DECLARATION_MARKED_MISSED",
       title: "Declaration marked missed",
       message: result.penalty ? "A missed declaration was recorded and a penalty was assessed." : "A missed declaration was recorded.",
@@ -631,7 +636,7 @@ declarationsRouter.get("/:id", async (req, res, next) => {
 
 declarationsRouter.patch("/:id", requireRole("ADMIN"), validate(declarationSchema.partial()), requireUnlockedMonthForDeclarationParam(), async (req, res, next) => {
   try {
-    const updated = await withTransaction(async (client) => {
+    const updated = await financialWrite(req, res, async (client) => {
       const before = (await client.query("SELECT * FROM declarations WHERE id = $1 FOR UPDATE", [req.params.id])).rows[0];
       if (!before) {
         const error = new Error("Declaration not found");
@@ -699,7 +704,7 @@ declarationsRouter.patch("/:id", requireRole("ADMIN"), validate(declarationSchem
 
 declarationsRouter.post("/:id/cancel", requireRole("ADMIN"), requireUnlockedMonthForDeclarationParam(), async (req, res, next) => {
   try {
-    const cancelled = await withTransaction(async (client) => {
+    const cancelled = await financialWrite(req, res, async (client) => {
       const before = (await client.query("SELECT * FROM declarations WHERE id = $1 FOR UPDATE", [req.params.id])).rows[0];
       assertDeclarationCanBeCancelled(before);
       const { rows } = await client.query(
@@ -726,7 +731,7 @@ declarationsRouter.post("/:id/cancel", requireRole("ADMIN"), requireUnlockedMont
 
 declarationsRouter.post("/:id/approve-inputs", requireRole("ADMIN"), requireUnlockedMonthForDeclarationParam(), async (req, res, next) => {
   try {
-    const approved = await withTransaction(async (client) => {
+    const approved = await financialWrite(req, res, async (client) => {
       const before = (await client.query("SELECT * FROM declarations WHERE id = $1 FOR UPDATE", [req.params.id])).rows[0];
       if (!before) {
         const error = new Error("Declaration not found");
@@ -752,7 +757,10 @@ declarationsRouter.post("/:id/approve-inputs", requireRole("ADMIN"), requireUnlo
       }
 
       if (Number(before.savings_amount || 0) > 0 && !await hasPosting("SAVINGS_DEPOSIT")) {
-        const cycle = (await client.query("SELECT savings_cap FROM cycles WHERE id = $1", [before.cycle_id])).rows[0];
+        const cycle = (await client.query(`SELECT c.savings_cap FROM cycles c
+          JOIN cycle_members cm ON cm.cycle_id = c.id
+          WHERE c.id = $1 AND cm.id = $2 FOR NO KEY UPDATE OF cm`,
+          [before.cycle_id, before.cycle_member_id])).rows[0];
         const currentSavings = await client.query(
           `SELECT COALESCE(SUM(amount),0) AS total
            FROM ledger_transactions
@@ -906,7 +914,7 @@ declarationsRouter.post("/:id/approve-inputs", requireRole("ADMIN"), requireUnlo
       });
       return rows[0];
     });
-    queueActivityNotification(query, {
+    if (!res.getHeader("Idempotency-Replayed")) queueActivityNotification(query, {
       type: "DECLARATION_APPROVED",
       title: "Declaration approved",
       message: "An administrator approved declaration inputs and posted approved financial amounts.",
@@ -933,7 +941,7 @@ declarationsRouter.post("/:id/approve-inputs", requireRole("ADMIN"), requireUnlo
 
 declarationsRouter.post("/:id/create-loan-request", requireRole("ADMIN"), requireUnlockedMonthForDeclarationParam(), async (req, res, next) => {
   try {
-    const loanRequest = await withTransaction(async (client) => {
+    const loanRequest = await financialWrite(req, res, async (client) => {
       const declaration = (await client.query("SELECT * FROM declarations WHERE id = $1 FOR UPDATE", [req.params.id])).rows[0];
       assertDeclarationCanCreateLoanRequest(declaration);
 
@@ -968,7 +976,7 @@ declarationsRouter.post("/:id/create-loan-request", requireRole("ADMIN"), requir
       });
       return rows[0];
     });
-    queueActivityNotification(query, {
+    if (!res.getHeader("Idempotency-Replayed")) queueActivityNotification(query, {
       type: "LOAN_REQUEST_CREATED",
       title: "Loan request created",
       message: "A loan request was created from a declaration.",

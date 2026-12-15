@@ -1,3 +1,4 @@
+import { workflowClient } from "./workflowClient.js";
 import { PassThrough, Readable } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -49,6 +50,7 @@ function inject({ method = "GET", url, headers = {}, body = null }) {
     req.method = method;
     req.url = url;
     req.headers = {
+      "idempotency-key": "workflow-test",
       host: "localhost",
       "x-test-role": "MEMBER",
       ...(body ? { "content-type": "application/json", "content-length": String(payload.length) } : {}),
@@ -123,7 +125,7 @@ describe("QA-002 end-to-end member workflow", () => {
     mocks.query.mockReset();
     mocks.clientQuery.mockReset();
     mocks.withTransaction.mockReset();
-    mocks.withTransaction.mockImplementation(async (work) => work({ query: mocks.clientQuery }));
+    mocks.withTransaction.mockImplementation(work => work(workflowClient(mocks.clientQuery)));
   });
 
   it("runs the member journey and keeps all data scoped to the logged-in member", async () => {
@@ -151,7 +153,7 @@ describe("QA-002 end-to-end member workflow", () => {
       id: ids.month,
       cycle_id: ids.cycle,
       status: "DECLARATION_PERIOD",
-      declaration_window_start: "2020-01-28",
+      within_window: true, declaration_window_start: "2020-01-28",
       declaration_window_end: "2030-02-03",
       month_number: 1,
     };

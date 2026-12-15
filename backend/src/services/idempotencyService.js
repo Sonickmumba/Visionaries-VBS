@@ -1,5 +1,6 @@
+import { withTransaction } from "../db/pool.js";
 import { createHash } from "node:crypto";
-import { conflict } from "../utils/httpError.js";
+import { badRequest, conflict } from "../utils/httpError.js";
 
 export function idempotencyKeyFromRequest(req) {
   return req.headers?.["idempotency-key"] || req.headers?.["x-idempotency-key"] || null;
@@ -22,10 +23,14 @@ function sortObject(value) {
 
 export async function runIdempotent(client, req, route, work) {
   const key = idempotencyKeyFromRequest(req);
-  if (!key) return work();
+  if (!key?.trim() || key.length > 128) throw badRequest("Idempotency-Key is required (maximum 128 characters)");
 
   const actorUserId = req.user?.id || null;
   const hash = requestHash(req.body || {});
+  // Separate statements ensure a waiting retry sees the committed response at READ COMMITTED.
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+    JSON.stringify([actorUserId, route, key]),
+  ]);
   const existing = await client.query(
     `SELECT response_status, response_body, request_hash
      FROM idempotency_keys
@@ -53,4 +58,13 @@ export async function runIdempotent(client, req, route, work) {
     [key, actorUserId, route, hash, status, JSON.stringify(body)]
   );
   return { status, body, replayed: false };
+}
+
+export async function financialWrite(req, res, work) {
+  const route = `${req.method} ${req.baseUrl}${req.path.replace(/\/$/, "")}`.toLowerCase();
+  const result = await withTransaction(client => runIdempotent(client, req, route, async () => ({
+    status: 200, body: { value: await work(client) },
+  })));
+  if (result.replayed) res.set("Idempotency-Replayed", "true");
+  return result.body.value;
 }

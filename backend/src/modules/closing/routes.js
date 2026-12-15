@@ -1,8 +1,10 @@
+import { financialWrite } from "../../services/idempotencyService.js";
+import { conflict } from "../../utils/httpError.js";
 import express from "express";
 import { z } from "zod";
-import { query, withTransaction } from "../../db/pool.js";
+import { query } from "../../db/pool.js";
 import { requireAuth, requireRole } from "../../middleware/auth.js";
-import { requireConsistentCycleReferences, requireUnlockedMonthFromBody } from "../../middleware/domainGuards.js";
+import { requireConsistentCycleReferences } from "../../middleware/domainGuards.js";
 import { validate } from "../../middleware/validate.js";
 import { audit } from "../../services/auditService.js";
 import { postCommonInterestRun } from "../../services/commonInterestService.js";
@@ -124,9 +126,14 @@ closingRouter.post("/run", validate(z.object({
   lock: z.boolean().default(false),
   allocationMethod: z.enum(["ONLY_NON_BORROWERS_EQUAL", "NON_BORROWERS_AND_BELOW_MINIMUM_PROPORTIONAL", "ALL_MEMBERS_EQUAL"])
     .default("NON_BORROWERS_AND_BELOW_MINIMUM_PROPORTIONAL"),
-})), requireConsistentCycleReferences({ cycleMemberField: null }), requireUnlockedMonthFromBody(), async (req, res, next) => {
+})), requireConsistentCycleReferences({ cycleMemberField: null }), async (req, res, next) => {
   try {
-    const result = await withTransaction(async (client) => {
+    const result = await financialWrite(req, res, async (client) => {
+      const { rows: [month] } = await client.query(
+        "SELECT status FROM cycle_months WHERE id = $1 AND cycle_id = $2 FOR UPDATE",
+        [req.body.cycleMonthId, req.body.cycleId]
+      );
+      if (!month || month.status === "LOCKED") throw conflict("Month is unavailable or locked");
       const cycle = (await client.query("SELECT * FROM cycles WHERE id = $1", [req.body.cycleId])).rows[0];
       const runNumberResult = await client.query("SELECT COALESCE(MAX(run_number),0) + 1 AS next FROM monthly_closing_runs WHERE cycle_month_id = $1", [req.body.cycleMonthId]);
       const run = (await client.query(
@@ -145,21 +152,28 @@ closingRouter.post("/run", validate(z.object({
       });
 
       const activeMembers = await client.query(
-        `SELECT cm.id AS cycle_member_id
+        `SELECT cm.id AS cycle_member_id, d.id AS declaration_id, d.status AS declaration_status,
+                posted.savings, posted.loans
          FROM cycle_members cm
+         LEFT JOIN declarations d ON d.cycle_member_id = cm.id AND d.cycle_month_id = $2
+         LEFT JOIN (
+           SELECT lt.cycle_member_id,
+                  bool_or(lt.transaction_type = 'SAVINGS_INTEREST') AS savings,
+                  bool_or(lt.transaction_type = 'LOAN_INTEREST_ASSESSMENT') AS loans
+           FROM ledger_transactions lt
+           WHERE lt.cycle_id = $1 AND lt.cycle_month_id = $2 AND NOT lt.is_reversal
+             AND lt.transaction_type IN ('SAVINGS_INTEREST', 'LOAN_INTEREST_ASSESSMENT')
+             AND NOT EXISTS (SELECT FROM ledger_transactions rev WHERE rev.reversed_transaction_id = lt.id)
+           GROUP BY lt.cycle_member_id
+         ) posted ON posted.cycle_member_id = cm.id
          WHERE cm.cycle_id = $1 AND cm.status = 'ACTIVE'`,
-        [req.body.cycleId]
+        [req.body.cycleId, req.body.cycleMonthId]
       );
 
       const penaltyType = (await client.query("SELECT * FROM penalty_types WHERE cycle_id = $1 AND code = 'FAILURE_TO_DECLARE' LIMIT 1", [req.body.cycleId])).rows[0];
       const snapshots = [];
       for (const member of activeMembers.rows) {
-        const declaration = (await client.query(
-          "SELECT * FROM declarations WHERE cycle_month_id = $1 AND cycle_member_id = $2",
-          [req.body.cycleMonthId, member.cycle_member_id]
-        )).rows[0];
-
-        const missingOrMissedDeclaration = !declaration || declaration.status === "MISSED";
+        const missingOrMissedDeclaration = !member.declaration_id || member.declaration_status === "MISSED";
         const existingFailurePenalty = penaltyType ? (await client.query(
           `SELECT id FROM penalties
            WHERE cycle_month_id = $1 AND cycle_member_id = $2 AND penalty_type_id = $3
@@ -194,7 +208,7 @@ closingRouter.post("/run", validate(z.object({
               req.body.cycleMonthId,
               member.cycle_member_id,
               penaltyType.id,
-              declaration?.id || null,
+              member.declaration_id || null,
               penaltyType.amount,
               req.user.id,
               penaltyLedger.id,
@@ -216,22 +230,12 @@ closingRouter.post("/run", validate(z.object({
         });
         let calculation = calculateMemberMonthlyClosing({
           cycle,
-          declarationStatus: declaration ? declaration.status : "MISSED",
+          declarationStatus: member.declaration_status || "MISSED",
           previous,
           current,
         });
 
-        const existingSavingsInterest = (await client.query(
-          `SELECT lt.id FROM ledger_transactions lt
-           LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id = lt.id
-           WHERE lt.cycle_month_id = $1 AND lt.cycle_member_id = $2
-             AND lt.transaction_type = 'SAVINGS_INTEREST'
-             AND lt.is_reversal = FALSE
-             AND rev.id IS NULL
-           LIMIT 1`,
-          [req.body.cycleMonthId, member.cycle_member_id]
-        )).rows[0];
-        if (calculation.savingsInterest > 0 && !existingSavingsInterest) {
+        if (calculation.savingsInterest > 0 && !member.savings) {
           await postLedger(client, {
             cycleId: req.body.cycleId,
             cycleMonthId: req.body.cycleMonthId,
@@ -249,17 +253,7 @@ closingRouter.post("/run", validate(z.object({
           });
         }
 
-        const existingLoanInterest = (await client.query(
-          `SELECT lt.id FROM ledger_transactions lt
-           LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id = lt.id
-           WHERE lt.cycle_month_id = $1 AND lt.cycle_member_id = $2
-             AND lt.transaction_type = 'LOAN_INTEREST_ASSESSMENT'
-             AND lt.is_reversal = FALSE
-             AND rev.id IS NULL
-           LIMIT 1`,
-          [req.body.cycleMonthId, member.cycle_member_id]
-        )).rows[0];
-        if (calculation.loanInterestAssessed > 0 && !existingLoanInterest) {
+        if (calculation.loanInterestAssessed > 0 && !member.loans) {
           await postLedger(client, {
             cycleId: req.body.cycleId,
             cycleMonthId: req.body.cycleMonthId,
@@ -288,10 +282,6 @@ closingRouter.post("/run", validate(z.object({
       });
 
       for (const member of activeMembers.rows) {
-        const declaration = (await client.query(
-          "SELECT * FROM declarations WHERE cycle_month_id = $1 AND cycle_member_id = $2",
-          [req.body.cycleMonthId, member.cycle_member_id]
-        )).rows[0];
         const previous = await getClosingLedgerSums(client, {
           cycleId: req.body.cycleId,
           cycleMemberId: member.cycle_member_id,
@@ -306,7 +296,7 @@ closingRouter.post("/run", validate(z.object({
         });
         const calculation = calculateMemberMonthlyClosing({
           cycle,
-          declarationStatus: declaration ? declaration.status : "MISSED",
+          declarationStatus: member.declaration_status || "MISSED",
           previous,
           current,
         });
@@ -461,7 +451,7 @@ closingRouter.post("/run", validate(z.object({
       });
       return { run: approvedRun, summary, snapshots, commonInterest };
     });
-    queueActivityNotification(query, {
+    if (!res.getHeader("Idempotency-Replayed")) queueActivityNotification(query, {
       type: "MONTHLY_CLOSING_COMPLETED",
       title: "Monthly closing completed",
       message: req.body.lock ? "Monthly closing was completed and the month was locked." : "Monthly closing was completed.",

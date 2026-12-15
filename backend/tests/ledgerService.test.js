@@ -308,3 +308,16 @@ describe("ledger service", () => {
     });
   });
 });
+
+it("checks balance after PostgreSQL rounds each individual entry to ngwee", async () => {
+  const client = new FakeClient();
+  await expect(postLedger(client, {
+    amount: 2.01,
+    entries: [
+      { accountType: "CASH_POOL", debit: 1.005 },
+      { accountType: "CASH_POOL", debit: 1.005 },
+      { accountType: "LOAN_PRINCIPAL", credit: 2.01 },
+    ],
+  })).rejects.toThrow("Ledger entries must balance");
+  expect(client.insertedTransaction).toBeNull();
+});

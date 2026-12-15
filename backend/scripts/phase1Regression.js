@@ -1,0 +1,116 @@
+// Run only against a local PostgreSQL server with permission to create a temporary database.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import pg from "pg";
+import request from "supertest";
+import { fileURLToPath } from "node:url";
+
+const server = new URL(process.env.TEST_DATABASE_URL);
+const host = server.searchParams.get("host") || server.hostname;
+assert(host.startsWith("/") || ["127.0.0.1", "localhost"].includes(host));
+const admin = new pg.Client({ connectionString: server.href });
+await admin.connect();
+const db = "vision_test_" + randomUUID().replaceAll("-", "");
+await admin.query("CREATE DATABASE " + db);
+let pool;
+try {
+  server.pathname = "/" + db;
+  Object.assign(process.env, {
+    DATABASE_URL: server.href, NODE_ENV: "test", ADMIN_MFA_REQUIRED: "false",
+    REDIS_URL: "", RESEND_API_KEY: "", RESEND_ENABLE_TEST_DELIVERY: "false",
+  });
+  for (const file of ["migrate", "seed"]) {
+    execFileSync(process.execPath, [fileURLToPath(new URL("../src/db/" + file + ".js", import.meta.url))],
+      { stdio: "inherit" });
+  }
+  const { app } = await import("../src/app.js");
+  const database = await import("../src/db/pool.js");
+  pool = database.pool;
+  const { query, withTransaction } = database;
+  const { createAuthEmailToken } = await import("../src/services/emailVerificationService.js");
+  const agent = request.agent(app);
+  const login = await agent.post("/api/auth/login").send({ email: "admin@example.com", password: "password123" }).expect(200);
+  const userId = login.body.user.id;
+  const { rows: [ids] } = await query(`SELECT m.cycle_id AS "cycleId", m.id AS "cycleMonthId",
+    c.id AS "cycleMemberId" FROM cycle_months m JOIN cycle_members c ON c.cycle_id=m.cycle_id
+    WHERE m.month_number=1 LIMIT 1`);
+  const params = Object.values(ids);
+  const post = (path, data, key = randomUUID()) => agent.post("/api/" + path)
+    .set("Idempotency-Key", key).send({ ...ids, ...data });
+  await query(`UPDATE cycle_months SET declaration_window_start=(now() AT TIME ZONE 'Africa/Lusaka')::date,
+    declaration_window_end=(now() AT TIME ZONE 'Africa/Lusaka')::date WHERE id=$1`, [ids.cycleMonthId]);
+  const declaration = await post("declarations", { savingsAmount: 10 }).expect(201);
+  assert.equal(declaration.body.data.status, "SUBMITTED");
+  await agent.post("/api/loans/repayments").send({ ...ids, principalAmount: 1 }).expect(400);
+  const loan = await post("loans/requests", { requestedAmount: 100 }).expect(201);
+  const loanRequestId = loan.body.data.id;
+  await post("loans/requests/" + loanRequestId + "/approve", { approvedAmount: 100 }).expect(200);
+  const payOut = () => post("loans/disbursements", { loanRequestId, amount: 100, originType: "ORIGINAL_LOAN" });
+  const race = async (a, b) => (await Promise.all([a,b])).map(r => r.status).sort();
+  assert.deepEqual(await race(payOut(), payOut()), [201,409]);
+  const repay = (principalAmount, key) => post("loans/repayments", { principalAmount }, key);
+  const same = await Promise.all([repay(10,"same"),repay(10,"same")]);
+  assert(same.every(r => r.status === 201));
+  assert.equal(same[0].body.data.id, same[1].body.data.id);
+  await repay(12,"same").expect(409);
+  assert.deepEqual(await race(repay(60),repay(60)), [201,409]);
+  await post("loans/repayments", { principalAmount: 29, interestAmount: 2 }).expect(409);
+  await repay(30).expect(201);
+  assert.equal((await query("SELECT sum(principal_amount) AS n FROM loan_repayments")).rows[0].n, "100.00");
+  const { rows: [cycle] } = await query("SELECT savings_cap FROM cycles WHERE id=$1", [ids.cycleId]);
+  const deposit = () => post("savings/deposits", { amount: Number(cycle.savings_cap) });
+  assert.deepEqual(await race(deposit(), deposit()), [201,400]);
+  const target = Number(process.env.TEST_GROUP_SIZE || 500);
+  assert(Number.isInteger(target) && target >= 10 && target <= 10000);
+  await query(`WITH extra AS (
+    INSERT INTO members(first_name, last_name)
+    SELECT 'Test', n::text FROM generate_series(1, $2::int -
+      (SELECT count(*)::int FROM cycle_members WHERE cycle_id=$1)) n RETURNING id
+  ) INSERT INTO cycle_members(cycle_id,member_id) SELECT $1,id FROM extra`, [ids.cycleId, target]);
+  const close = key => post("monthly-closing/run", { lock: true }, key);
+  const start = performance.now();
+  const closes = await Promise.all([close("first"),close("second")]);
+  assert.deepEqual(closes.map(r => r.status).sort(), [201,409]);
+  const winner = closes.find(r => r.status === 201);
+  assert.equal(winner.body.data.snapshots.length, target);
+  console.log("Concurrent closing of", target, "members took", Math.round(performance.now() - start), "ms");
+  const replay = await close(closes[0].status === 201 ? "first" : "second").expect(201);
+  assert.equal(replay.headers["idempotency-replayed"], "true");
+  const other = await query("SELECT id FROM cycle_months WHERE cycle_id = $1 AND month_number=2", [ids.cycleId]);
+  params[1] = other.rows[0].id;
+  const insert = `INSERT INTO ledger_transactions(cycle_id,cycle_month_id,cycle_member_id,transaction_type,amount)
+    VALUES ($1,$2,$3,'SAVINGS_DEPOSIT',10)`;
+  const closer = await pool.connect();
+  try {
+    await closer.query("BEGIN");
+    await closer.query("SELECT status FROM cycle_months WHERE id=$1 FOR UPDATE", [params[1]]);
+    const writer = query(insert, params);
+    await closer.query("UPDATE cycle_months SET status='LOCKED' WHERE id=$1", [params[1]]);
+    await closer.query("COMMIT");
+    await assert.rejects(writer, { code: "VB001" });
+  } finally {
+    closer.release(true);
+  }
+  await query("UPDATE users SET role='AUDITOR' WHERE id=$1", [userId]);
+  await post("declarations", { savingsAmount: 20 }).expect(403);
+  await post("loans/requests", { requestedAmount: 10 }).expect(403);
+  await agent.post("/api/auth/forgot-password").send({ email: "admin@example.com" }).expect(200);
+  const resetTokens = await query("SELECT token_hash FROM auth_email_tokens WHERE token_type='PASSWORD_RESET'");
+  assert.equal(resetTokens.rows.length, 1);
+  assert.match(resetTokens.rows[0].token_hash, /^[a-f0-9]{64}$/);
+  await query(`INSERT INTO user_sessions(sid, sess, expire)
+    VALUES ('test', $1, now() + interval '1 hour')`, [JSON.stringify({ passport: { user: userId } })]);
+  const token = await withTransaction(client => createAuthEmailToken(client, { userId, tokenType: "PASSWORD_RESET" }));
+  const reset = () => agent.post("/api/auth/reset-password").send({ token, password: "Changed#12345" });
+  await reset().expect(200);
+  await reset().expect(409);
+  assert.equal((await query("SELECT sid FROM user_sessions WHERE sid='test'")).rowCount, 0);
+  assert.equal((await query("SELECT id FROM auth_email_tokens WHERE token_type='PASSWORD_RESET' AND used_at IS NULL")).rowCount, 0);
+  await agent.post("/api/auth/login").send({ email: "admin@example.com", password: "Changed#12345" }).expect(200);
+  console.log("Phase 1 PostgreSQL checks passed");
+} finally {
+  await pool?.end();
+  await admin.query("DROP DATABASE " + db);
+  await admin.end();
+}

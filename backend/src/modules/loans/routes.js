@@ -1,3 +1,4 @@
+import { financialWrite, runIdempotent } from "../../services/idempotencyService.js";
 import express from "express";
 import { z } from "zod";
 import { query, withTransaction } from "../../db/pool.js";
@@ -5,13 +6,15 @@ import { requireAuth, requireRole } from "../../middleware/auth.js";
 import { requireConsistentCycleReferences, requireCycleMemberAccessFromBody, requireCycleMemberAccessFromParam, requireUnlockedMonthFromBody } from "../../middleware/domainGuards.js";
 import { validate } from "../../middleware/validate.js";
 import { audit } from "../../services/auditService.js";
-import { runIdempotent } from "../../services/idempotencyService.js";
 import { postLedger } from "../../services/ledgerService.js";
 import { queueActivityNotification } from "../../services/notificationService.js";
 import { badRequest, conflict, notFound } from "../../utils/httpError.js";
 
 export const loansRouter = express.Router();
-loansRouter.use(requireAuth);
+loansRouter.use(requireAuth, (req, res, next) => {
+  if (["GET", "HEAD"].includes(req.method)) return next();
+  return requireRole("ADMIN", "MEMBER")(req, res, next);
+});
 
 function dateKey(value) {
   if (!(value instanceof Date)) return String(value).slice(0, 10);
@@ -73,7 +76,7 @@ loansRouter.post("/requests", validate(z.object({
   notes: z.string().optional().nullable(),
 })), requireConsistentCycleReferences(), requireCycleMemberAccessFromBody(), requireUnlockedMonthFromBody(), async (req, res, next) => {
   try {
-    const result = await withTransaction(async (client) => {
+    const result = await financialWrite(req, res, async (client) => {
       const { rows } = await client.query(
         `INSERT INTO loan_requests
           (cycle_id, cycle_month_id, cycle_member_id, declaration_id, requested_amount, origin_type, notes)
@@ -91,7 +94,7 @@ loansRouter.post("/requests", validate(z.object({
       });
       return rows[0];
     });
-    queueActivityNotification(query, {
+    if (!res.getHeader("Idempotency-Replayed")) queueActivityNotification(query, {
       type: "LOAN_REQUEST_SUBMITTED",
       title: "Loan request submitted",
       message: "A member submitted a loan request.",
@@ -117,7 +120,7 @@ loansRouter.post("/requests/:id/approve", requireRole("ADMIN"), validate(z.objec
   approvedAmount: z.number().positive(),
 })), async (req, res, next) => {
   try {
-    const result = await withTransaction(async (client) => {
+    const result = await financialWrite(req, res, async (client) => {
       const request = (await client.query("SELECT * FROM loan_requests WHERE id = $1 FOR UPDATE", [req.params.id])).rows[0];
       if (!request) throw notFound("Loan request not found");
       if (!["PENDING", "APPROVED"].includes(request.status)) {
@@ -140,7 +143,7 @@ loansRouter.post("/requests/:id/approve", requireRole("ADMIN"), validate(z.objec
       });
       return rows[0];
     });
-    queueActivityNotification(query, {
+    if (!res.getHeader("Idempotency-Replayed")) queueActivityNotification(query, {
       type: "LOAN_REQUEST_APPROVED",
       title: "Loan request approved",
       message: "An administrator approved a loan request.",
@@ -166,7 +169,7 @@ loansRouter.post("/requests/:id/reject", requireRole("ADMIN"), validate(z.object
   reason: z.string().min(1),
 })), async (req, res, next) => {
   try {
-    const result = await withTransaction(async (client) => {
+    const result = await financialWrite(req, res, async (client) => {
       const request = (await client.query("SELECT * FROM loan_requests WHERE id = $1 FOR UPDATE", [req.params.id])).rows[0];
       if (!request) throw notFound("Loan request not found");
       if (request.status !== "PENDING") throw conflict("Only pending loan requests can be rejected");
@@ -186,7 +189,7 @@ loansRouter.post("/requests/:id/reject", requireRole("ADMIN"), validate(z.object
       });
       return rows[0];
     });
-    queueActivityNotification(query, {
+    if (!res.getHeader("Idempotency-Replayed")) queueActivityNotification(query, {
       type: "LOAN_REQUEST_REJECTED",
       title: "Loan request rejected",
       message: "An administrator rejected a loan request.",
@@ -221,7 +224,7 @@ loansRouter.post("/disbursements", requireRole("ADMIN"), validate(z.object({
     const result = await withTransaction(async (client) => {
       const idem = await runIdempotent(client, req, "POST /api/loans/disbursements", async () => {
         if (req.body.loanRequestId) {
-          const loanRequest = (await client.query("SELECT * FROM loan_requests WHERE id = $1", [req.body.loanRequestId])).rows[0];
+          const loanRequest = (await client.query("SELECT * FROM loan_requests WHERE id = $1 FOR UPDATE", [req.body.loanRequestId])).rows[0];
           if (!loanRequest) throw notFound("Loan request not found");
           if (loanRequest.status !== "APPROVED") throw conflict("Only approved loan requests can be disbursed");
           const alreadyDisbursed = await client.query("SELECT id FROM loan_disbursements WHERE loan_request_id = $1 LIMIT 1", [req.body.loanRequestId]);

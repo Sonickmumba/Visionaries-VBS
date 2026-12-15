@@ -1,6 +1,7 @@
+import { financialWrite } from "../../services/idempotencyService.js";
 import express from "express";
 import { z } from "zod";
-import { query, withTransaction } from "../../db/pool.js";
+import { query } from "../../db/pool.js";
 import { requireAuth, requireRole } from "../../middleware/auth.js";
 import { audit } from "../../services/auditService.js";
 import { cycleReferenceColumns, normalizeOverrideInput } from "../../services/overrideService.js";
@@ -56,7 +57,7 @@ overridesRouter.get("/", requireRole("ADMIN", "AUDITOR"), async (req, res, next)
 
 overridesRouter.post("/", requireRole("ADMIN"), validate(createOverrideSchema), async (req, res, next) => {
   try {
-    const result = await withTransaction(async (client) => {
+    const result = await financialWrite(req, res, async (client) => {
       const { targetTable, fieldName, reason } = normalizeOverrideInput(req.body);
       const { cycleIdColumn, cycleMonthIdColumn } = cycleReferenceColumns(targetTable);
 

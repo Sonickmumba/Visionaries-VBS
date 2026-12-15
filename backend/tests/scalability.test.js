@@ -28,7 +28,7 @@ describe("idempotency service", () => {
 
   it("replays a stored response for the same key and body", async () => {
     const client = {
-      query: vi.fn()
+      query: vi.fn().mockResolvedValueOnce({ rows: [] })
         .mockResolvedValueOnce({
           rows: [{
             response_status: 201,
@@ -53,7 +53,7 @@ describe("idempotency service", () => {
 
   it("stores a response for first-time idempotent requests", async () => {
     const client = {
-      query: vi.fn()
+      query: vi.fn().mockResolvedValueOnce({ rows: [] })
         .mockResolvedValueOnce({ rows: [] })
         .mockResolvedValueOnce({ rows: [] }),
     };
@@ -66,6 +66,6 @@ describe("idempotency service", () => {
 
     expect(result.replayed).toBe(false);
     expect(result.body.data.id).toBe("new");
-    expect(client.query).toHaveBeenCalledTimes(2);
+    expect(client.query).toHaveBeenCalledTimes(3);
   });
 });

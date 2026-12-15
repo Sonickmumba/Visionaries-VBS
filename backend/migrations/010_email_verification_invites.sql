@@ -7,7 +7,8 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS invitation_accepted_at TIMESTAMPTZ;
 UPDATE users
 SET email_verified_at = COALESCE(email_verified_at, created_at)
 WHERE email_verified_at IS NULL
-  AND is_active = TRUE;
+  AND is_active = TRUE
+  AND to_regclass('auth_email_tokens') IS NULL;
 
 DO $$ BEGIN CREATE TYPE auth_token_type AS ENUM ('EMAIL_VERIFICATION','ACCOUNT_INVITATION'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 

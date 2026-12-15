@@ -1,3 +1,4 @@
+import { Approvals } from "./Approvals.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CalendarDays, Lock, LogOut, RefreshCw, Save, UserPlus, Users } from "lucide-react";
 import { api } from "../../api/client.js";
@@ -542,6 +543,7 @@ export function SettingsPage({
             label="Settings tabs"
             tabs={[
               { id: "users", label: "Users" },
+              { id: "reviews", label: "Approvals" },
               { id: "cycle", label: "Cycle Rules" },
               { id: "penalties", label: "Penalty Types" },
               { id: "app", label: "App Settings" },
@@ -553,6 +555,7 @@ export function SettingsPage({
         <EmptyState title="No settings context" message="Refresh settings after the backend is available." />
       ) : (
         <>
+          {activeTab === "reviews" && <Approvals api={settingsApi} />}
           {activeTab === "users" ? (
             <>
               <section className="panel settings-form-panel mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">

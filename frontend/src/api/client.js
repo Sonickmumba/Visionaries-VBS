@@ -44,7 +44,7 @@ export async function api(path, options = {}) {
     return data;
   }, error => {
     entry.promise = null;
-    if ([400, 404, 409, 422].includes(error.status)) complete();
+    if ([202, 400, 404, 409, 422].includes(error.status)) complete();
     throw error;
   });
   return entry.promise;
@@ -71,6 +71,9 @@ async function send(path, options) {
     if (response.ok && headers["Idempotency-Key"]) throw error;
     return {};
   });
+  if (response.status === 202 && data.reviewId) {
+    throw Object.assign(new Error(data.message), { status: 202, reviewId: data.reviewId });
+  }
   if (data.csrfToken) csrfToken = data.csrfToken;
   if (response.status === 403 && data.error?.toLowerCase?.().includes("csrf")) {
     csrfToken = null;

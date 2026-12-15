@@ -27,7 +27,12 @@ export const authRouter = express.Router();
 const authRateLimit = createRateLimiter({
   windowMs: env.authRateLimitWindowMs,
   max: env.authRateLimitMax,
-  keyGenerator: (req) => `${req.ip || req.socket?.remoteAddress || "unknown"}:${String(req.body?.email || "").toLowerCase()}`,
+  keyGenerator(req) {
+    const client = req.ip || req.socket?.remoteAddress || "unknown";
+    const account = req.path === "/mfa/verify" ? req.session?.pendingAdminMfa?.userId
+      : req.path === "/reset-password" ? "reset" : req.body?.email;
+    return `${client}:${String(account || "").toLowerCase()}`;
+  },
   prefix: "auth",
 });
 
@@ -85,6 +90,7 @@ async function loginWithRegeneratedSession(req, user) {
     await promisify(req.session.regenerate.bind(req.session))();
   }
   await promisify(req.login.bind(req))(user);
+  req.session.authenticatedAt = Date.now();
   return ensureCsrfToken(req);
 }
 
@@ -136,7 +142,7 @@ authRouter.post("/mfa/verify", authRateLimit, validate(mfaVerifySchema), async (
       [userId]
     );
     const user = result.rows[0];
-    if (!user) throw unauthorized("Invalid admin verification code.");
+    if (!user?.email_verified_at || user.role !== "ADMIN") throw unauthorized("Invalid admin verification code.");
 
     clearAdminMfa(req);
     const csrfToken = await loginWithRegeneratedSession(req, user);
@@ -249,6 +255,7 @@ authRouter.post("/accept-invite", authRateLimit, validate(acceptInvitationSchema
       });
       return accepted;
     });
+    if (shouldRequireAdminMfa(user)) return res.json({ signInRequired: true });
     const csrfToken = await loginWithRegeneratedSession(req, user);
     res.json({ message: "Invitation accepted.", user, csrfToken });
   } catch (error) {

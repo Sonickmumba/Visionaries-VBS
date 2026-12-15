@@ -438,6 +438,7 @@ export function PenaltyScreensPage({
       await loadPenalties(pagination.page);
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
+      else if (err.reviewId) { setMessage(err.message); setSelected(null); }
       else setError(err.message || "Penalty action failed.");
     } finally {
       setBusy("");

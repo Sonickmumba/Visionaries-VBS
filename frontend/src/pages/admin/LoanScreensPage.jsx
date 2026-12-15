@@ -477,7 +477,8 @@ export function LoanScreensPage({
       await loadRequests();
       await loadMemberLedger(selected.cycle_member_id);
     } catch (err) {
-      setError(err.message || "Loan could not be disbursed.");
+      if (err.reviewId) { setMessage(err.message); setSelected(null); }
+      else setError(err.message || "Loan could not be disbursed.");
     } finally {
       setBusy("");
     }

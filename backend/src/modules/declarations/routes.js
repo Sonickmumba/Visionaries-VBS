@@ -34,19 +34,27 @@ declarationsRouter.use(requireAuth, (req, res, next) => {
   return requireRole("ADMIN", "MEMBER")(req, res, next);
 });
 
-const declarationSchema = z.object({
+const declarationFields = z.object({
   cycleId: z.string().uuid(),
   cycleMonthId: z.string().uuid(),
   cycleMemberId: z.string().uuid(),
-  savingsAmount: z.number().nonnegative().default(0),
-  loanRequestAmount: z.number().nonnegative().default(0),
-  loanTopUpAmount: z.number().nonnegative().default(0),
-  principalRepaymentAmount: z.number().nonnegative().default(0),
-  loanInterestRepaymentAmount: z.number().nonnegative().default(0),
-  commonInterestPaymentAmount: z.number().nonnegative().default(0),
-  otherObligationAmount: z.number().nonnegative().default(0),
+  savingsAmount: z.number().nonnegative(),
+  loanRequestAmount: z.number().nonnegative(),
+  loanTopUpAmount: z.number().nonnegative(),
+  principalRepaymentAmount: z.number().nonnegative(),
+  loanInterestRepaymentAmount: z.number().nonnegative(),
+  commonInterestPaymentAmount: z.number().nonnegative(),
+  otherObligationAmount: z.number().nonnegative(),
   notes: z.string().optional().nullable(),
-  saveAsDraft: z.boolean().optional().default(false),
+  saveAsDraft: z.boolean(),
+});
+
+// Defaults belong to creation only. A partial update must preserve omitted amounts.
+const declarationSchema = declarationFields.extend({
+  ...Object.fromEntries(Object.entries(declarationFields.shape)
+    .filter(([name]) => name.endsWith("Amount"))
+    .map(([name, field]) => [name, field.default(0)])),
+  saveAsDraft: z.boolean().default(false),
 });
 
 const missedDeclarationSchema = z.object({
@@ -634,7 +642,7 @@ declarationsRouter.get("/:id", async (req, res, next) => {
   }
 });
 
-declarationsRouter.patch("/:id", requireRole("ADMIN"), validate(declarationSchema.partial()), requireUnlockedMonthForDeclarationParam(), async (req, res, next) => {
+declarationsRouter.patch("/:id", requireRole("ADMIN"), validate(declarationFields.partial()), requireUnlockedMonthForDeclarationParam(), async (req, res, next) => {
   try {
     const updated = await financialWrite(req, res, async (client) => {
       const before = (await client.query("SELECT * FROM declarations WHERE id = $1 FOR UPDATE", [req.params.id])).rows[0];

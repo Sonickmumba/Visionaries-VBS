@@ -12,6 +12,11 @@ export function createMemoryRateLimiter({
   return (req, res, next) => {
     const now = Date.now();
     const key = String(keyGenerator(req));
+    // Expirations follow insertion order for this fixed window.
+    for (const [oldKey, entry] of hits) {
+      if (entry.resetAt > now) break;
+      hits.delete(oldKey);
+    }
     const bucket = hits.get(key);
     const current = bucket && bucket.resetAt > now
       ? bucket
@@ -58,9 +63,11 @@ export function createRedisRateLimiter({
     const key = `${prefix}:${cleanRateLimitKey(keyGenerator(req))}`;
     try {
       if (redis.status === "wait") await redis.connect();
-      const count = await redis.incr(key);
-      if (count === 1) await redis.pexpire(key, windowMs);
-      const ttlMs = await redis.pttl(key);
+      const [count, ttlMs] = await redis.eval(`
+        local n = redis.call('INCR', KEYS[1])
+        if redis.call('PTTL', KEYS[1]) < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
+        return {n, redis.call('PTTL', KEYS[1])}
+      `, 1, key, windowMs);
       const resetAt = Date.now() + (ttlMs > 0 ? ttlMs : windowMs);
 
       res.setHeader("X-RateLimit-Limit", String(max));

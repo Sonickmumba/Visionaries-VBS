@@ -41,6 +41,7 @@ export function AcceptInvitationPage({ token = "", onAccepted, onBackToLogin, au
     setLoading(true);
     try {
       const response = await acceptInvitation({ token, password: form.password, authApi });
+      if (response.signInRequired) return onBackToLogin?.();
       onAccepted?.(response.user, landingPageForRole(response.user?.role));
     } catch (err) {
       setError(err.message || "Invitation could not be accepted.");

@@ -1,3 +1,4 @@
+import { requireReview } from "../reviews/routes.js";
 import { financialWrite } from "../../services/idempotencyService.js";
 import express from "express";
 import { z } from "zod";
@@ -55,7 +56,7 @@ overridesRouter.get("/", requireRole("ADMIN", "AUDITOR"), async (req, res, next)
   }
 });
 
-overridesRouter.post("/", requireRole("ADMIN"), validate(createOverrideSchema), async (req, res, next) => {
+overridesRouter.post("/", requireRole("ADMIN"), validate(createOverrideSchema), requireReview, async (req, res, next) => {
   try {
     const result = await financialWrite(req, res, async (client) => {
       const { targetTable, fieldName, reason } = normalizeOverrideInput(req.body);

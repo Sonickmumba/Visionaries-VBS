@@ -1,3 +1,4 @@
+import { csvEscape } from "../../utils/csv.js";
 import express from "express";
 import { query } from "../../db/pool.js";
 import { requireAuth, requireRole } from "../../middleware/auth.js";
@@ -9,11 +10,6 @@ reportsRouter.use(requireAuth);
 
 function isPrivileged(user) {
   return ["ADMIN", "AUDITOR"].includes(user.role);
-}
-
-function csvEscape(value) {
-  if (value === null || value === undefined) return "";
-  return `"${String(value).replaceAll("\"", "\"\"")}"`;
 }
 
 function sendReport(req, res, payload, { filename = "report", rows = payload.data?.rows || [], columns = null } = {}) {

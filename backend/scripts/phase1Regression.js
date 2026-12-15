@@ -1,6 +1,9 @@
 // Run only against a local PostgreSQL server with permission to create a temporary database.
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomBytes, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import pg from "pg";
 import request from "supertest";
@@ -17,18 +20,21 @@ let pool;
 try {
   server.pathname = "/" + db;
   Object.assign(process.env, {
-    DATABASE_URL: server.href, NODE_ENV: "test", ADMIN_MFA_REQUIRED: "false",
+    DUAL_APPROVAL: "false", DATABASE_URL: server.href, NODE_ENV: "test", ADMIN_MFA_REQUIRED: "false",
     REDIS_URL: "", RESEND_API_KEY: "", RESEND_ENABLE_TEST_DELIVERY: "false",
   });
   for (const file of ["migrate", "seed"]) {
     execFileSync(process.execPath, [fileURLToPath(new URL("../src/db/" + file + ".js", import.meta.url))],
       { stdio: "inherit" });
   }
+  const { env } = await import("../src/config/env.js");
+  execFileSync(process.execPath, [fileURLToPath(new URL("../src/db/migrate.js", import.meta.url))]);
   const { app } = await import("../src/app.js");
   const database = await import("../src/db/pool.js");
   pool = database.pool;
   const { query, withTransaction } = database;
   const { createAuthEmailToken } = await import("../src/services/emailVerificationService.js");
+  await request(app).get("/ready").expect(200);
   const agent = request.agent(app);
   const login = await agent.post("/api/auth/login").send({ email: "admin@example.com", password: "password123" }).expect(200);
   const userId = login.body.user.id;
@@ -43,6 +49,9 @@ try {
   const declaration = await post("declarations", { savingsAmount: 10 }).expect(201);
   assert.equal(declaration.body.data.status, "SUBMITTED");
   await agent.post("/api/loans/repayments").send({ ...ids, principalAmount: 1 }).expect(400);
+  const edited = await agent.patch("/api/declarations/" + declaration.body.data.id)
+    .set("Idempotency-Key", randomUUID()).send({ notes: "Only editing notes" }).expect(200);
+  assert.equal(Number(edited.body.data.savings_amount), 10);
   const loan = await post("loans/requests", { requestedAmount: 100 }).expect(201);
   const loanRequestId = loan.body.data.id;
   await post("loans/requests/" + loanRequestId + "/approve", { approvedAmount: 100 }).expect(200);
@@ -68,6 +77,33 @@ try {
     SELECT 'Test', n::text FROM generate_series(1, $2::int -
       (SELECT count(*)::int FROM cycle_members WHERE cycle_id=$1)) n RETURNING id
   ) INSERT INTO cycle_members(cycle_id,member_id) SELECT $1,id FROM extra`, [ids.cycleId, target]);
+  env.dualApproval = true;
+  await query(`INSERT INTO users(email,password_hash,role,email_verified_at)
+    SELECT 'checker@example.com',password_hash,'ADMIN',now() FROM users WHERE id=$1`, [userId]);
+  const checker = request.agent(app);
+  await checker.post("/api/auth/login").send({ email: "checker@example.com", password: "password123" }).expect(200);
+  const ledgerId = (await query("SELECT id FROM ledger_transactions WHERE transaction_type='SAVINGS_DEPOSIT' LIMIT 1")).rows[0].id;
+  const path = "ledger/" + ledgerId + "/reverse";
+  const reason = "Database test reversal";
+  const proposed = await post(path, { reason }).expect(202);
+  const list = await checker.get("/api/reviews").expect(200);
+  const item = list.body.data[0];
+  assert.equal(item.id, proposed.body.reviewId);
+  assert.equal(item.can_review, true);
+  const decide = (actor, body) => actor.post("/api" + item.path).set("X-Review-Id", item.id)
+    .set("Idempotency-Key",randomUUID()).send(body);
+  await decide(agent, item.payload).expect(409);
+  await decide(checker, { reason: "Modified" }).expect(409);
+  assert.deepEqual(await race(decide(checker,item.payload),decide(checker,item.payload)), [201,409]);
+  const pending = await payOut().expect(202);
+  const changed = (await checker.get("/api/reviews")).body.data[0];
+  await checker.post("/api/loans/disbursements").set("X-Review-Id",pending.body.reviewId)
+    .set("Idempotency-Key",randomUUID()).send({ ...changed.payload, amount:101 }).expect(409);
+  await checker.post("/api/reviews/" + changed.id + "/reject").send({}).expect(200);
+  await query("INSERT INTO audit_logs(action,entity_table) VALUES ('SECURITY_CSRF_REJECTED','security_events'), ('SECURITY_RATE_LIMITED','security_events')");
+  await assert.rejects(query("DELETE FROM audit_logs WHERE false"), { code: "42501" });
+  await assert.rejects(query("TRUNCATE audit_logs"), { code: "42501" });
+  assert.equal((await query("SELECT * FROM ledger_discrepancies")).rowCount, 0);
   const close = key => post("monthly-closing/run", { lock: true }, key);
   const start = performance.now();
   const closes = await Promise.all([close("first"),close("second")]);
@@ -77,6 +113,18 @@ try {
   console.log("Concurrent closing of", target, "members took", Math.round(performance.now() - start), "ms");
   const replay = await close(closes[0].status === 201 ? "first" : "second").expect(201);
   assert.equal(replay.headers["idempotency-replayed"], "true");
+  assert.equal((await query("SELECT * FROM ledger_discrepancies")).rowCount, 0);
+  if (host.startsWith("/") && process.env.TEST_RESTORE === "true") {
+    const dir = mkdtempSync(join(tmpdir(), "vb-drill-"));
+    const file = join(dir, "test.enc");
+    const recovery = fileURLToPath(new URL("./recovery.js", import.meta.url));
+    const options = { env: { ...process.env, PGHOST: host, PGDATABASE: db,
+      BACKUP_KEY_HEX: randomBytes(32).toString("hex") }, stdio: "inherit" };
+    try {
+      execFileSync(process.execPath, [recovery, "backup", file], options);
+      execFileSync(process.execPath, [recovery, "drill", file], options);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
   const other = await query("SELECT id FROM cycle_months WHERE cycle_id = $1 AND month_number=2", [ids.cycleId]);
   params[1] = other.rows[0].id;
   const insert = `INSERT INTO ledger_transactions(cycle_id,cycle_month_id,cycle_member_id,transaction_type,amount)
@@ -92,6 +140,13 @@ try {
   } finally {
     closer.release(true);
   }
+  // Insert an unmatched header only in the disposable database, then roll it back.
+  const probe = await pool.connect();
+  try {
+    await probe.query("BEGIN");
+    await probe.query("INSERT INTO ledger_transactions(cycle_id, transaction_type, amount) VALUES ($1,'ADMIN_ADJUSTMENT',1)", [ids.cycleId]);
+    assert.equal((await probe.query("SELECT * FROM ledger_discrepancies")).rowCount, 1);
+  } finally { await probe.query("ROLLBACK"); probe.release(); }
   await query("UPDATE users SET role='AUDITOR' WHERE id=$1", [userId]);
   await post("declarations", { savingsAmount: 20 }).expect(403);
   await post("loans/requests", { requestedAmount: 10 }).expect(403);
@@ -108,7 +163,7 @@ try {
   assert.equal((await query("SELECT sid FROM user_sessions WHERE sid='test'")).rowCount, 0);
   assert.equal((await query("SELECT id FROM auth_email_tokens WHERE token_type='PASSWORD_RESET' AND used_at IS NULL")).rowCount, 0);
   await agent.post("/api/auth/login").send({ email: "admin@example.com", password: "Changed#12345" }).expect(200);
-  console.log("Phase 1 PostgreSQL checks passed");
+  console.log("Phase 1 and 2 PostgreSQL checks passed");
 } finally {
   await pool?.end();
   await admin.query("DROP DATABASE " + db);

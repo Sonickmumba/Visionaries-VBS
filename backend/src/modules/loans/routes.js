@@ -1,3 +1,4 @@
+import { requireReview } from "../reviews/routes.js";
 import { financialWrite, runIdempotent } from "../../services/idempotencyService.js";
 import express from "express";
 import { z } from "zod";
@@ -219,7 +220,7 @@ loansRouter.post("/disbursements", requireRole("ADMIN"), validate(z.object({
   originType: z.enum(["ORIGINAL_LOAN", "TOP_UP", "CONVERTED_PENALTY", "ADMIN_CONVERSION"]),
   amount: z.number().positive(),
   notes: z.string().optional().nullable(),
-})), requireConsistentCycleReferences(), requireUnlockedMonthFromBody(), async (req, res, next) => {
+})), requireConsistentCycleReferences(), requireUnlockedMonthFromBody(), requireReview, async (req, res, next) => {
   try {
     const result = await withTransaction(async (client) => {
       const idem = await runIdempotent(client, req, "POST /api/loans/disbursements", async () => {

@@ -315,6 +315,7 @@ export function LedgerPage({
       await loadLedger();
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
+      else if (err.reviewId) { setMessage(err.message); setSelected(null); }
       else setError(err.message || "Ledger transaction could not be reversed.");
     } finally {
       setReversing(false);

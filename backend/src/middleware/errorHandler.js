@@ -22,7 +22,7 @@ export function errorHandler(error, req, res, next) {
   const message = status >= 500 ? "Internal server error" : error.message;
 
   if (status >= 500) {
-    console.error(error);
+    console.error("Request failed", { requestId: req.requestId, status, code: error.code });
   }
 
   return res.status(status).json({

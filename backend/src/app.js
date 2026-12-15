@@ -1,3 +1,4 @@
+import { reviewsRouter } from "./modules/reviews/routes.js";
 import express from "express";
 import compression from "compression";
 import cors from "cors";
@@ -59,8 +60,15 @@ app.use(cors({
 app.use(express.json({ limit: env.requestSizeLimit }));
 app.use(sanitizeInput);
 app.use(requestId);
-app.use(morgan("dev"));
+app.use(morgan(env.nodeEnv === "production" ? ":method :status :response-time ms :res[x-request-id]" : "dev"));
 app.use(sessionMiddleware());
+app.use((req, res, next) => {
+  if (req.session?.passport?.user && (!req.session.authenticatedAt ||
+      Date.now() - req.session.authenticatedAt >= env.sessionMaxAgeMs)) {
+    return req.session.regenerate(next);
+  }
+  next();
+});
 app.use(passport.initialize());
 app.use(passport.session());
 app.use(csrfProtection);
@@ -69,6 +77,15 @@ app.get("/health", (req, res) => {
   res.json({ status: "ok", timestamp: new Date().toISOString(), requestId: req.requestId });
 });
 
+app.get("/ready", async (_req, res) => {
+  try {
+    const { query } = await import("./db/pool.js");
+    await query("SELECT 1 FROM financial_reviews LIMIT 0");
+    res.json({ ready: true });
+  } catch { res.status(503).json({ ready: false }); }
+});
+
+app.use("/api/reviews", reviewsRouter);
 app.use("/api/auth", authRouter);
 app.use("/api/cycles", cyclesRouter);
 app.use("/api/members", membersRouter);

@@ -10,7 +10,7 @@ export async function recordSecurityEvent({ req, action, reason, metadata = {} }
         action,
         req.requestId || null,
         JSON.stringify({
-          path: req.originalUrl || req.url,
+          path: (req.originalUrl || req.url || "").split("?")[0],
           method: req.method,
           ...metadata,
         }),
@@ -20,6 +20,6 @@ export async function recordSecurityEvent({ req, action, reason, metadata = {} }
       ]
     );
   } catch {
-    // Security event logging must not make the request path unavailable.
+    console.error("Security event persistence failed", action);
   }
 }

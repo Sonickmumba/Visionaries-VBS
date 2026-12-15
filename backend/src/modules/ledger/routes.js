@@ -1,3 +1,4 @@
+import { requireReview } from "../reviews/routes.js";
 import { financialWrite } from "../../services/idempotencyService.js";
 import express from "express";
 import { z } from "zod";
@@ -99,7 +100,7 @@ ledgerRouter.get("/:id", async (req, res, next) => {
 
 ledgerRouter.post("/:id/reverse", requireRole("ADMIN"), validate(z.object({
   reason: z.string().min(3),
-})), async (req, res, next) => {
+})), requireReview, async (req, res, next) => {
   try {
     const result = await financialWrite(req, res, async (client) => {
       const { original, reversal } = await reverseLedgerTransaction(client, {

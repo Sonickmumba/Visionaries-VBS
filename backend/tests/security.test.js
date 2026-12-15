@@ -58,6 +58,8 @@ describe("security hardening", () => {
       nodeEnv: "production",
       frontendOrigin: "https://app.example.com",
       sessionSecret: "a".repeat(40),
+      authRateLimitMax: 20, authRateLimitWindowMs: 900000,
+      adminMfaRequired: true, adminMfaTtlMinutes: 10, sessionMaxAgeMs: 28800000,
       emailDevFallback: false,
       resendApiKey: "re_123",
       emailFrom: "Visionaries <no-reply@example.com>",
@@ -87,5 +89,20 @@ describe("security hardening", () => {
     const next = vi.fn();
     csrfProtection(req, {}, next);
     expect(next).toHaveBeenCalledWith();
+  });
+});
+
+describe("production safeguards", () => {
+  it("expires a challenge after five failed MFA attempts", async () => {
+    const { assertAdminMfaCode } = await import("../src/services/adminMfaService.js");
+    const req = { session: { pendingAdminMfa: { expiresAt: Date.now() + 60000, codeHash: "invalid" } } };
+    for (let i = 0; i < 5; i++) expect(() => assertAdminMfaCode(req,"000000")).toThrow();
+    expect(req.session.pendingAdminMfa).toBeUndefined();
+  });
+
+  it("neutralizes spreadsheet formulas while preserving numeric ledger values", async () => {
+    const { csvEscape } = await import("../src/utils/csv.js");
+    expect(csvEscape(" =1+2")).toBe('"\' =1+2"');
+    expect(csvEscape("-20.50")).toBe('"-20.50"');
   });
 });

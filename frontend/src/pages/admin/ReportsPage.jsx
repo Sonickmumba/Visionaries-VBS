@@ -7,6 +7,7 @@ import {
   Button,
   Card,
   DataTable,
+  Pagination,
   EmptyState,
   Modal,
   Select,
@@ -578,6 +579,7 @@ export function ReportsPage({
   const [cycleId, setCycleId] = useState(initialData?.cycle?.id || initialCycles?.[0]?.id || "");
   const [cycleMonthId, setCycleMonthId] = useState(initialData?.cycleMonth?.id || "");
   const [selectedMember, setSelectedMember] = useState("");
+  const [page, setPage] = useState(1);
   const [data, setData] = useState(initialData);
   const [selectedRow, setSelectedRow] = useState(null);
   const [loading, setLoading] = useState(initialData === null);
@@ -616,6 +618,7 @@ export function ReportsPage({
         cycleMemberId: selectedMember,
       }));
       const payload = response.data || {};
+      setPage(1);
       setData(payload);
       if (payload.cycle?.id && !cycleId) setCycleId(payload.cycle.id);
       setSelectedRow(null);
@@ -681,7 +684,8 @@ export function ReportsPage({
   const members = data?.members || [];
   const definition = REPORT_DEFINITIONS[report];
   const totals = reportTotals({ rows, totals: data?.totals || {} });
-  const reportRows = buildReportRows(rows, report, setSelectedRow);
+  const pageRows = rows.slice((page-1)*50, page*50);
+  const reportRows = buildReportRows(pageRows, report, setSelectedRow);
 
   return (
     <Page
@@ -773,7 +777,8 @@ export function ReportsPage({
             </div>
             {loading ? <Skeleton lines={8} /> : rows.length ? (
               <>
-                <ReportCards rows={rows} report={report} definition={definition} onSelect={setSelectedRow} />
+                {rows.length > 50 && <Pagination page={page} totalPages={Math.ceil(rows.length / 50)} onPageChange={setPage} />}
+                <ReportCards rows={pageRows} report={report} definition={definition} onSelect={setSelectedRow} />
                 <div className="reports-desktop-table">
                   <DataTable columns={definition.columns} rows={reportRows} empty="No report rows found." />
                 </div>

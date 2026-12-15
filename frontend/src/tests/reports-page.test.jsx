@@ -144,3 +144,13 @@ describe("reports screens", () => {
     expect(css).toContain("@media (max-width: 767px)");
   });
 });
+
+it("limits rendered rows while keeping the full report available for export", () => {
+  const rows = Array.from({length:51}, (_, i) => ({...cycleSummaryData.rows[0], month_number:i+1}));
+  const html = renderToStaticMarkup(<ReportsPage initialData={{ ...cycleSummaryData,rows }}
+    initialCycles={[cycle]} initialCycleDetail={{months:[month]}} />);
+  expect(html).toContain("Page 1 of 2");
+  expect(html).toContain("Month 50");
+  expect(html).not.toContain("Month 51");
+  expect(buildReportRows(rows,"cycle-summary",()=>{})).toHaveLength(51);
+});

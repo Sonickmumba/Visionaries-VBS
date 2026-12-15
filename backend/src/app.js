@@ -80,7 +80,7 @@ app.get("/health", (req, res) => {
 app.get("/ready", async (_req, res) => {
   try {
     const { query } = await import("./db/pool.js");
-    await query("SELECT 1 FROM financial_reviews LIMIT 0");
+    await query("SELECT 1 FROM financial_reviews, closing_jobs LIMIT 0");
     res.json({ ready: true });
   } catch { res.status(503).json({ ready: false }); }
 });

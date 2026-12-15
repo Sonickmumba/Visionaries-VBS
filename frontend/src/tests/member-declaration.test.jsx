@@ -189,3 +189,17 @@ describe("member declaration screen", () => {
     expect(css).toContain("@media (max-width: 767px)");
   });
 });
+
+it("keeps the active declaration available when the first history page belongs to other months", async () => {
+  const memberApi = vi.fn(async path => {
+    if (path === "/auth/me") return initialData.me;
+    if (path === "/cycles/cycle-1") return { months: [selectedMonth] };
+    if (path === "/declarations") return { data: [], pagination: { totalPages: 3, page:1 } };
+    if (path === "/declarations?cycleId=cycle-1&limit=250") return {data:[declaration]};
+    throw new Error(path);
+  });
+  const context = await loadMemberDeclarationData({memberApi});
+  expect(context.activeDeclarations).toEqual([declaration]);
+  expect(context.declarations).toEqual([]);
+  expect(memberApi).toHaveBeenCalledTimes(4);
+});

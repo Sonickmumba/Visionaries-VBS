@@ -104,6 +104,13 @@ try {
   await assert.rejects(query("DELETE FROM audit_logs WHERE false"), { code: "42501" });
   await assert.rejects(query("TRUNCATE audit_logs"), { code: "42501" });
   assert.equal((await query("SELECT * FROM ledger_discrepancies")).rowCount, 0);
+  const page = await agent.get("/api/loans/requests?page=1&limit=1").expect(200);
+  assert.equal(page.body.pagination.total, 1);
+  assert.equal(Number(page.body.totals.requested), 100);
+  assert.equal(Number(page.body.data[0].cumulative_borrowed), 100);
+  assert.equal((await agent.get("/api/loans/requests?page=2&limit=1")).body.data.length,0);
+  const declarations = await agent.get("/api/declarations?page=1&limit=1").expect(200);
+  assert.equal(declarations.body.pagination.total, 1);
   const close = key => post("monthly-closing/run", { lock: true }, key);
   const start = performance.now();
   const closes = await Promise.all([close("first"),close("second")]);
@@ -125,6 +132,33 @@ try {
       execFileSync(process.execPath, [recovery, "drill", file], options);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
+  const { processClosingJob } = await import("../src/services/closingJobs.js");
+  const third = (await query("SELECT id FROM cycle_months WHERE cycle_id=$1 AND month_number=3", [ids.cycleId])).rows[0];
+  const { closingBalances, getClosingLedgerSums } = await import("../src/services/monthlyClosingService.js");
+  for (const cycleMonthId of [ids.cycleMonthId, third.id]) {
+    const scopeIds = { ...ids, cycleMonthId };
+    const grouped = (await closingBalances(query,scopeIds))(ids.cycleMemberId);
+    for (const scope of ["current","previous"]) {
+      assert.deepEqual(grouped[scope], await getClosingLedgerSums(query,{...scopeIds,scope}));
+    }
+  }
+  const submit = (month, key) => post("monthly-closing/run", { cycleMonthId: month, lock:true }, key)
+    .set("Prefer","respond-async");
+  const accepted = await submit(third.id,"async-test").expect(202);
+  const statusPath = "/api/monthly-closing/jobs/" + accepted.body.jobId;
+  await checker.get(statusPath).expect(404);
+  assert.equal((await agent.get(statusPath)).body.status,"QUEUED");
+  await submit(third.id,"competing").expect(409);
+  assert.deepEqual((await Promise.all([processClosingJob(),processClosingJob()])).sort(),[false,true]);
+  const receipt = (await agent.get(statusPath).expect(200)).body;
+  assert.equal(receipt.status,"COMPLETED");
+  assert.equal(receipt.result.snapshotCount,target);
+  assert.equal((await submit(third.id,"async-test")).body.jobId,accepted.body.jobId);
+  const invalid = await submit(third.id,"locked-job").expect(202);
+  await processClosingJob();
+  assert.equal((await agent.get("/api/monthly-closing/jobs/" + invalid.body.jobId)).body.status,"FAILED");
+  assert.equal((await query("SELECT id FROM monthly_closing_runs WHERE cycle_month_id=$1",[third.id])).rowCount,1);
+  assert.equal((await query("SELECT * FROM ledger_discrepancies")).rowCount,0);
   const other = await query("SELECT id FROM cycle_months WHERE cycle_id = $1 AND month_number=2", [ids.cycleId]);
   params[1] = other.rows[0].id;
   const insert = `INSERT INTO ledger_transactions(cycle_id,cycle_month_id,cycle_member_id,transaction_type,amount)
@@ -163,7 +197,7 @@ try {
   assert.equal((await query("SELECT sid FROM user_sessions WHERE sid='test'")).rowCount, 0);
   assert.equal((await query("SELECT id FROM auth_email_tokens WHERE token_type='PASSWORD_RESET' AND used_at IS NULL")).rowCount, 0);
   await agent.post("/api/auth/login").send({ email: "admin@example.com", password: "Changed#12345" }).expect(200);
-  console.log("Phase 1 and 2 PostgreSQL checks passed");
+  console.log("Phase 1–3 PostgreSQL checks passed");
 } finally {
   await pool?.end();
   await admin.query("DROP DATABASE " + db);

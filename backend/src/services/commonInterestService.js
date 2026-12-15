@@ -1,5 +1,6 @@
+import { insertRows } from "../db/batch.js";
 import { allocateCommonInterest, classifyBorrowing, roundingPolicyFromCycle } from "./finance.js";
-import { postLedger } from "./ledgerService.js";
+import { postLedgerBatch } from "./ledgerService.js";
 import { audit } from "./auditService.js";
 import { conflict } from "../utils/httpError.js";
 
@@ -131,33 +132,29 @@ export async function postCommonInterestRun(client, {
     req,
   });
 
-  const allocations = [];
-  for (const item of preview.allocations) {
-    const ledger = await postLedger(client, {
-      cycleId,
-      cycleMonthId,
-      cycleMemberId: item.cycle_member_id,
-      transactionType: "COMMON_INTEREST_ASSESSMENT",
-      amount: item.charge,
-      description: "Common interest assessment",
-      sourceTable: "common_interest_runs",
-      sourceId: runRow.id,
-      postedBy: userId,
-      entries: [
-        { accountType: "COMMON_INTEREST", debit: item.charge },
-        { accountType: "ADJUSTMENT", credit: item.charge },
-      ],
-    });
-    const saved = await client.query(
+  const ids = await postLedgerBatch(client, preview.allocations.map(item => ({
+    cycleId,
+    cycleMonthId,
+    cycleMemberId: item.cycle_member_id,
+    transactionType: "COMMON_INTEREST_ASSESSMENT",
+    amount: item.charge,
+    description: "Common interest assessment",
+    sourceTable: "common_interest_runs",
+    sourceId: runRow.id,
+    postedBy: userId,
+    entries: [
+      { accountType: "COMMON_INTEREST", debit: item.charge },
+      { accountType: "ADJUSTMENT", credit: item.charge },
+    ],
+  })));
+  const allocations = await insertRows(client,
       `INSERT INTO common_interest_allocations
         (common_interest_run_id, cycle_id, cycle_month_id, cycle_member_id, compliance_status,
          cumulative_borrowed_amount, borrowing_shortfall, allocation_weight, assigned_base,
-         calculated_charge, final_charge, ledger_transaction_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
-      [runRow.id, cycleId, cycleMonthId, item.cycle_member_id, item.status, item.cumulativeBorrowed, item.shortfall, item.weight, item.assignedBase, item.charge, item.charge, ledger.id]
-    );
-    allocations.push(saved.rows[0]);
-  }
+         calculated_charge, final_charge, ledger_transaction_id)`, preview.allocations.map((item,index) => [
+         runRow.id, cycleId, cycleMonthId, item.cycle_member_id, item.status, item.cumulativeBorrowed,
+         item.shortfall, item.weight, item.assignedBase, item.charge, item.charge, ids[index],
+       ]), "RETURNING *");
   if (allocations.length) {
     await audit(client, {
       actorUserId: userId,

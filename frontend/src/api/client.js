@@ -56,6 +56,7 @@ async function send(path, options) {
     "Content-Type": "application/json",
     ...(options.headers || {}),
   };
+  if (method === "POST" && path === "/monthly-closing/run") headers.Prefer = "respond-async";
   if (UNSAFE_METHODS.has(method)) {
     headers["X-CSRF-Token"] = await fetchCsrfToken();
   }
@@ -71,6 +72,15 @@ async function send(path, options) {
     if (response.ok && headers["Idempotency-Key"]) throw error;
     return {};
   });
+  if (response.status === 202 && data.jobId) {
+    for (let i = 0; i < 180; i++) {
+      await new Promise(resolve => setTimeout(resolve, Math.min(3000, 300 * (i + 1))));
+      const job = await send("/monthly-closing/jobs/" + data.jobId, {});
+      if (job.status === "COMPLETED") return { data: job.result };
+      if (job.status === "FAILED") throw Object.assign(new Error(job.error), { status: 409 });
+    }
+    throw new Error("Closing is still pending. Retry with the same settings to check its status.");
+  }
   if (response.status === 202 && data.reviewId) {
     throw Object.assign(new Error(data.message), { status: 202, reviewId: data.reviewId });
   }

@@ -1,3 +1,4 @@
+import { getPagination, paginationMeta } from "../../utils/pagination.js";
 import { financialWrite } from "../../services/idempotencyService.js";
 import express from "express";
 import { z } from "zod";
@@ -225,6 +226,10 @@ declarationsRouter.get("/", async (req, res, next) => {
   try {
     const params = [];
     let where = "WHERE 1=1";
+    if (req.query.cycleId) {
+      params.push(z.string().uuid().parse(req.query.cycleId));
+      where += ` AND d.cycle_id = $${params.length}`;
+    }
     if (req.query.cycleMonthId) {
       params.push(req.query.cycleMonthId);
       where += ` AND d.cycle_month_id = $${params.length}`;
@@ -233,16 +238,15 @@ declarationsRouter.get("/", async (req, res, next) => {
       params.push(req.user.id);
       where += ` AND m.user_id = $${params.length}`;
     }
+    const pagination = getPagination(req.query, { defaultLimit: 100 });
+    const source = `FROM declarations d JOIN cycle_members cm ON cm.id=d.cycle_member_id
+      JOIN members m ON m.id=cm.member_id ${where}`;
+    const count = await query(`SELECT count(*) AS total ${source}`, params);
     const { rows } = await query(
-      `SELECT d.*, m.first_name, m.last_name
-       FROM declarations d
-       JOIN cycle_members cm ON cm.id = d.cycle_member_id
-       JOIN members m ON m.id = cm.member_id
-       ${where}
-       ORDER BY d.submitted_at DESC`,
-      params
-    );
-    res.json({ data: rows });
+      `SELECT d.*,m.first_name,m.last_name ${source} ORDER BY d.submitted_at DESC,d.id DESC
+       LIMIT $${params.length+1} OFFSET $${params.length+2}`,
+      [...params,pagination.limit,pagination.offset]);
+    res.json({ data: rows, pagination: paginationMeta({ ...pagination, total: count.rows[0].total }) });
   } catch (error) {
     next(error);
   }

@@ -31,3 +31,25 @@ it("reuses a lost payment key after reload, then rotates it on confirmation", as
     vi.resetModules();
   }
 });
+
+it("waits for the background receipt without posting twice", async () => {
+  const { api } = await import("../api/client.js");
+  let polls = 0;
+  let posts = 0;
+  vi.stubGlobal("fetch",async (url,opts) => {
+    if (url.endsWith("/csrf")) return Response.json({ csrfToken: "token" });
+    if (opts.method === "POST") {
+      posts++;
+      expect(opts.headers.Prefer).toBe("respond-async");
+      return Response.json({jobId:"test-job"}, {status:202});
+    }
+    expect(url).toMatch(/jobs\/test-job$/);
+    return Response.json(++polls === 1 ? {status:"QUEUED"} : {status:"COMPLETED",result:{snapshotCount:500}});
+  });
+  try {
+    const response = await api("/monthly-closing/run",{method:"POST",body:{lock:true}});
+    expect(response.data.snapshotCount).toBe(500);
+    expect(posts).toBe(1);
+    expect(polls).toBe(2);
+  } finally { vi.unstubAllGlobals(); vi.resetModules(); }
+});

@@ -1,3 +1,5 @@
+import { insertRows } from "../db/batch.js";
+import { randomUUID } from "node:crypto";
 import { badRequest } from "../utils/httpError.js";
 
 function cents(value = 0) {
@@ -165,4 +167,28 @@ export async function reverseLedgerTransaction(client, {
   }
 
   return { original, reversal };
+}
+
+// Caller owns the transaction. Assign IDs before inserting so links never
+// depend on the order of rows returned by PostgreSQL.
+export async function postLedgerBatch(client, postings) {
+  const headers = [];
+  const lines = [];
+  for (const posting of postings) {
+    validateLedgerEntries(posting);
+    const id = randomUUID();
+    const { cycleId, cycleMonthId, cycleMemberId, transactionType, amount, description,
+      sourceTable, sourceId, postedBy, entries } = posting;
+    headers.push([cycleId, cycleMonthId, cycleMemberId, transactionType, amount, description,
+      sourceTable, sourceId, postedBy, id]);
+    for (const entry of entries) {
+      lines.push([id, cycleId, entry.cycleMemberId ?? cycleMemberId, entry.accountType,
+        entry.debit || 0, entry.credit || 0, entry.memo || null]);
+    }
+  }
+  await insertRows(client, `INSERT INTO ledger_transactions
+    (cycle_id,cycle_month_id,cycle_member_id,transaction_type,amount,description,source_table,source_id,posted_by,id)`, headers);
+  await insertRows(client, `INSERT INTO ledger_entries
+    (ledger_transaction_id,cycle_id,cycle_member_id,account_type,debit,credit,memo)`, lines);
+  return headers.map(row => row.at(-1));
 }

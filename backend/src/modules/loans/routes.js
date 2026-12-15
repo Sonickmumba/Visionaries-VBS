@@ -1,3 +1,4 @@
+import { getPagination, paginationMeta } from "../../utils/pagination.js";
 import { requireReview } from "../reviews/routes.js";
 import { financialWrite, runIdempotent } from "../../services/idempotencyService.js";
 import express from "express";
@@ -45,23 +46,30 @@ async function assertPayoutWindow(client, cycleMonthId) {
 
 loansRouter.get("/requests", requireRole("ADMIN", "AUDITOR"), async (req, res, next) => {
   try {
+    const pagination = getPagination(req.query);
+    const { rows: [totals] } = await query(
+      `SELECT count(*) AS total, count(*) FILTER (WHERE lr.status='PENDING') AS pending,
+        count(*) FILTER (WHERE lr.status='APPROVED') AS approved, count(ld.id) AS disbursed,
+        coalesce(sum(lr.requested_amount),0) AS requested
+       FROM loan_requests lr LEFT JOIN loan_disbursements ld ON ld.loan_request_id=lr.id`);
     const { rows } = await query(
-      `SELECT lr.*, m.first_name, m.last_name, m.member_code,
-        cm.member_id,
-        COALESCE(SUM(CASE WHEN lt.transaction_type IN ('LOAN_DISBURSEMENT','LOAN_TOP_UP','CONVERTED_PENALTY_LOAN') AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS cumulative_borrowed,
-        EXISTS (
-          SELECT 1 FROM loan_disbursements ld
-          WHERE ld.loan_request_id = lr.id
-        ) AS is_disbursed
-       FROM loan_requests lr
-       JOIN cycle_members cm ON cm.id = lr.cycle_member_id
-       JOIN members m ON m.id = cm.member_id
-       LEFT JOIN ledger_transactions lt ON lt.cycle_member_id = cm.id
-       LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id = lt.id
-       GROUP BY lr.id, m.first_name, m.last_name, m.member_code, cm.member_id
-       ORDER BY lr.requested_at DESC`
-    );
-    res.json({ data: rows });
+      `WITH page AS (
+         SELECT * FROM loan_requests ORDER BY requested_at DESC,id DESC LIMIT $1 OFFSET $2
+       ), borrowed AS (
+         SELECT lt.cycle_member_id, sum(lt.amount) AS amount FROM ledger_transactions lt
+         WHERE lt.cycle_member_id IN (SELECT cycle_member_id FROM page)
+           AND lt.transaction_type IN ('LOAN_DISBURSEMENT','LOAN_TOP_UP','CONVERTED_PENALTY_LOAN')
+           AND NOT EXISTS (SELECT FROM ledger_transactions rev WHERE rev.reversed_transaction_id=lt.id)
+         GROUP BY lt.cycle_member_id
+       )
+       SELECT lr.*,m.first_name,m.last_name,m.member_code,cm.member_id,
+         coalesce(b.amount,0) AS cumulative_borrowed,ld.id IS NOT NULL AS is_disbursed
+       FROM page lr JOIN cycle_members cm ON cm.id=lr.cycle_member_id
+       JOIN members m ON m.id=cm.member_id
+       LEFT JOIN borrowed b ON b.cycle_member_id=cm.id
+       LEFT JOIN loan_disbursements ld ON ld.loan_request_id=lr.id
+       ORDER BY lr.requested_at DESC,lr.id DESC`, [pagination.limit,pagination.offset]);
+    res.json({ data: rows, totals, pagination: paginationMeta({ ...pagination, total: totals.total }) });
   } catch (error) {
     next(error);
   }

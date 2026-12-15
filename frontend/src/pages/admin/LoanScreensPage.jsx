@@ -16,6 +16,7 @@ import {
   Card,
   CurrencyInput,
   DataTable,
+  Pagination,
   EmptyState,
   Field,
   Modal,
@@ -340,11 +341,18 @@ export function LoanScreensPage({
   const [loading, setLoading] = useState(initialRequests === undefined);
   const [busy, setBusy] = useState("");
 
-  async function loadRequests() {
+  const [page, setPage] = useState(1);
+  const [pageCount, setPageCount] = useState(1);
+  const [totals, setTotals] = useState(null);
+  async function loadRequests(nextPage = page) {
+    if (!Number.isInteger(nextPage)) nextPage = page;
     setLoading(true);
     setError("");
     try {
-      const response = await loansApi("/loans/requests");
+      const response = await loansApi(`/loans/requests?page=${nextPage}&limit=50`);
+      setPage(nextPage);
+      setPageCount(response.pagination?.totalPages || 1);
+      setTotals(response.totals);
       setRequests(response.data || []);
       if (selected) setSelected((response.data || []).find((item) => item.id === selected.id) || selected);
     } catch (err) {
@@ -499,17 +507,17 @@ export function LoanScreensPage({
   }
 
   const metrics = useMemo(() => {
-    const pending = requests.filter((request) => request.status === "PENDING").length;
-    const approved = requests.filter((request) => request.status === "APPROVED").length;
-    const disbursed = requests.filter((request) => request.is_disbursed).length;
-    const requestedTotal = requests.reduce((sum, request) => sum + Number(request.requested_amount || 0), 0);
+    const pending = totals ? Number(totals.pending) : requests.filter((request) => request.status === "PENDING").length;
+    const approved = totals ? Number(totals.approved) : requests.filter((request) => request.status === "APPROVED").length;
+    const disbursed = totals ? Number(totals.disbursed) : requests.filter((request) => request.is_disbursed).length;
+    const requestedTotal = totals ? Number(totals.requested) : requests.reduce((sum, request) => sum + Number(request.requested_amount || 0), 0);
     return [
       { title: "Pending", value: pending, note: "Needs review", tone: "amber", icon: ClipboardList },
       { title: "Approved", value: approved, note: "Ready for payout", tone: "blue", icon: CheckCircle2 },
       { title: "Disbursed", value: disbursed, note: "Posted to ledger", icon: Banknote },
       { title: "Requested Total", value: money(requestedTotal), note: "All requests", tone: "teal", icon: BadgeDollarSign },
     ];
-  }, [requests]);
+  }, [requests,totals]);
 
   return (
     <Page
@@ -601,6 +609,7 @@ export function LoanScreensPage({
           <div className="panel-head mb-3 flex items-center justify-between gap-3">
             <h2 className="m-0 text-lg font-extrabold text-charcoal">Loan Approval Queue</h2>
           </div>
+          {pageCount > 1 && <Pagination page={page} totalPages={pageCount} disabled={loading} onPageChange={loadRequests} />}
           {loading ? <Skeleton lines={7} /> : requests.length ? (
             <>
               <LoanRequestCards requests={requests} selected={selected} busy={busy} onChoose={chooseRequest} onLedger={loadMemberLedger} />

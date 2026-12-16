@@ -37,8 +37,8 @@ export async function executeClosing(client, req) {
      LEFT JOIN declarations d ON d.cycle_member_id = cm.id AND d.cycle_month_id = $2
      LEFT JOIN (
        SELECT lt.cycle_member_id,
-              bool_or(lt.transaction_type = 'SAVINGS_INTEREST') AS savings,
-              bool_or(lt.transaction_type = 'LOAN_INTEREST_ASSESSMENT') AS loans
+              max(lt.id::text) FILTER (WHERE lt.transaction_type = 'SAVINGS_INTEREST') AS savings,
+              max(lt.id::text) FILTER (WHERE lt.transaction_type = 'LOAN_INTEREST_ASSESSMENT') AS loans
        FROM ledger_transactions lt
        WHERE lt.cycle_id = $1 AND lt.cycle_month_id = $2 AND NOT lt.is_reversal
          AND lt.transaction_type IN ('SAVINGS_INTEREST', 'LOAN_INTEREST_ASSESSMENT')
@@ -88,6 +88,7 @@ export async function executeClosing(client, req) {
     ]));
   const initial = await closingBalances(client, req.body);
   const interest = [];
+  const calculations = new Map();
   for (const member of activeMembers.rows) {
     const { previous, current } = initial(member.cycle_member_id);
     const calculation = calculateMemberMonthlyClosing({
@@ -97,6 +98,7 @@ export async function executeClosing(client, req) {
       current,
     });
 
+    calculations.set(member.cycle_member_id, calculation);
     if (calculation.savingsInterest > 0 && !member.savings) {
       interest.push({
         cycleId: req.body.cycleId,
@@ -134,7 +136,12 @@ export async function executeClosing(client, req) {
     }
   }
 
-  await postLedgerBatch(client, interest);
+  const postingIds = await postLedgerBatch(client, interest);
+  const postings = new Map(activeMembers.rows.map(member => [member.cycle_member_id, member]));
+  interest.forEach((posting, index) => {
+    const key = posting.transactionType === "SAVINGS_INTEREST" ? "savings" : "loans";
+    postings.get(posting.cycleMemberId)[key] = postingIds[index];
+  });
   const commonInterest = await postCommonInterestRun(client, {
     cycleId: req.body.cycleId,
     cycleMonthId: req.body.cycleMonthId,
@@ -146,13 +153,10 @@ export async function executeClosing(client, req) {
 
   const finalBalances = await closingBalances(client, req.body);
   const snapshotRows = activeMembers.rows.map(member => {
-    const { previous, current } = finalBalances(member.cycle_member_id);
-    const calculation = calculateMemberMonthlyClosing({
-      cycle,
-      declarationStatus: member.declaration_status || "MISSED",
-      previous,
-      current,
-    });
+    // Only interest postings were added since the first read. Keep the exact
+    // projection and pair it with the amounts actually present on the ledger.
+    const { current } = finalBalances(member.cycle_member_id);
+    const calculation = calculations.get(member.cycle_member_id);
     return [
       req.body.cycleId,
       req.body.cycleMonthId,
@@ -162,24 +166,30 @@ export async function executeClosing(client, req) {
       calculation.borrowingStatus,
       calculation.savingsBroughtForward,
       calculation.savingsDeposit,
-      calculation.savingsInterest,
+      current.savingsInterest,
       calculation.accumulatedSavingsCarriedForward,
       calculation.cumulativeSavingsPrincipal,
       calculation.loanBroughtForward,
       calculation.newLoanAmount,
       calculation.topUpAmount,
       calculation.convertedPenaltyLoanAmount,
-      calculation.loanInterestAssessed,
+      current.loanInterestAssessed,
       calculation.principalRepaid,
       calculation.interestRepaid,
       calculation.loanCarriedForward,
       calculation.cumulativeBorrowedAmount,
       calculation.borrowingShortfall,
-      calculation.commonInterestCharge,
+      current.commonInterestAssessed,
       calculation.commonInterestPaid,
       calculation.penaltiesAssessed,
       calculation.penaltiesPaid,
       calculation.penaltiesConvertedToLoan,
+      calculation.exact.savingsInterest,
+      calculation.exact.accumulatedSavings,
+      calculation.exact.loanInterest,
+      calculation.exact.loanBalance,
+      member.savings,
+      member.loans,
     ];
   });
   const snapshots = await insertRows(client,
@@ -190,7 +200,8 @@ export async function executeClosing(client, req) {
          new_loan_amount, top_up_amount, converted_penalty_loan_amount, loan_interest_assessed,
          principal_repaid, interest_repaid, loan_carried_forward, cumulative_borrowed_amount,
          borrowing_shortfall, common_interest_charge, common_interest_paid, penalties_assessed,
-         penalties_paid, penalties_converted_to_loan)`, snapshotRows,
+         penalties_paid, penalties_converted_to_loan,
+         exact_savings_interest, exact_accumulated_savings, exact_loan_interest, exact_loan_balance, savings_posting_id, loan_posting_id)`, snapshotRows,
     `ON CONFLICT (cycle_month_id, cycle_member_id) DO UPDATE SET
          monthly_closing_run_id = EXCLUDED.monthly_closing_run_id,
          declaration_status = EXCLUDED.declaration_status,
@@ -214,7 +225,13 @@ export async function executeClosing(client, req) {
          common_interest_paid = EXCLUDED.common_interest_paid,
          penalties_assessed = EXCLUDED.penalties_assessed,
          penalties_paid = EXCLUDED.penalties_paid,
-         penalties_converted_to_loan = EXCLUDED.penalties_converted_to_loan
+         penalties_converted_to_loan = EXCLUDED.penalties_converted_to_loan,
+         exact_savings_interest = EXCLUDED.exact_savings_interest,
+         exact_accumulated_savings = EXCLUDED.exact_accumulated_savings,
+         exact_loan_interest = EXCLUDED.exact_loan_interest,
+         exact_loan_balance = EXCLUDED.exact_loan_balance,
+         savings_posting_id = EXCLUDED.savings_posting_id,
+         loan_posting_id = EXCLUDED.loan_posting_id
        RETURNING *`);
 
   const monthLedgerTotals = (await client.query(
@@ -237,7 +254,8 @@ export async function executeClosing(client, req) {
        total_principal_repaid, total_loan_interest_assessed, total_loan_interest_repaid,
        total_outstanding_loans, total_pool_contributions, unborrowed_money, common_interest_pool,
        total_common_interest_charged, total_common_interest_paid,
-       total_penalties_assessed, total_penalties_paid, total_penalties_converted)
+       total_penalties_assessed, total_penalties_paid, total_penalties_converted,
+         exact_savings_interest, exact_accumulated_savings, exact_loan_interest, exact_loan_balance)
      SELECT $1,$2,$3,
        COALESCE(SUM(savings_deposit),0), COALESCE(SUM(savings_interest),0),
        COALESCE(SUM(accumulated_savings_carried_forward),0), $4, $5,
@@ -246,7 +264,8 @@ export async function executeClosing(client, req) {
        COALESCE(SUM(loan_interest_assessed),0), COALESCE(SUM(interest_repaid),0),
        COALESCE(SUM(loan_carried_forward),0), $6, $7, $8, COALESCE(SUM(common_interest_charge),0),
        COALESCE(SUM(common_interest_paid),0), COALESCE(SUM(penalties_assessed),0),
-       COALESCE(SUM(penalties_paid),0), COALESCE(SUM(penalties_converted_to_loan),0)
+       COALESCE(SUM(penalties_paid),0), COALESCE(SUM(penalties_converted_to_loan),0),
+       SUM(exact_savings_interest), SUM(exact_accumulated_savings), SUM(exact_loan_interest), SUM(exact_loan_balance)
      FROM member_monthly_snapshots WHERE cycle_month_id = $2
      ON CONFLICT (cycle_month_id) DO UPDATE SET
        monthly_closing_run_id = EXCLUDED.monthly_closing_run_id,
@@ -269,7 +288,11 @@ export async function executeClosing(client, req) {
        total_common_interest_paid = EXCLUDED.total_common_interest_paid,
        total_penalties_assessed = EXCLUDED.total_penalties_assessed,
        total_penalties_paid = EXCLUDED.total_penalties_paid,
-       total_penalties_converted = EXCLUDED.total_penalties_converted
+       total_penalties_converted = EXCLUDED.total_penalties_converted,
+         exact_savings_interest = EXCLUDED.exact_savings_interest,
+         exact_accumulated_savings = EXCLUDED.exact_accumulated_savings,
+         exact_loan_interest = EXCLUDED.exact_loan_interest,
+         exact_loan_balance = EXCLUDED.exact_loan_balance
      RETURNING *`,
     [
       req.body.cycleId,

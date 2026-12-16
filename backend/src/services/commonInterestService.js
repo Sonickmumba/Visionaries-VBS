@@ -1,3 +1,4 @@
+import { decimal } from "./precision.js";
 import { insertRows } from "../db/batch.js";
 import { allocateCommonInterest, classifyBorrowing, roundingPolicyFromCycle } from "./finance.js";
 import { postLedgerBatch } from "./ledgerService.js";
@@ -29,7 +30,7 @@ export async function buildCommonInterestPreview(clientOrPool, { cycleId, cycleM
   );
   const totalPoolContributions = Number(pool.rows[0].contributions);
   const totalLoansIssued = Number(pool.rows[0].loans);
-  const unborrowedMoney = Math.max(0, totalPoolContributions - totalLoansIssued);
+  const unborrowedMoney = Math.max(0, decimal(pool.rows[0].contributions).minus(pool.rows[0].loans).toNumber());
   const memberRows = await clientOrPool.query(
     `WITH selected_month AS (
        SELECT month_number FROM cycle_months WHERE id = $2
@@ -132,7 +133,10 @@ export async function postCommonInterestRun(client, {
     req,
   });
 
-  const ids = await postLedgerBatch(client, preview.allocations.map(item => ({
+  // A fractional allocation can settle to zero. Preserve its calculation
+  // without asking the ledger for a zero-value debit and credit.
+  const payable = preview.allocations.filter(item => item.charge !== 0);
+  const ids = await postLedgerBatch(client, payable.map(item => ({
     cycleId,
     cycleMonthId,
     cycleMemberId: item.cycle_member_id,
@@ -147,13 +151,15 @@ export async function postCommonInterestRun(client, {
       { accountType: "ADJUSTMENT", credit: item.charge },
     ],
   })));
+  const postingByMember = new Map(payable.map((item, index) => [item.cycle_member_id, ids[index]]));
   const allocations = await insertRows(client,
       `INSERT INTO common_interest_allocations
         (common_interest_run_id, cycle_id, cycle_month_id, cycle_member_id, compliance_status,
          cumulative_borrowed_amount, borrowing_shortfall, allocation_weight, assigned_base,
-         calculated_charge, final_charge, ledger_transaction_id)`, preview.allocations.map((item,index) => [
+         calculated_charge, final_charge, ledger_transaction_id, exact_assigned_base, exact_charge)`, preview.allocations.map(item => [
          runRow.id, cycleId, cycleMonthId, item.cycle_member_id, item.status, item.cumulativeBorrowed,
-         item.shortfall, item.weight, item.assignedBase, item.charge, item.charge, ids[index],
+         item.shortfall, item.weight, item.assignedBase, item.charge, item.charge, postingByMember.get(item.cycle_member_id) ?? null,
+         item.exactAssignedBase, item.exactCharge,
        ]), "RETURNING *");
   if (allocations.length) {
     await audit(client, {

@@ -1,3 +1,4 @@
+import { accrue, currencyPolicy, decimal, precise } from "./precision.js";
 import { money, roundingPolicyFromCycle } from "./finance.js";
 import { postLedger } from "./ledgerService.js";
 import { badRequest, conflict, notFound } from "../utils/httpError.js";
@@ -6,27 +7,24 @@ function runQuery(db) {
   return typeof db === "function" ? db : db.query.bind(db);
 }
 
-function toNumber(value) {
-  return Number(value || 0);
-}
-
 function memberName(row) {
   return `${row?.first_name || ""} ${row?.last_name || ""}`.trim() || "Member";
 }
 
 export function calculateSurplusMonth({ openingBalance, socialFundCollected, membershipCollected, penaltiesCollected, interestRate, roundingPolicy }) {
-  const base = money(
-    toNumber(openingBalance) + toNumber(socialFundCollected) + toNumber(membershipCollected) + toNumber(penaltiesCollected),
-    roundingPolicy
-  );
-  const interestEarned = money(base * toNumber(interestRate), roundingPolicy);
+  const base = decimal(openingBalance).plus(socialFundCollected ?? 0)
+    .plus(membershipCollected ?? 0).plus(penaltiesCollected ?? 0);
+  const exact = accrue(base, interestRate, roundingPolicy);
   return {
+    exactOpening: precise(openingBalance, roundingPolicy),
+    exactInterest: exact.interest,
+    exactClosing: exact.closing,
     openingBalance: money(openingBalance, roundingPolicy),
     socialFundCollected: money(socialFundCollected, roundingPolicy),
     membershipCollected: money(membershipCollected, roundingPolicy),
     penaltiesCollected: money(penaltiesCollected, roundingPolicy),
-    interestEarned,
-    closingBalance: money(base + interestEarned, roundingPolicy),
+    interestEarned: money(exact.interest, roundingPolicy),
+    closingBalance: money(exact.closing, roundingPolicy),
   };
 }
 
@@ -75,7 +73,7 @@ export async function calculateGroupSurplusSchedule(db, { cycleId, calculatedBy 
   const cycle = await getCycle(db, cycleId);
   const months = await getCycleMonths(db, cycleId);
   const collections = await getSurplusCollections(db, cycleId);
-  const roundingPolicy = roundingPolicyFromCycle(cycle);
+  const roundingPolicy = currencyPolicy(roundingPolicyFromCycle(cycle));
 
   let openingBalance = 0;
   const rows = [];
@@ -98,19 +96,23 @@ export async function calculateGroupSurplusSchedule(db, { cycleId, calculatedBy 
       ...calculated,
     };
     rows.push(row);
-    openingBalance = calculated.closingBalance;
+    openingBalance = calculated.exactClosing;
 
     if (persist) {
       await query(
         `INSERT INTO group_surplus_months
           (cycle_id, cycle_month_id, monthly_closing_run_id, month_number, interest_rate,
            opening_balance, social_fund_collected, membership_collected, penalties_collected,
-           interest_earned, closing_balance, calculated_by, calculated_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now(),now())
+           interest_earned, closing_balance, calculated_by, calculated_at, updated_at,
+           exact_opening_balance, exact_interest_earned, exact_closing_balance)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now(),now(),$13,$14,$15)
          ON CONFLICT (cycle_month_id) DO UPDATE SET
            monthly_closing_run_id = EXCLUDED.monthly_closing_run_id,
            month_number = EXCLUDED.month_number,
            interest_rate = EXCLUDED.interest_rate,
+           exact_opening_balance = EXCLUDED.exact_opening_balance,
+           exact_interest_earned = EXCLUDED.exact_interest_earned,
+           exact_closing_balance = EXCLUDED.exact_closing_balance,
            opening_balance = EXCLUDED.opening_balance,
            social_fund_collected = EXCLUDED.social_fund_collected,
            membership_collected = EXCLUDED.membership_collected,
@@ -134,6 +136,7 @@ export async function calculateGroupSurplusSchedule(db, { cycleId, calculatedBy 
           row.interestEarned,
           row.closingBalance,
           calculatedBy,
+          row.exactOpening, row.exactInterest, row.exactClosing,
         ]
       );
     }
@@ -143,15 +146,19 @@ export async function calculateGroupSurplusSchedule(db, { cycleId, calculatedBy 
     cycle,
     rows,
     totals: rows.reduce((acc, row) => ({
-      socialFundCollected: money(acc.socialFundCollected + row.socialFundCollected, roundingPolicy),
-      membershipCollected: money(acc.membershipCollected + row.membershipCollected, roundingPolicy),
-      penaltiesCollected: money(acc.penaltiesCollected + row.penaltiesCollected, roundingPolicy),
-      interestEarned: money(acc.interestEarned + row.interestEarned, roundingPolicy),
+      exactClosing: row.exactClosing,
+      exactInterest: decimal(acc.exactInterest).plus(row.exactInterest).toFixed(),
+      socialFundCollected: money(decimal(acc.socialFundCollected).plus(row.socialFundCollected), roundingPolicy),
+      membershipCollected: money(decimal(acc.membershipCollected).plus(row.membershipCollected), roundingPolicy),
+      penaltiesCollected: money(decimal(acc.penaltiesCollected).plus(row.penaltiesCollected), roundingPolicy),
+      interestEarned: money(decimal(acc.exactInterest).plus(row.exactInterest), roundingPolicy),
       closingBalance: row.closingBalance,
     }), {
       socialFundCollected: 0,
       membershipCollected: 0,
       penaltiesCollected: 0,
+      exactClosing: "0",
+      exactInterest: "0",
       interestEarned: 0,
       closingBalance: 0,
     }),
@@ -226,10 +233,10 @@ async function getMemberShareoutInputs(db, cycleId) {
      )
      SELECT cm.id AS cycle_member_id, cm.member_id, cm.status AS cycle_member_status,
        m.member_code, m.first_name, m.last_name,
-       COALESCE(ls.accumulated_savings_carried_forward, lt.savings_principal + lt.savings_interest, 0) AS accumulated_savings,
+       COALESCE(ls.exact_accumulated_savings, ls.accumulated_savings_carried_forward, lt.savings_principal + lt.savings_interest, 0) AS accumulated_savings,
        COALESCE(lt.savings_principal,0) AS savings_principal,
        COALESCE(lt.savings_interest,0) AS savings_interest,
-       GREATEST(COALESCE(ls.loan_carried_forward, lt.outstanding_loan_balance, 0), 0) AS outstanding_loan_balance,
+       GREATEST(COALESCE(ls.exact_loan_balance, ls.loan_carried_forward, lt.outstanding_loan_balance, 0), 0) AS outstanding_loan_balance,
        GREATEST(COALESCE(pt.unpaid_penalties,0), 0) AS unpaid_penalties,
        GREATEST(COALESCE(lt.unpaid_common_interest,0), 0) AS unpaid_common_interest
      FROM cycle_members cm
@@ -246,28 +253,28 @@ async function getMemberShareoutInputs(db, cycleId) {
 
 export async function buildShareoutPreview(db, { cycleId, generatedBy = null, persist = true }) {
   const cycle = await getCycle(db, cycleId);
-  const roundingPolicy = roundingPolicyFromCycle(cycle);
+  const roundingPolicy = currencyPolicy(roundingPolicyFromCycle(cycle));
   const surplus = await calculateGroupSurplusSchedule(db, { cycleId, calculatedBy: generatedBy, persist });
   const readiness = await getShareoutReadiness(db, cycleId);
   const members = await getMemberShareoutInputs(db, cycleId);
   const eligibleMemberCount = members.length;
   const equalSurplusShare = eligibleMemberCount
-    ? money(surplus.totals.closingBalance / eligibleMemberCount, roundingPolicy)
+    ? money(decimal(surplus.totals.exactClosing).div(eligibleMemberCount), roundingPolicy)
     : 0;
 
   let allocatedSoFar = 0;
   const memberRows = members.map((member, index) => {
     const groupSurplusShare = index === members.length - 1
-      ? money(surplus.totals.closingBalance - allocatedSoFar, roundingPolicy)
+      ? money(decimal(surplus.totals.closingBalance).minus(allocatedSoFar), roundingPolicy)
       : equalSurplusShare;
-    allocatedSoFar = money(allocatedSoFar + groupSurplusShare, roundingPolicy);
+    allocatedSoFar = money(decimal(allocatedSoFar).plus(groupSurplusShare), roundingPolicy);
     const accumulatedSavings = money(member.accumulated_savings, roundingPolicy);
-    const grossShareout = money(accumulatedSavings + groupSurplusShare, roundingPolicy);
+    const grossShareout = money(decimal(accumulatedSavings).plus(groupSurplusShare), roundingPolicy);
     const outstandingLoanBalance = money(member.outstanding_loan_balance, roundingPolicy);
     const unpaidPenalties = money(member.unpaid_penalties, roundingPolicy);
     const unpaidCommonInterest = money(member.unpaid_common_interest, roundingPolicy);
-    const totalDeductions = money(outstandingLoanBalance + unpaidPenalties + unpaidCommonInterest, roundingPolicy);
-    const netShareout = money(grossShareout - totalDeductions, roundingPolicy);
+    const totalDeductions = money(decimal(outstandingLoanBalance).plus(unpaidPenalties).plus(unpaidCommonInterest), roundingPolicy);
+    const netShareout = money(decimal(grossShareout).minus(totalDeductions), roundingPolicy);
     return {
       ...member,
       accumulatedSavings,
@@ -293,14 +300,14 @@ export async function buildShareoutPreview(db, { cycleId, generatedBy = null, pe
   });
 
   const totals = memberRows.reduce((acc, row) => ({
-    totalAccumulatedSavings: money(acc.totalAccumulatedSavings + row.accumulatedSavings, roundingPolicy),
+    totalAccumulatedSavings: money(decimal(acc.totalAccumulatedSavings).plus(row.accumulatedSavings), roundingPolicy),
     totalGroupSurplus: surplus.totals.closingBalance,
-    totalSurplusAllocated: money(acc.totalSurplusAllocated + row.groupSurplusShare, roundingPolicy),
-    totalOutstandingLoans: money(acc.totalOutstandingLoans + row.outstandingLoanBalance, roundingPolicy),
-    totalUnpaidPenalties: money(acc.totalUnpaidPenalties + row.unpaidPenalties, roundingPolicy),
-    totalUnpaidCommonInterest: money(acc.totalUnpaidCommonInterest + row.unpaidCommonInterest, roundingPolicy),
-    totalDeductions: money(acc.totalDeductions + row.totalDeductions, roundingPolicy),
-    totalNetShareout: money(acc.totalNetShareout + row.netShareout, roundingPolicy),
+    totalSurplusAllocated: money(decimal(acc.totalSurplusAllocated).plus(row.groupSurplusShare), roundingPolicy),
+    totalOutstandingLoans: money(decimal(acc.totalOutstandingLoans).plus(row.outstandingLoanBalance), roundingPolicy),
+    totalUnpaidPenalties: money(decimal(acc.totalUnpaidPenalties).plus(row.unpaidPenalties), roundingPolicy),
+    totalUnpaidCommonInterest: money(decimal(acc.totalUnpaidCommonInterest).plus(row.unpaidCommonInterest), roundingPolicy),
+    totalDeductions: money(decimal(acc.totalDeductions).plus(row.totalDeductions), roundingPolicy),
+    totalNetShareout: money(decimal(acc.totalNetShareout).plus(row.netShareout), roundingPolicy),
   }), {
     totalAccumulatedSavings: 0,
     totalGroupSurplus: surplus.totals.closingBalance,
@@ -311,6 +318,14 @@ export async function buildShareoutPreview(db, { cycleId, generatedBy = null, pe
     totalDeductions: 0,
     totalNetShareout: 0,
   });
+
+  // Reconciliation only. The existing settlement totals remain sums of
+  // individual member currency amounts, including the last-member residual.
+  const exactTotals = {
+    accumulatedSavings: members.reduce((sum, m) => sum.plus(m.accumulated_savings), decimal(0)).toFixed(),
+    outstandingLoans: members.reduce((sum, m) => sum.plus(m.outstanding_loan_balance), decimal(0)).toFixed(),
+    groupSurplus: surplus.totals.exactClosing,
+  };
 
   let shareout = null;
   if (persist) {
@@ -415,7 +430,7 @@ export async function buildShareoutPreview(db, { cycleId, generatedBy = null, pe
     }
   }
 
-  return { cycle, shareout, surplusRows: surplus.rows, surplusTotals: surplus.totals, readiness, members: memberRows, totals };
+  return { cycle, shareout, surplusRows: surplus.rows, surplusTotals: surplus.totals, readiness, members: memberRows, totals, exactTotals };
 }
 
 export async function getShareout(db, { cycleId, shareoutId = null, cycleMemberId = null }) {

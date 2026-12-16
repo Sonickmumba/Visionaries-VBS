@@ -1,38 +1,7 @@
-function decimalFactor(scale = 2) {
-  return 10 ** Number(scale || 0);
-}
+import { accrue, currencyPolicy, decimal, precise, rounded } from "./precision.js";
 
-function roundHalfEven(value) {
-  const floor = Math.floor(value);
-  const difference = value - floor;
-  if (difference < 0.5) return floor;
-  if (difference > 0.5) return floor + 1;
-  return floor % 2 === 0 ? floor : floor + 1;
-}
-
-export function money(value, { scale = 2, mode = "HALF_UP" } = {}) {
-  const numeric = Number(value || 0);
-  const factor = decimalFactor(scale);
-  const scaled = numeric * factor;
-  const sign = Math.sign(scaled) || 1;
-  const absolute = Math.abs(scaled);
-  let rounded;
-  switch (String(mode || "HALF_UP").toUpperCase()) {
-    case "DOWN":
-      rounded = Math.floor(absolute);
-      break;
-    case "UP":
-      rounded = Math.ceil(absolute);
-      break;
-    case "HALF_EVEN":
-      rounded = roundHalfEven(absolute);
-      break;
-    case "HALF_UP":
-    default:
-      rounded = Math.round(absolute + Number.EPSILON);
-      break;
-  }
-  return (sign * rounded) / factor;
+export function money(value, policy) {
+  return rounded(value, policy).toNumber();
 }
 
 export function roundingPolicyFromCycle(cycle = {}) {
@@ -43,28 +12,29 @@ export function roundingPolicyFromCycle(cycle = {}) {
 }
 
 export function calculateSavingsInterest({ broughtForward, deposit, rate, roundingPolicy = {} }) {
-  const base = money(Number(broughtForward || 0) + Number(deposit || 0), roundingPolicy);
-  const interest = money(base * Number(rate || 0), roundingPolicy);
+  const principal = decimal(broughtForward).plus(deposit ?? 0);
+  const result = accrue(principal, rate, roundingPolicy);
   return {
-    base,
-    interest,
-    carriedForward: money(base + interest, roundingPolicy),
+    base: money(principal, roundingPolicy),
+    interest: result.posting,
+    carriedForward: money(result.closing, roundingPolicy),
   };
 }
 
+export function loanBase(opening, loan, principal, interest) {
+  const balance = decimal(opening).plus(loan ?? 0).minus(principal ?? 0).minus(interest ?? 0);
+  return balance.isNegative() ? decimal(0) : balance;
+}
+
 export function calculateLoanInterest({ broughtForward, newLoan, principalRepaid, interestRepaid, rate, roundingPolicy = {} }) {
-  const openingBalance = money(Number(broughtForward || 0) + Number(newLoan || 0), roundingPolicy);
-  const interestBase = money(Math.max(
-    openingBalance - Number(principalRepaid || 0) - Number(interestRepaid || 0),
-    0
-  ), roundingPolicy);
-  const interest = money(interestBase * Number(rate || 0), roundingPolicy);
-  const beforeNewLoan = interestBase;
+  const base = loanBase(broughtForward, newLoan, principalRepaid, interestRepaid);
+  const result = accrue(base, rate, roundingPolicy);
+  const interestBase = money(base, roundingPolicy);
   return {
     interestBase,
-    interest,
-    beforeNewLoan,
-    carriedForward: money(interestBase + interest, roundingPolicy),
+    interest: result.posting,
+    beforeNewLoan: interestBase,
+    carriedForward: money(result.closing, roundingPolicy),
   };
 }
 
@@ -80,7 +50,7 @@ export function classifyBorrowing(cumulativeBorrowed, minimumBorrowing) {
   if (borrowed < minimum) {
     return {
       status: "BORROWED_BELOW_MINIMUM",
-      shortfall: money(minimum - borrowed),
+      shortfall: money(decimal(minimum).minus(borrowed)),
     };
   }
   return {
@@ -90,8 +60,9 @@ export function classifyBorrowing(cumulativeBorrowed, minimumBorrowing) {
 }
 
 export function allocateCommonInterest({ members, unborrowedMoney, rate, method, roundingPolicy = {} }) {
-  const base = money(unborrowedMoney, roundingPolicy);
-  const commonInterestPool = money(base * Number(rate || 0), roundingPolicy);
+  roundingPolicy = currencyPolicy(roundingPolicy);
+  const base = rounded(unborrowedMoney, roundingPolicy);
+  const commonInterestPool = money(base.times(rate ?? 0), roundingPolicy);
   const eligible = members.filter((member) => {
     if (method === "ONLY_NON_BORROWERS_EQUAL") return member.status === "NEVER_BORROWED";
     if (method === "NON_BORROWERS_AND_BELOW_MINIMUM_PROPORTIONAL") return member.shortfall > 0;
@@ -102,39 +73,27 @@ export function allocateCommonInterest({ members, unborrowedMoney, rate, method,
     return { commonInterestPool, allocations: [] };
   }
 
-  let allocations;
-  if (method === "NON_BORROWERS_AND_BELOW_MINIMUM_PROPORTIONAL") {
-    const totalShortfall = eligible.reduce((sum, member) => sum + Number(member.shortfall || 0), 0);
-    let assignedSoFar = 0;
-    allocations = eligible.map((member, index) => {
-      const weight = totalShortfall > 0 ? Number(member.shortfall || 0) / totalShortfall : 0;
-      const assignedBase = index === eligible.length - 1
-        ? money(base - assignedSoFar, roundingPolicy)
-        : money(base * weight, roundingPolicy);
-      assignedSoFar = money(assignedSoFar + assignedBase, roundingPolicy);
-      return { ...member, weight, assignedBase, charge: money(assignedBase * Number(rate || 0), roundingPolicy) };
-    });
-  } else {
-    const weight = 1 / eligible.length;
-    let assignedSoFar = 0;
-    allocations = eligible.map((member, index) => {
-      const assignedBase = index === eligible.length - 1
-        ? money(base - assignedSoFar, roundingPolicy)
-        : money(base * weight, roundingPolicy);
-      assignedSoFar = money(assignedSoFar + assignedBase, roundingPolicy);
-      return { ...member, weight, assignedBase, charge: money(assignedBase * Number(rate || 0), roundingPolicy) };
-    });
-  }
-
-  const chargeTotal = money(allocations.reduce((sum, item) => sum + Number(item.charge || 0), 0), roundingPolicy);
-  const chargeResidual = money(commonInterestPool - chargeTotal, roundingPolicy);
-  if (chargeResidual !== 0 && allocations.length) {
-    const last = allocations[allocations.length - 1];
-    allocations[allocations.length - 1] = {
-      ...last,
-      charge: money(Number(last.charge || 0) + chargeResidual, roundingPolicy),
+  const proportional = method === "NON_BORROWERS_AND_BELOW_MINIMUM_PROPORTIONAL";
+  const denominator = proportional
+    ? eligible.reduce((total, member) => total.plus(member.shortfall), decimal(0))
+    : decimal(eligible.length);
+  let assigned = decimal(0);
+  let charged = decimal(0);
+  const allocations = eligible.map((member, index) => {
+    const numerator = decimal(proportional ? member.shortfall : 1);
+    const raw = base.times(numerator).div(denominator);
+    const last = index === eligible.length - 1;
+    const assignedBase = last ? base.minus(assigned) : rounded(raw, roundingPolicy);
+    assigned = assigned.plus(assignedBase);
+    const charge = last ? decimal(commonInterestPool).minus(charged)
+      : rounded(assignedBase.times(rate ?? 0), roundingPolicy);
+    charged = charged.plus(charge);
+    return {
+      ...member, weight: numerator.div(denominator).toNumber(),
+      exactAssignedBase: precise(raw, roundingPolicy),
+      exactCharge: precise(raw.times(rate ?? 0), roundingPolicy),
+      assignedBase: assignedBase.toNumber(), charge: charge.toNumber(),
     };
-  }
-
+  });
   return { commonInterestPool, allocations };
 }

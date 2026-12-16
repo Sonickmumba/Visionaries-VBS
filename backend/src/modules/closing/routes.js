@@ -1,3 +1,4 @@
+import { decimal } from "../../services/precision.js";
 import { executeClosing, notifyClosing } from "../../services/executeClosing.js";
 import { drainClosings, enqueueClosing, readClosingJob } from "../../services/closingJobs.js";
 import { financialWrite } from "../../services/idempotencyService.js";
@@ -72,6 +73,7 @@ closingRouter.get("/preview", async (req, res, next) => {
       members.push({
         ...member,
         declarationStatus: calculation.declarationStatus,
+        exact: calculation.exact,
         savingsDeposit: calculation.savingsDeposit,
         savingsInterest: calculation.savingsInterest,
         loanBroughtForward: calculation.loanBroughtForward,
@@ -92,13 +94,17 @@ closingRouter.get("/preview", async (req, res, next) => {
     const totals = members.reduce((acc, member) => ({
       declared: acc.declared + (member.declarationStatus === "MISSED" ? 0 : 1),
       missed: acc.missed + (member.declarationStatus === "MISSED" ? 1 : 0),
-      savingsDeposit: acc.savingsDeposit + member.savingsDeposit,
-      savingsInterest: acc.savingsInterest + member.savingsInterest,
-      loanInterest: acc.loanInterest + member.loanInterest,
-      penalties: acc.penalties + member.penaltyAmount,
+      savingsDeposit: decimal(acc.savingsDeposit).plus(member.savingsDeposit).toNumber(),
+      savingsInterest: decimal(acc.savingsInterest).plus(member.savingsInterest).toNumber(),
+      loanInterest: decimal(acc.loanInterest).plus(member.loanInterest).toNumber(),
+      penalties: decimal(acc.penalties).plus(member.penaltyAmount).toNumber(),
     }), { declared: 0, missed: 0, savingsDeposit: 0, savingsInterest: 0, loanInterest: 0, penalties: 0 });
 
-    res.json({ data: { cycle, cycleMonth, members, totals } });
+    const exactTotals = {};
+    for (const field of ["savingsInterest", "accumulatedSavings", "loanInterest", "loanBalance"]) {
+      exactTotals[field] = members.reduce((sum, member) => sum.plus(member.exact[field]), decimal(0)).toFixed();
+    }
+    res.json({ data: { cycle, cycleMonth, members, totals, exactTotals } });
   } catch (error) {
     next(error);
   }

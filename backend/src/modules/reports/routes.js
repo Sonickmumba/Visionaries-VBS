@@ -693,6 +693,8 @@ reportsRouter.get("/cycle-closing", async (req, res, next) => {
     const rows = await query(
       `SELECT cmn.month_number, cmn.status AS month_status, mcr.status AS closing_status,
         mcr.run_number, mcr.completed_at,
+        cms.exact_savings_interest, cms.exact_accumulated_savings,
+        cms.exact_loan_interest, cms.exact_loan_balance,
         COALESCE(cms.total_savings_deposits,0) AS total_savings_deposits,
         COALESCE(cms.total_savings_interest,0) AS total_savings_interest,
         COALESCE(cms.total_accumulated_savings,0) AS total_accumulated_savings,
@@ -867,6 +869,8 @@ reportsRouter.get("/center", async (req, res, next) => {
           GROUP BY lt.cycle_member_id
         )
         SELECT cm.id AS cycle_member_id, m.member_code, m.first_name, m.last_name,
+          COALESCE(b.savings_interest,0) + COALESCE(fr.savings,0) AS exact_savings_interest,
+          COALESCE(b.loan_interest_assessed,0) + COALESCE(fr.loan,0) AS exact_loan_interest,
           COALESCE(b.savings_principal,0) AS savings_principal,
           COALESCE(b.savings_interest,0) AS savings_interest,
           COALESCE(b.borrowed,0) AS borrowed,
@@ -879,6 +883,12 @@ reportsRouter.get("/center", async (req, res, next) => {
          FROM cycle_members cm
          JOIN members m ON m.id=cm.member_id
          LEFT JOIN balances b ON b.cycle_member_id=cm.id
+         LEFT JOIN (
+           SELECT cycle_member_id, SUM(savings_residual) AS savings, SUM(loan_residual) AS loan
+           FROM monthly_interest_residuals WHERE cycle_id=$1
+             ${selectedMemberId ? "AND cycle_member_id=$2" : ""}
+           GROUP BY cycle_member_id
+         ) fr ON fr.cycle_member_id=cm.id
          WHERE cm.cycle_id=$1 ${memberWhere}
          ORDER BY m.first_name, m.last_name`,
         params

@@ -19,6 +19,7 @@ describe("QA-004 frontend regression suite", () => {
       "loans",
       "common-interest",
       "penalties",
+      "expenses",
       "closing",
       "ledger",
       "reports",

@@ -1,6 +1,6 @@
 import { insertRows } from "../db/batch.js";
 import { randomUUID } from "node:crypto";
-import { badRequest } from "../utils/httpError.js";
+import { badRequest, conflict } from "../utils/httpError.js";
 
 function cents(value = 0) {
   const number = Number(value);
@@ -57,6 +57,7 @@ export async function postLedger(client, {
   transactionType,
   amount,
   description,
+  transactionDate = null,
   sourceTable = null,
   sourceId = null,
   postedBy = null,
@@ -66,10 +67,10 @@ export async function postLedger(client, {
 
   const tx = await client.query(
     `INSERT INTO ledger_transactions
-      (cycle_id, cycle_month_id, cycle_member_id, transaction_type, amount, description, source_table, source_id, posted_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      (cycle_id, cycle_month_id, cycle_member_id, transaction_type, amount, description, source_table, source_id, posted_by, transaction_date)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE($10::date,CURRENT_DATE))
      RETURNING *`,
-    [cycleId, cycleMonthId, cycleMemberId, transactionType, amount, description, sourceTable, sourceId, postedBy]
+    [cycleId, cycleMonthId, cycleMemberId, transactionType, amount, description, sourceTable, sourceId, postedBy, transactionDate]
   );
   const ledgerTransaction = tx.rows[0];
 
@@ -166,6 +167,17 @@ export async function reverseLedgerTransaction(client, {
     );
   }
 
+  // The existing ledger reversal workflow also owns expense reversals.
+  // The expense guard checks the month lock in this same transaction.
+  if (original.transaction_type === "GROUP_EXPENSE") {
+    const changed = await client.query(
+      `UPDATE expenses e SET status='REVERSED', reversal_id=$1
+       FROM cycles c WHERE c.id=e.cycle_id AND c.status='ACTIVE'
+         AND e.ledger_transaction_id=$2 AND e.status='POSTED' RETURNING e.id`,
+      [reversal.id, original.id]
+    );
+    if (!changed.rows.length) throw conflict("Only a posted expense in an active cycle can be reversed");
+  }
   return { original, reversal };
 }
 

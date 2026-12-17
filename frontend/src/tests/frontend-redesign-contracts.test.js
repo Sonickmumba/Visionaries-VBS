@@ -12,6 +12,7 @@ const adminRoutes = [
   "loans",
   "common-interest",
   "penalties",
+  "expenses",
   "closing",
   "ledger",
   "reports",

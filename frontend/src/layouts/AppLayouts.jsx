@@ -42,6 +42,7 @@ export const adminNav = [
   ["loans", "Loans", Banknote],
   ["common-interest", "Common Interest", Scale],
   ["penalties", "Penalties", AlertTriangle],
+  ["expenses", "Expenses", Receipt],
   ["closing", "Monthly Closing", CheckCircle2],
   ["ledger", "Ledger", BookOpen],
   ["reports", "Reports", FileBarChart],
@@ -74,7 +75,7 @@ function portalLabel(role) {
 
 const adminNavGroups = [
   { label: "Overview", ids: ["dashboard", "cycles", "members"] },
-  { label: "Operations", ids: ["declarations", "savings", "loans", "common-interest", "penalties", "closing"] },
+  { label: "Operations", ids: ["declarations", "savings", "loans", "common-interest", "penalties", "expenses", "closing"] },
   { label: "Governance", ids: ["ledger", "reports", "shareout", "audit", "notifications", "settings"] },
 ];
 

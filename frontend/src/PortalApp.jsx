@@ -11,6 +11,7 @@ const AuditTrailPage = lazyNamed(() => import("./pages/admin/AuditTrailPage.jsx"
 const CommonInterestPage = lazyNamed(() => import("./pages/admin/CommonInterestPage.jsx"), "CommonInterestPage");
 const CycleScreensPage = lazyNamed(() => import("./pages/admin/CycleScreensPage.jsx"), "CycleScreensPage");
 const DeclarationScreensPage = lazyNamed(() => import("./pages/admin/DeclarationScreensPage.jsx"), "DeclarationScreensPage");
+const ExpensesPage = lazyNamed(() => import("./pages/admin/ExpensesPage.jsx"), "ExpensesPage");
 const LedgerPage = lazyNamed(() => import("./pages/admin/LedgerPage.jsx"), "LedgerPage");
 const LoanScreensPage = lazyNamed(() => import("./pages/admin/LoanScreensPage.jsx"), "LoanScreensPage");
 const MemberManagementPage = lazyNamed(() => import("./pages/admin/MemberManagementPage.jsx"), "MemberManagementPage");
@@ -48,7 +49,7 @@ function UnknownPage({ title }) {
   );
 }
 
-function screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout) {
+function screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout, user) {
   switch (page) {
     case "dashboard":
       return <AdminDashboardPage setPage={setPage} />;
@@ -66,6 +67,8 @@ function screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout) {
       return <CommonInterestPage />;
     case "penalties":
       return <PenaltyScreensPage />;
+    case "expenses":
+      return <ExpensesPage user={user} />;
     case "closing":
       return <MonthlyClosingPage />;
     case "ledger":
@@ -111,7 +114,7 @@ export function PortalApp({ user, page, setPage, navigationIntent = null, onLogo
   return (
     <AppLayout user={user} page={page} setPage={setPage} onLogout={onLogout}>
       <Suspense fallback={<PageLoadingFallback />}>
-        {screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout)}
+        {screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout, user)}
       </Suspense>
     </AppLayout>
   );

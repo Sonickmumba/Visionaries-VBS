@@ -222,7 +222,7 @@ export function SignupPage({ onSignup, onBackToLogin, onBackToWelcome, authApi =
           >
             <section className="grid gap-4">
               <Alert tone="success" title="Verification email sent">
-                We sent a verification link to {success.email || "your email"}. Open it to activate your account.
+                We sent a verification link to {success.email || "your email"}. Verify your email, then wait for administrator approval before signing in.
               </Alert>
               <DevEmailLink delivery={success.delivery} />
               <Button type="button" variant="secondary" onClick={onBackToLogin}>Back to Login</Button>
@@ -244,7 +244,7 @@ export function SignupPage({ onSignup, onBackToLogin, onBackToWelcome, authApi =
                 </div>
               </div>
               <Alert tone="success" title="Verification email sent">
-                We sent a verification link to {success.email || "your email"}. Open it to activate your account.
+                We sent a verification link to {success.email || "your email"}. Verify your email, then wait for administrator approval before signing in.
               </Alert>
               <DevEmailLink delivery={success.delivery} />
               <Button type="button" variant="secondary" onClick={onBackToLogin}>Back to Login</Button>

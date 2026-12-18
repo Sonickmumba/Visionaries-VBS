@@ -28,7 +28,7 @@ export function EmailVerificationPage({ token = "", email = "", onBackToLogin, a
       .then((response) => {
         if (!active) return;
         setStatus("success");
-        setMessage(response.message || "Email verified. You can now log in.");
+        setMessage(response.message || "Email verified. Awaiting membership approval.");
       })
       .catch((error) => {
         if (!active) return;
@@ -63,7 +63,7 @@ export function EmailVerificationPage({ token = "", email = "", onBackToLogin, a
       eyebrow="Email verification"
       title={status === "success" ? "Email verified" : "Verify your email"}
       description={token ? "We are securely checking your verification link." : "Enter your email to request a fresh verification link."}
-      note={status === "success" ? "Your account email is confirmed and ready for secure sign in." : "Verification links are sent only to the email registered on your account."}
+      note={status === "success" ? "An administrator must approve your membership before you can sign in." : "Verification links are sent only to the email registered on your account."}
       icon={MailCheck}
     >
       <div className="grid gap-4">

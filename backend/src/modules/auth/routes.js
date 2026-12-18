@@ -100,8 +100,17 @@ authRouter.get("/csrf", (req, res) => {
 
 authRouter.post("/login", authRateLimit, validate(loginSchema), async (req, res, next) => {
   try {
-    const existing = await query("SELECT id, email, is_active, email_verified_at FROM users WHERE email = $1", [req.body.email.toLowerCase()]);
+    const existing = await query(
+      `SELECT id,email,is_active,email_verified_at,membership_state,
+              CASE WHEN membership_state='PENDING' THEN password_hash END AS pending_hash
+       FROM users WHERE email=$1`, [req.body.email.toLowerCase()]
+    );
     const user = existing.rows[0];
+    if (user?.membership_state === "PENDING" && await bcrypt.compare(req.body.password, user.pending_hash)) {
+      const reason = user.email_verified_at ? "Your membership is awaiting administrator approval." : "Please verify your email before signing in.";
+      await auditLoginAttempt({ req, user, success: false, reason });
+      throw unauthorized(reason);
+    }
     if (user?.is_active && !user.email_verified_at) {
       await auditLoginAttempt({ req, user, success: false, reason: "Email not verified" });
       throw unauthorized("Please verify your email before signing in.");
@@ -162,17 +171,14 @@ authRouter.post("/signup", authRateLimit, validate(signupSchema), async (req, re
       const existing = await client.query("SELECT id FROM users WHERE email = $1", [req.body.email.toLowerCase()]);
       if (existing.rows.length) throw badRequest("Email is already registered");
       const userResult = await client.query(
-        `INSERT INTO users (email, password_hash, role, is_active)
-         VALUES ($1,$2,'MEMBER',FALSE)
+        `INSERT INTO users (email, password_hash, role, is_active, membership_state, application_profile)
+         VALUES ($1,$2,'MEMBER',FALSE,'PENDING',$3)
          RETURNING id, email, role, is_active, email_verified_at`,
-        [req.body.email.toLowerCase(), passwordHash]
+        [req.body.email.toLowerCase(), passwordHash, {
+          firstName: req.body.firstName, lastName: req.body.lastName, phone: req.body.phone || null,
+        }]
       );
       const user = userResult.rows[0];
-      await client.query(
-        `INSERT INTO members (user_id, first_name, last_name, phone)
-         VALUES ($1,$2,$3,$4)`,
-        [user.id, req.body.firstName, req.body.lastName, req.body.phone || null]
-      );
       const verification = await sendSignupVerification(client, { user, firstName: req.body.firstName, req });
       await audit(client, {
         actorUserId: user.id,
@@ -186,7 +192,7 @@ authRouter.post("/signup", authRateLimit, validate(signupSchema), async (req, re
       return { user, verification };
     });
     res.status(201).json({
-      message: "Account created. Please verify your email before signing in.",
+      message: "Verify your email to submit your membership for administrator approval.",
       emailVerificationRequired: true,
       email: result.user.email,
       delivery: result.verification.delivery,
@@ -200,7 +206,7 @@ authRouter.post("/resend-verification", authRateLimit, validate(resendVerificati
   try {
     const verification = await withTransaction(async (client) => {
       const user = (await client.query(
-        "SELECT id, email, role, is_active, email_verified_at FROM users WHERE email = $1",
+        "SELECT id, email, role, is_active, email_verified_at FROM users WHERE email = $1 AND membership_state='PENDING'",
         [req.body.email.toLowerCase()]
       )).rows[0];
       if (user && !user.email_verified_at) {
@@ -232,7 +238,7 @@ authRouter.post("/verify-email", authRateLimit, validate(verifyEmailSchema), asy
       });
       return verified;
     });
-    res.json({ message: "Email verified. You can now log in.", user });
+    res.json({ message: "Email verified. Your membership is awaiting administrator approval.", user });
   } catch (error) {
     next(error);
   }

@@ -347,7 +347,18 @@ async function persistNotifications(query, batch) {
   return saved;
 }
 
+export function revokeStreams(userId) {
+  return publishFanout({ revokeUser: userId });
+}
+
 function broadcastNotification(event) {
+  if (event.revokeUser) {
+    for (const client of sessionsByUser.get(event.revokeUser) || []) {
+      removeClient(client);
+      client.res.end();
+    }
+    return;
+  }
   if (!clients.size) return;
   const message = event.readSync ? frame("read-sync", {}) : frame("notification", event);
   if (event.recipientUserIds?.length) {
@@ -526,6 +537,7 @@ function receiveFanout(channel, payload) {
   try {
     const { sender, ...event } = JSON.parse(payload);
     if (sender === instanceId) return;
+    if (event.revokeUser) return broadcastNotification(event);
     if (!event.readSync) {
       if (!event.id || events.some(item => item.id === event.id)) return;
       events = [event, ...events].slice(0, MAX_EVENTS);

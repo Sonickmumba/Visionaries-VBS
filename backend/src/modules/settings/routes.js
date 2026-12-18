@@ -1,3 +1,4 @@
+import { revokeStreams } from "../../services/notificationService.js";
 import express from "express";
 import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
@@ -37,7 +38,7 @@ settingsRouter.get("/users", async (req, res, next) => {
     const { rows } = await query(
       `SELECT id, email, role, is_active, email_verified_at, email_verification_sent_at,
         invited_by, invited_at, invitation_accepted_at, created_at
-       FROM users ORDER BY created_at DESC`
+       FROM users WHERE membership_state='APPROVED' ORDER BY created_at DESC`
     );
     res.json({ data: rows });
   } catch (error) {
@@ -50,7 +51,7 @@ settingsRouter.get("/context", async (req, res, next) => {
     const users = await query(
       `SELECT id, email, role, is_active, email_verified_at, email_verification_sent_at,
         invited_by, invited_at, invitation_accepted_at, created_at
-       FROM users ORDER BY created_at DESC`
+       FROM users WHERE membership_state='APPROVED' ORDER BY created_at DESC`
     );
     const activeCycle = await query("SELECT * FROM cycles WHERE status = 'ACTIVE' ORDER BY created_at DESC LIMIT 1");
     const cycles = await query(
@@ -119,7 +120,7 @@ settingsRouter.patch("/users/:id", validate(z.object({
 })), async (req, res, next) => {
   try {
     const updated = await withTransaction(async (client) => {
-      const before = (await client.query("SELECT id, email, role, is_active, created_at FROM users WHERE id = $1", [req.params.id])).rows[0];
+      const before = (await client.query("SELECT id, email, role, is_active, membership_state, created_at FROM users WHERE id = $1 FOR UPDATE", [req.params.id])).rows[0];
       if (!before) {
         const error = new Error("User not found");
         error.status = 404;
@@ -131,13 +132,20 @@ settingsRouter.patch("/users/:id", validate(z.object({
       if (String(before.id) === String(req.user.id) && isActive === false) {
         throw conflict("You cannot deactivate your own administrator account");
       }
+      if (before.membership_state !== "APPROVED") throw conflict("Review membership applications in Members");
+      if (req.body.isActive && (await client.query("SELECT FROM members WHERE user_id=$1 AND NOT is_active",[before.id])).rowCount) {
+        throw conflict("Activate the membership first");
+      }
+      if (req.body.isActive === false) {
+        await client.query("UPDATE auth_email_tokens SET used_at=now() WHERE user_id=$1 AND used_at IS NULL",[before.id]);
+      }
       await assertAtLeastOneActiveAdminRemains(client, {
         targetUserId: req.params.id,
         nextRole: role,
         nextIsActive: isActive,
       });
       const { rows } = await client.query(
-        "UPDATE users SET role = $2, is_active = $3, updated_at = now() WHERE id = $1 RETURNING id, email, role, is_active, created_at",
+        "UPDATE users SET role = $2, is_active = $3, suspended_by_membership = false, updated_at = now() WHERE id = $1 RETURNING id, email, role, is_active, created_at",
         [req.params.id, role, isActive]
       );
       await audit(client, {
@@ -152,6 +160,7 @@ settingsRouter.patch("/users/:id", validate(z.object({
       });
       return rows[0];
     });
+    if (!updated.is_active || req.body.role) await revokeStreams(updated.id);
     res.json({ data: updated });
   } catch (error) {
     next(error);

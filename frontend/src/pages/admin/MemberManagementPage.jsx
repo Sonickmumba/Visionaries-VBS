@@ -1,3 +1,4 @@
+import { MemberInvitation, MembershipApplications } from "./MembershipAccess.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   BadgeCheck,
@@ -177,7 +178,7 @@ function MemberForm({ form, setForm, errors, editing }) {
   );
 }
 
-function MemberDetail({ detail, tab, setTab, onBack, onEdit, onToggle }) {
+function MemberDetail({ memberApi, detail, tab, setTab, onBack, onEdit, onToggle }) {
   const member = detail?.data;
   const transactions = detail?.transactions || [];
   const declarations = detail?.declarations || [];
@@ -229,6 +230,7 @@ function MemberDetail({ detail, tab, setTab, onBack, onEdit, onToggle }) {
         </Button>
       </div>
 
+      <MemberInvitation member={member} api={memberApi} />
       <section className="member-profile mb-5 grid gap-3 rounded-app border border-mist bg-cream p-4 shadow-soft md:grid-cols-2 xl:grid-cols-4">
         <div className="grid min-w-0 grid-cols-[auto_1fr] items-center gap-x-2.5">
           <BadgeCheck size={18} aria-hidden="true" />
@@ -570,6 +572,7 @@ export function MemberManagementPage({
       </Page>
     ) : (
       <MemberDetail
+        memberApi={memberApi}
         detail={detail}
         tab={detailTab}
         setTab={setDetailTab}
@@ -621,8 +624,9 @@ export function MemberManagementPage({
       </section>
 
       <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
-        <div className="panel-head mb-3 flex items-center justify-between gap-3">
+        <div className="panel-head mb-3 flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-lg font-extrabold text-charcoal">Member List</h2>
+          <MembershipApplications api={memberApi} refresh={() => loadMembers(1)} />
         </div>
         <div className="member-list-mobile-actions mobile-only grid gap-2" aria-label="Member list quick actions">
           <Button type="button" icon={Plus} onClick={openCreate}>Create</Button>

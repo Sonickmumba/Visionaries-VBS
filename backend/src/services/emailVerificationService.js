@@ -107,12 +107,12 @@ export async function verifyEmailToken(client, { token }) {
   const updated = await client.query(
     `UPDATE users
      SET email_verified_at = COALESCE(email_verified_at, now()),
-         is_active = TRUE,
          updated_at = now()
-     WHERE id = $1
+     WHERE id = $1 AND membership_state='PENDING' AND invited_at IS NULL
      RETURNING id, email, role, is_active, email_verified_at`,
     [record.user_id]
   );
+  if (!updated.rows.length) throw badRequest("This link is no longer available");
   return updated.rows[0];
 }
 
@@ -125,10 +125,13 @@ export async function acceptInvitationToken(client, { token, passwordHash }) {
          invitation_accepted_at = now(),
          is_active = TRUE,
          updated_at = now()
-     WHERE id = $1
+     WHERE id = $1 AND invited_at IS NOT NULL AND invitation_accepted_at IS NULL
+       AND membership_state='APPROVED' AND NOT suspended_by_membership
+       AND NOT EXISTS (SELECT FROM members WHERE user_id=$1 AND NOT is_active)
      RETURNING id, email, role, is_active, email_verified_at`,
     [record.user_id, passwordHash]
   );
+  if (!updated.rows.length) throw badRequest("This link is no longer available");
   return updated.rows[0];
 }
 

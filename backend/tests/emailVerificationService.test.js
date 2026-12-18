@@ -25,7 +25,7 @@ describe("email verification service", () => {
     expect(params[2]).toHaveLength(64);
   });
 
-  it("consumes verification tokens once and activates the user", async () => {
+  it("consumes a verification token without granting membership", async () => {
     const token = "verification-token";
     const client = {
       query: vi.fn()
@@ -38,11 +38,13 @@ describe("email verification service", () => {
           }],
         })
         .mockResolvedValueOnce({ rows: [] })
-        .mockResolvedValueOnce({ rows: [{ id: "user-1", email: "member@example.com", role: "MEMBER", is_active: true, email_verified_at: new Date().toISOString() }] }),
+        .mockResolvedValueOnce({ rows: [{ id: "user-1", email: "member@example.com", role: "MEMBER", is_active: false, email_verified_at: new Date().toISOString() }] }),
     };
 
     const user = await verifyEmailToken(client, { token });
 
+    expect(user.is_active).toBe(false);
+    expect(client.query.mock.calls[2][0]).not.toContain("is_active = TRUE");
     expect(user.email).toBe("member@example.com");
     expect(client.query.mock.calls[1][0]).toContain("UPDATE auth_email_tokens SET used_at = now()");
     expect(client.query.mock.calls[2][0]).toContain("email_verified_at = COALESCE");

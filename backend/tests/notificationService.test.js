@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { describe, expect, it, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach } from "vitest";
 import {
   archiveExpiredNotifications,
   clearNotificationsForTests,
@@ -77,6 +77,13 @@ describe("notification service", () => {
 
     expect(event.id).toBe("11111111-1111-4111-8111-111111111111");
     expect(recentNotifications()[0]).toMatchObject({ id: event.id, type: "COMMON_INTEREST_POSTED" });
+  });
+
+  it("propagates persistence failures without creating a phantom live event", async () => {
+    const unavailable = async () => { throw new Error("database unavailable"); };
+    await expect(publishPersistentNotification(unavailable, { type: "LOAN_DISBURSED" }))
+      .rejects.toThrow("database unavailable");
+    expect(recentNotifications()).toEqual([]);
   });
 
   it("supports direct notification recipients", async () => {
@@ -172,6 +179,45 @@ describe("notification service", () => {
       expect(recentNotifications()).toEqual([]);
     } finally {
       sessions.forEach(({ req }) => req.emit("close"));
+    }
+  });
+
+  it("coalesces live refreshes without broadcasting direct activity to other members", async () => {
+    vi.useFakeTimers();
+    const req = Object.assign(new EventEmitter(), { user: { id: "member" }, query: { signals: "1" } });
+    const frames = [];
+    try {
+      await streamNotifications(req, { setHeader() {}, write: data => frames.push(data) });
+      publishNotification({ recipientUserIds: ["other"] });
+      vi.advanceTimersByTime(200);
+      expect(frames).toHaveLength(1);
+      for (let i = 0; i < 2000; i++) publishNotification({ title: "Group update" });
+      vi.advanceTimersByTime(200);
+      expect(frames).toHaveLength(2);
+      expect(frames[1]).toContain("event: read-sync");
+    } finally {
+      req.emit("close");
+      vi.useRealTimers();
+    }
+  });
+
+  it("disconnects slow streams and keeps delivering to healthy sessions", async () => {
+    const slow = Object.assign(new EventEmitter(), { user: { id: "slow" }, query: { replay: "0" } });
+    const fast = Object.assign(new EventEmitter(), { user: { id: "fast" }, query: { replay: "0" } });
+    let closed = 0;
+    const writes = [];
+    try {
+      await streamNotifications(slow, {
+        setHeader() {}, write: line => line.startsWith("event: ready"), destroy() { closed++; },
+      });
+      await streamNotifications(fast, { setHeader() {}, write: line => writes.push(line) });
+      publishNotification({ title: "First" });
+      publishNotification({ title: "Second" });
+      expect(closed).toBe(1);
+      expect(writes.filter(line => line.includes("event: notification"))).toHaveLength(2);
+    } finally {
+      slow.emit("close");
+      fast.emit("close");
     }
   });
 

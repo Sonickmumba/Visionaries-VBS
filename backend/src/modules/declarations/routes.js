@@ -7,7 +7,7 @@ import { requireAuth, requireRole } from "../../middleware/auth.js";
 import { requireConsistentCycleReferences, requireCycleMemberAccessFromBody, requireUnlockedMonthForDeclarationParam, requireUnlockedMonthFromBody } from "../../middleware/domainGuards.js";
 import { validate } from "../../middleware/validate.js";
 import { audit } from "../../services/auditService.js";
-import { queueActivityNotification } from "../../services/notificationService.js";
+import { enqueueActivity } from "../../services/notificationOutbox.js";
 import { postLedger } from "../../services/ledgerService.js";
 import {
   assertDeclarationCanBeSubmitted,
@@ -335,29 +335,30 @@ declarationsRouter.post("/", validate(declarationSchema), requireConsistentCycle
         reason: req.body.saveAsDraft ? "Declaration draft saved" : "Declaration submitted",
         req,
       });
-      return rows[0];
-    });
-    if (!res.getHeader("Idempotency-Replayed")) queueActivityNotification(query, {
-      type: result.status === "DRAFT" ? "DECLARATION_DRAFT_SAVED" : "DECLARATION_SUBMITTED",
-      title: result.status === "DRAFT" ? "Declaration draft saved" : "Declaration submitted",
-      message: result.status === "DRAFT"
-        ? "A member saved a declaration draft."
-        : "A member submitted a declaration for group review.",
-      cycleId: result.cycle_id,
-      cycleMonthId: result.cycle_month_id,
-      cycleMemberId: result.cycle_member_id,
-      sourceTable: "declarations",
-      sourceId: result.id,
-      actionUrl: "reports:declarations",
-      metadata: {
-        status: result.status,
-        savingsAmount: result.savings_amount,
-        loanRequestAmount: result.loan_request_amount,
-        loanTopUpAmount: result.loan_top_up_amount,
-        principalRepaymentAmount: result.principal_repayment_amount,
-        loanInterestRepaymentAmount: result.loan_interest_repayment_amount,
-        commonInterestPaymentAmount: result.common_interest_payment_amount,
-      },
+      const activity = rows[0];
+      await enqueueActivity(client, {
+        type: activity.status === "DRAFT" ? "DECLARATION_DRAFT_SAVED" : "DECLARATION_SUBMITTED",
+        title: activity.status === "DRAFT" ? "Declaration draft saved" : "Declaration submitted",
+        message: activity.status === "DRAFT"
+          ? "A member saved a declaration draft."
+          : "A member submitted a declaration for group review.",
+        cycleId: activity.cycle_id,
+        cycleMonthId: activity.cycle_month_id,
+        cycleMemberId: activity.cycle_member_id,
+        sourceTable: "declarations",
+        sourceId: activity.id,
+        actionUrl: "reports:declarations",
+        metadata: {
+          status: activity.status,
+          savingsAmount: activity.savings_amount,
+          loanRequestAmount: activity.loan_request_amount,
+          loanTopUpAmount: activity.loan_top_up_amount,
+          principalRepaymentAmount: activity.principal_repayment_amount,
+          loanInterestRepaymentAmount: activity.loan_interest_repayment_amount,
+          commonInterestPaymentAmount: activity.common_interest_payment_amount,
+        },
+      });
+      return activity;
     });
     res.status(201).json({ data: result });
   } catch (error) {
@@ -441,22 +442,23 @@ declarationsRouter.post("/missed", requireRole("ADMIN"), validate(missedDeclarat
         }
       }
 
-      return { declaration, penalty };
-    });
-    if (!res.getHeader("Idempotency-Replayed")) queueActivityNotification(query, {
-      type: "DECLARATION_MARKED_MISSED",
-      title: "Declaration marked missed",
-      message: result.penalty ? "A missed declaration was recorded and a penalty was assessed." : "A missed declaration was recorded.",
-      cycleId: result.declaration.cycle_id,
-      cycleMonthId: result.declaration.cycle_month_id,
-      cycleMemberId: result.declaration.cycle_member_id,
-      sourceTable: "declarations",
-      sourceId: result.declaration.id,
-      actionUrl: "reports:declarations",
-      metadata: {
-        penaltyId: result.penalty?.id || null,
-        penaltyAmount: result.penalty?.amount_assessed || 0,
-      },
+      const activity = { declaration, penalty };
+      await enqueueActivity(client, {
+        type: "DECLARATION_MARKED_MISSED",
+        title: "Declaration marked missed",
+        message: activity.penalty ? "A missed declaration was recorded and a penalty was assessed." : "A missed declaration was recorded.",
+        cycleId: activity.declaration.cycle_id,
+        cycleMonthId: activity.declaration.cycle_month_id,
+        cycleMemberId: activity.declaration.cycle_member_id,
+        sourceTable: "declarations",
+        sourceId: activity.declaration.id,
+        actionUrl: "reports:declarations",
+        metadata: {
+          penaltyId: activity.penalty?.id || null,
+          penaltyAmount: activity.penalty?.amount_assessed || 0,
+        },
+      });
+      return activity;
     });
     res.status(201).json({ data: result });
   } catch (error) {
@@ -706,6 +708,10 @@ declarationsRouter.patch("/:id", requireRole("ADMIN"), validate(declarationField
         reason: "Declaration inputs edited",
         req,
       });
+      await enqueueActivity(client, {
+        type: "DECLARATION_UPDATED", cycleId: before.cycle_id, cycleMonthId: before.cycle_month_id,
+        cycleMemberId: before.cycle_member_id, sourceTable: "declarations", sourceId: before.id,
+      });
       return rows[0];
     });
     res.json({ data: updated });
@@ -732,6 +738,10 @@ declarationsRouter.post("/:id/cancel", requireRole("ADMIN"), requireUnlockedMont
         afterData: rows[0],
         reason: req.body?.reason || "Declaration cancelled",
         req,
+      });
+      await enqueueActivity(client, {
+        type: "DECLARATION_CANCELLED", cycleId: before.cycle_id, cycleMonthId: before.cycle_month_id,
+        cycleMemberId: before.cycle_member_id, sourceTable: "declarations", sourceId: before.id,
       });
       return rows[0];
     });
@@ -924,26 +934,27 @@ declarationsRouter.post("/:id/approve-inputs", requireRole("ADMIN"), requireUnlo
         reason: req.body?.reason || "Declaration inputs approved",
         req,
       });
-      return rows[0];
-    });
-    if (!res.getHeader("Idempotency-Replayed")) queueActivityNotification(query, {
-      type: "DECLARATION_APPROVED",
-      title: "Declaration approved",
-      message: "An administrator approved declaration inputs and posted approved financial amounts.",
-      cycleId: approved.cycle_id,
-      cycleMonthId: approved.cycle_month_id,
-      cycleMemberId: approved.cycle_member_id,
-      sourceTable: "declarations",
-      sourceId: approved.id,
-      actionUrl: "reports:declarations",
-      metadata: {
-        savingsAmount: approved.savings_amount,
-        principalRepaymentAmount: approved.principal_repayment_amount,
-        loanInterestRepaymentAmount: approved.loan_interest_repayment_amount,
-        commonInterestPaymentAmount: approved.common_interest_payment_amount,
-        loanRequestAmount: approved.loan_request_amount,
-        loanTopUpAmount: approved.loan_top_up_amount,
-      },
+      const activity = rows[0];
+      await enqueueActivity(client, {
+        type: "DECLARATION_APPROVED",
+        title: "Declaration approved",
+        message: "An administrator approved declaration inputs and posted approved financial amounts.",
+        cycleId: activity.cycle_id,
+        cycleMonthId: activity.cycle_month_id,
+        cycleMemberId: activity.cycle_member_id,
+        sourceTable: "declarations",
+        sourceId: activity.id,
+        actionUrl: "reports:declarations",
+        metadata: {
+          savingsAmount: activity.savings_amount,
+          principalRepaymentAmount: activity.principal_repayment_amount,
+          loanInterestRepaymentAmount: activity.loan_interest_repayment_amount,
+          commonInterestPaymentAmount: activity.common_interest_payment_amount,
+          loanRequestAmount: activity.loan_request_amount,
+          loanTopUpAmount: activity.loan_top_up_amount,
+        },
+      });
+      return activity;
     });
     res.json({ data: approved });
   } catch (error) {
@@ -986,23 +997,24 @@ declarationsRouter.post("/:id/create-loan-request", requireRole("ADMIN"), requir
         reason: "Created from declaration review",
         req,
       });
-      return rows[0];
-    });
-    if (!res.getHeader("Idempotency-Replayed")) queueActivityNotification(query, {
-      type: "LOAN_REQUEST_CREATED",
-      title: "Loan request created",
-      message: "A loan request was created from a declaration.",
-      cycleId: loanRequest.cycle_id,
-      cycleMonthId: loanRequest.cycle_month_id,
-      cycleMemberId: loanRequest.cycle_member_id,
-      sourceTable: "loan_requests",
-      sourceId: loanRequest.id,
-      actionUrl: "reports:loans",
-      metadata: {
-        requestedAmount: loanRequest.requested_amount,
-        originType: loanRequest.origin_type,
-        declarationId: loanRequest.declaration_id,
-      },
+      const activity = rows[0];
+      await enqueueActivity(client, {
+        type: "LOAN_REQUEST_CREATED",
+        title: "Loan request created",
+        message: "A loan request was created from a declaration.",
+        cycleId: activity.cycle_id,
+        cycleMonthId: activity.cycle_month_id,
+        cycleMemberId: activity.cycle_member_id,
+        sourceTable: "loan_requests",
+        sourceId: activity.id,
+        actionUrl: "reports:loans",
+        metadata: {
+          requestedAmount: activity.requested_amount,
+          originType: activity.origin_type,
+          declarationId: activity.declaration_id,
+        },
+      });
+      return activity;
     });
     res.status(201).json({ data: loanRequest });
   } catch (error) {

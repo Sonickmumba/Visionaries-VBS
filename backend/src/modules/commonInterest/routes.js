@@ -6,7 +6,7 @@ import { requireAuth, requireRole } from "../../middleware/auth.js";
 import { requireConsistentCycleReferences, requireUnlockedMonthFromBody } from "../../middleware/domainGuards.js";
 import { validate } from "../../middleware/validate.js";
 import { buildCommonInterestPreview, postCommonInterestRun } from "../../services/commonInterestService.js";
-import { queueActivityNotification } from "../../services/notificationService.js";
+import { enqueueActivity } from "../../services/notificationOutbox.js";
 
 export const commonInterestRouter = express.Router();
 commonInterestRouter.use(requireAuth);
@@ -60,27 +60,28 @@ commonInterestRouter.post("/calculate", requireRole("ADMIN"), validate(z.object(
 })), requireConsistentCycleReferences({ cycleMemberField: null }), requireUnlockedMonthFromBody(), async (req, res, next) => {
   try {
     const result = await financialWrite(req, res, async (client) => {
-      return postCommonInterestRun(client, {
+      const activity = await postCommonInterestRun(client, {
         ...req.body,
         userId: req.user.id,
         req,
       });
-    });
-    if (!res.getHeader("Idempotency-Replayed")) queueActivityNotification(query, {
-      type: "COMMON_INTEREST_POSTED",
-      title: "Common interest posted",
-      message: "Common interest was calculated and allocated for a cycle month.",
-      cycleId: result.run?.cycle_id,
-      cycleMonthId: result.run?.cycle_month_id,
-      sourceTable: "common_interest_runs",
-      sourceId: result.run?.id,
-      actionUrl: "reports:common-interest",
-      metadata: {
-        allocationMethod: result.run?.allocation_method,
-        unborrowedMoney: result.run?.unborrowed_money,
-        commonInterestPool: result.run?.common_interest_pool,
-        allocations: result.allocations?.length || 0,
-      },
+      await enqueueActivity(client, {
+        type: "COMMON_INTEREST_POSTED",
+        title: "Common interest posted",
+        message: "Common interest was calculated and allocated for a cycle month.",
+        cycleId: activity.run?.cycle_id,
+        cycleMonthId: activity.run?.cycle_month_id,
+        sourceTable: "common_interest_runs",
+        sourceId: activity.run?.id,
+        actionUrl: "reports:common-interest",
+        metadata: {
+          allocationMethod: activity.run?.allocation_method,
+          unborrowedMoney: activity.run?.unborrowed_money,
+          commonInterestPool: activity.run?.common_interest_pool,
+          allocations: activity.allocations?.length || 0,
+        },
+      });
+      return activity;
     });
     res.status(201).json({ data: result });
   } catch (error) {

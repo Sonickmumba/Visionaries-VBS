@@ -1,3 +1,4 @@
+import { enqueueActivity } from "../../services/notificationOutbox.js";
 import { requireReview } from "../reviews/routes.js";
 import { financialWrite } from "../../services/idempotencyService.js";
 import express from "express";
@@ -117,6 +118,12 @@ ledgerRouter.post("/:id/reverse", requireRole("ADMIN"), validate(z.object({
         afterData: reversal,
         reason: req.body.reason,
         req,
+      });
+      await enqueueActivity(client, {
+        type: original.transaction_type === "GROUP_EXPENSE" ? "EXPENSE_REVERSED" : "LEDGER_REVERSED",
+        cycleId: original.cycle_id, cycleMonthId: original.cycle_month_id, cycleMemberId: original.cycle_member_id,
+        sourceTable: "ledger_transactions", sourceId: reversal.id,
+        metadata: { amount: original.amount, transactionType: original.transaction_type },
       });
       return { original, reversal };
     });

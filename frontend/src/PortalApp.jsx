@@ -82,7 +82,7 @@ function screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout, us
     case "settings":
       return <SettingsPage onLogout={onLogout} />;
     case "notifications":
-      return <NotificationsPage setPage={setPage} role="ADMIN" />;
+      return <NotificationsPage setPage={setPage} role={user.role} />;
     case "member-dashboard":
       return <MemberDashboardPage setPage={setPage} />;
     case "my-declaration":

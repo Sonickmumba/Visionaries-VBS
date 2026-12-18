@@ -9,7 +9,7 @@ import { requireConsistentCycleReferences, requireCycleMemberAccessFromBody, req
 import { validate } from "../../middleware/validate.js";
 import { audit } from "../../services/auditService.js";
 import { postLedger } from "../../services/ledgerService.js";
-import { queueActivityNotification } from "../../services/notificationService.js";
+import { enqueueActivity } from "../../services/notificationOutbox.js";
 import { badRequest, conflict, notFound } from "../../utils/httpError.js";
 
 export const loansRouter = express.Router();
@@ -101,23 +101,24 @@ loansRouter.post("/requests", validate(z.object({
         reason: req.body.notes || "Loan request created",
         req,
       });
-      return rows[0];
-    });
-    if (!res.getHeader("Idempotency-Replayed")) queueActivityNotification(query, {
-      type: "LOAN_REQUEST_SUBMITTED",
-      title: "Loan request submitted",
-      message: "A member submitted a loan request.",
-      cycleId: result.cycle_id,
-      cycleMonthId: result.cycle_month_id,
-      cycleMemberId: result.cycle_member_id,
-      sourceTable: "loan_requests",
-      sourceId: result.id,
-      actionUrl: "reports:loans",
-      metadata: {
-        requestedAmount: result.requested_amount,
-        originType: result.origin_type,
-        declarationId: result.declaration_id,
-      },
+      const activity = rows[0];
+      await enqueueActivity(client, {
+        type: "LOAN_REQUEST_SUBMITTED",
+        title: "Loan request submitted",
+        message: "A member submitted a loan request.",
+        cycleId: activity.cycle_id,
+        cycleMonthId: activity.cycle_month_id,
+        cycleMemberId: activity.cycle_member_id,
+        sourceTable: "loan_requests",
+        sourceId: activity.id,
+        actionUrl: "reports:loans",
+        metadata: {
+          requestedAmount: activity.requested_amount,
+          originType: activity.origin_type,
+          declarationId: activity.declaration_id,
+        },
+      });
+      return activity;
     });
     res.status(201).json({ data: result });
   } catch (error) {
@@ -150,23 +151,24 @@ loansRouter.post("/requests/:id/approve", requireRole("ADMIN"), validate(z.objec
         reason: "Loan request approved",
         req,
       });
-      return rows[0];
-    });
-    if (!res.getHeader("Idempotency-Replayed")) queueActivityNotification(query, {
-      type: "LOAN_REQUEST_APPROVED",
-      title: "Loan request approved",
-      message: "An administrator approved a loan request.",
-      cycleId: result.cycle_id,
-      cycleMonthId: result.cycle_month_id,
-      cycleMemberId: result.cycle_member_id,
-      sourceTable: "loan_requests",
-      sourceId: result.id,
-      actionUrl: "reports:loans",
-      metadata: {
-        requestedAmount: result.requested_amount,
-        approvedAmount: result.approved_amount,
-        originType: result.origin_type,
-      },
+      const activity = rows[0];
+      await enqueueActivity(client, {
+        type: "LOAN_REQUEST_APPROVED",
+        title: "Loan request approved",
+        message: "An administrator approved a loan request.",
+        cycleId: activity.cycle_id,
+        cycleMonthId: activity.cycle_month_id,
+        cycleMemberId: activity.cycle_member_id,
+        sourceTable: "loan_requests",
+        sourceId: activity.id,
+        actionUrl: "reports:loans",
+        metadata: {
+          requestedAmount: activity.requested_amount,
+          approvedAmount: activity.approved_amount,
+          originType: activity.origin_type,
+        },
+      });
+      return activity;
     });
     res.json({ data: result });
   } catch (error) {
@@ -196,23 +198,24 @@ loansRouter.post("/requests/:id/reject", requireRole("ADMIN"), validate(z.object
         reason: req.body.reason,
         req,
       });
-      return rows[0];
-    });
-    if (!res.getHeader("Idempotency-Replayed")) queueActivityNotification(query, {
-      type: "LOAN_REQUEST_REJECTED",
-      title: "Loan request rejected",
-      message: "An administrator rejected a loan request.",
-      severity: "WARNING",
-      cycleId: result.cycle_id,
-      cycleMonthId: result.cycle_month_id,
-      cycleMemberId: result.cycle_member_id,
-      sourceTable: "loan_requests",
-      sourceId: result.id,
-      actionUrl: "reports:loans",
-      metadata: {
-        requestedAmount: result.requested_amount,
-        originType: result.origin_type,
-      },
+      const activity = rows[0];
+      await enqueueActivity(client, {
+        type: "LOAN_REQUEST_REJECTED",
+        title: "Loan request rejected",
+        message: "An administrator rejected a loan request.",
+        severity: "WARNING",
+        cycleId: activity.cycle_id,
+        cycleMonthId: activity.cycle_month_id,
+        cycleMemberId: activity.cycle_member_id,
+        sourceTable: "loan_requests",
+        sourceId: activity.id,
+        actionUrl: "reports:loans",
+        metadata: {
+          requestedAmount: activity.requested_amount,
+          originType: activity.origin_type,
+        },
+      });
+      return activity;
     });
     res.json({ data: result });
   } catch (error) {
@@ -279,30 +282,28 @@ loansRouter.post("/disbursements", requireRole("ADMIN"), validate(z.object({
           reason: req.body.notes || "Loan disbursed",
           req,
         });
+        const activity = rows[0];
+        await enqueueActivity(client, {
+          type: "LOAN_DISBURSED",
+          title: "Loan disbursed",
+          message: "An approved loan was disbursed and posted to the ledger.",
+          cycleId: activity.cycle_id,
+          cycleMonthId: activity.cycle_month_id,
+          cycleMemberId: activity.cycle_member_id,
+          sourceTable: "loan_disbursements",
+          sourceId: activity.id,
+          actionUrl: "reports:loans",
+          metadata: {
+            amount: activity.amount,
+            originType: activity.origin_type,
+            loanRequestId: activity.loan_request_id,
+          },
+        });
         return { status: 201, body: { data: rows[0] } };
       });
       return idem;
     });
     if (result.replayed) res.set("Idempotency-Replayed", "true");
-    if (!result.replayed) {
-      const disbursement = result.body?.data;
-      queueActivityNotification(query, {
-        type: "LOAN_DISBURSED",
-        title: "Loan disbursed",
-        message: "An approved loan was disbursed and posted to the ledger.",
-        cycleId: disbursement?.cycle_id,
-        cycleMonthId: disbursement?.cycle_month_id,
-        cycleMemberId: disbursement?.cycle_member_id,
-        sourceTable: "loan_disbursements",
-        sourceId: disbursement?.id,
-        actionUrl: "reports:loans",
-        metadata: {
-          amount: disbursement?.amount,
-          originType: disbursement?.origin_type,
-          loanRequestId: disbursement?.loan_request_id,
-        },
-      });
-    }
     res.status(result.status).json(result.body);
   } catch (error) {
     next(error);
@@ -372,29 +373,27 @@ loansRouter.post("/repayments", requireRole("ADMIN"), validate(z.object({
           reason: req.body.notes || "Loan repayment posted",
           req,
         });
+        const activity = rows[0];
+        await enqueueActivity(client, {
+          type: "LOAN_REPAYMENT_POSTED",
+          title: "Loan repayment posted",
+          message: "A loan repayment was posted to the ledger.",
+          cycleId: activity.cycle_id,
+          cycleMonthId: activity.cycle_month_id,
+          cycleMemberId: activity.cycle_member_id,
+          sourceTable: "loan_repayments",
+          sourceId: activity.id,
+          actionUrl: "reports:loans",
+          metadata: {
+            principalAmount: activity.principal_amount,
+            interestAmount: activity.interest_amount,
+          },
+        });
         return { status: 201, body: { data: rows[0] } };
       });
       return idem;
     });
     if (result.replayed) res.set("Idempotency-Replayed", "true");
-    if (!result.replayed) {
-      const repayment = result.body?.data;
-      queueActivityNotification(query, {
-        type: "LOAN_REPAYMENT_POSTED",
-        title: "Loan repayment posted",
-        message: "A loan repayment was posted to the ledger.",
-        cycleId: repayment?.cycle_id,
-        cycleMonthId: repayment?.cycle_month_id,
-        cycleMemberId: repayment?.cycle_member_id,
-        sourceTable: "loan_repayments",
-        sourceId: repayment?.id,
-        actionUrl: "reports:loans",
-        metadata: {
-          principalAmount: repayment?.principal_amount,
-          interestAmount: repayment?.interest_amount,
-        },
-      });
-    }
     res.status(result.status).json(result.body);
   } catch (error) {
     next(error);

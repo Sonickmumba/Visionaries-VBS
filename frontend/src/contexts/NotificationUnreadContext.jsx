@@ -43,24 +43,30 @@ export function NotificationUnreadProvider({ user, children, notificationsApi = 
     if (!identity) return;
     sync();
     let stream;
+    let degraded = false;
     if (typeof BroadcastChannel !== "undefined") {
       channel.current = new BroadcastChannel("notification-reads");
       channel.current.onmessage = sync;
     }
     if (typeof EventSource !== "undefined") {
-      stream = new EventSource(`${API_URL}/notifications/stream?replay=0`, { withCredentials: true });
-      stream.addEventListener("ready", () => {
-        setConnected(true);
+      stream = new EventSource(`${API_URL}/notifications/stream?replay=0&signals=1`, { withCredentials: true });
+      function updateStatus(event) {
+        degraded = Boolean(JSON.parse(event.data || "{}").degraded);
+        setConnected(!degraded);
+      }
+      stream.addEventListener("ready", event => {
+        updateStatus(event);
         sync();
       });
+      stream.addEventListener("heartbeat", updateStatus);
       stream.addEventListener("notification", sync);
       stream.addEventListener("read-sync", sync);
       stream.onerror = () => setConnected(false);
     }
     window.addEventListener("focus", sync);
     const fallback = setInterval(() => {
-      if (!document.hidden && stream?.readyState !== 1) sync();
-    }, 60000);
+      if (!document.hidden && (degraded || stream?.readyState !== 1)) sync();
+    }, 45000 + Math.random() * 15000);
     return () => {
       ++sequence.current;
       clearTimeout(timer.current);

@@ -1,30 +1,71 @@
+import { startDelivery } from "./channelDelivery.js";
+import { startReminders } from "./reminderService.js";
+import { startOutbox, stopOutbox } from "./notificationOutbox.js";
 import { env } from "../config/env.js";
 import { query } from "../db/pool.js";
-import { archiveExpiredNotifications, startNotificationFanoutSubscriber } from "./notificationService.js";
-import { startNotificationWorker } from "./notificationQueueService.js";
-import { probeRedisAvailability } from "./redisService.js";
+import {
+  archiveExpiredNotifications, fanoutReady, resetNotificationFanout, startNotificationFanoutSubscriber,
+} from "./notificationService.js";
+import { closeNotificationQueue, startNotificationWorker } from "./notificationQueueService.js";
+import { closeRedisConnections, probeRedisAvailability } from "./redisService.js";
 
-let maintenanceTimer = null;
+let runtime;
 
-export async function startNotificationRuntime() {
-  await probeRedisAvailability();
-  await startNotificationFanoutSubscriber();
-  startNotificationWorker();
-  archiveExpiredNotifications(query).catch((error) => {
-    console.warn(`Notification archive startup maintenance failed: ${error.message}`);
-  });
-
-  if (!maintenanceTimer && env.notificationMaintenanceIntervalMs > 0) {
-    maintenanceTimer = setInterval(() => {
-      archiveExpiredNotifications(query).catch((error) => {
-        console.warn(`Notification archive maintenance failed: ${error.message}`);
-      });
-    }, env.notificationMaintenanceIntervalMs);
-    maintenanceTimer.unref?.();
+async function checkRedis(state) {
+  let healthy = false;
+  try {
+    if (await probeRedisAvailability() && runtime === state) {
+      startNotificationWorker();
+      await startNotificationFanoutSubscriber();
+      healthy = !env.notificationsRedisFanoutEnabled || fanoutReady();
+    }
+  } catch (error) {
+    if (state.healthy !== false) console.warn("Notification runtime", error.code || error.name);
   }
+  if (runtime !== state) return;
+  if (state.healthy !== healthy) {
+    if (healthy) console.info("Redis notification services ready");
+    else console.warn("Redis unavailable, continuing local delivery and retrying");
+    state.healthy = healthy;
+  }
+  state.delay = healthy ? 1000 : Math.min(15000, (state.delay || 500) * 2);
+  state.retry = setTimeout(() => {
+    state.check = checkRedis(state);
+  }, (healthy ? 5000 : state.delay) + Math.floor(Math.random() * 400)).unref();
 }
 
-export function stopNotificationRuntime() {
-  if (maintenanceTimer) clearInterval(maintenanceTimer);
-  maintenanceTimer = null;
+export async function startNotificationRuntime() {
+  if (runtime) return runtime.check;
+  const state = runtime = {};
+  startOutbox();
+  state.stopReminders = startReminders();
+  state.stopDelivery = startDelivery();
+  const maintain = async () => {
+    try {
+      await archiveExpiredNotifications(query);
+    } catch (error) {
+      console.warn("Notification maintenance failed", error.code || error.name);
+    } finally {
+      if (runtime === state && env.notificationMaintenanceIntervalMs > 0) {
+        state.maintenance = setTimeout(maintain, env.notificationMaintenanceIntervalMs).unref();
+      }
+    }
+  };
+  void maintain();
+  if (env.redisUrl) state.check = checkRedis(state);
+  return state.check;
+}
+
+export async function stopNotificationRuntime() {
+  const state = runtime;
+  if (!state) return;
+  runtime = undefined;
+  clearTimeout(state.retry);
+  state.stopReminders();
+  state.stopDelivery();
+  clearTimeout(state.maintenance);
+  await Promise.allSettled([state.check, stopOutbox()]);
+  resetNotificationFanout();
+  await closeNotificationQueue();
+  closeRedisConnections();
 }

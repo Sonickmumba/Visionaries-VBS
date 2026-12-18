@@ -15,7 +15,7 @@ async function fetchCsrfToken() {
 // Keep the same key for concurrent submits and ambiguous network failures.
 // A confirmed response completes the intent, allowing another identical payment.
 const pending = new Map();
-const financial = /^\/(expenses|loans|declarations|contributions|savings|penalties|monthly-closing|ledger|overrides|shareout|common-interest)(\/|$)/;
+const financial = /^\/(notifications\/announcements|expenses|loans|declarations|contributions|savings|penalties|monthly-closing|ledger|overrides|shareout|common-interest)(\/|$)/;
 
 export async function api(path, options = {}) {
   const method = (options.method || "GET").toUpperCase();

@@ -1,3 +1,4 @@
+import { enqueueActivity } from "../../services/notificationOutbox.js";
 import { financialWrite, runIdempotent } from "../../services/idempotencyService.js";
 import express from "express";
 import { z } from "zod";
@@ -123,6 +124,11 @@ savingsRouter.post("/deposits", requireRole("ADMIN"), validate(z.object({
           reason: req.body.notes || "Savings deposit posted",
           req,
         });
+        await enqueueActivity(client, {
+          type: "SAVINGS_POSTED", cycleId: ledger.cycle_id, cycleMonthId: ledger.cycle_month_id,
+          cycleMemberId: ledger.cycle_member_id, sourceTable: "ledger_transactions", sourceId: ledger.id,
+          metadata: { amount: ledger.amount },
+        });
         return { status: 201, body: { data: ledger } };
       });
       return idem;
@@ -179,6 +185,11 @@ savingsRouter.post("/contributions", requireRole("ADMIN"), validate(z.object({
         afterData: rows[0],
         reason: req.body.notes || `${req.body.contributionType} contribution posted`,
         req,
+      });
+      await enqueueActivity(client, {
+        type: "CONTRIBUTION_POSTED", cycleId: ledger.cycle_id, cycleMonthId: ledger.cycle_month_id,
+        cycleMemberId: ledger.cycle_member_id, sourceTable: "contribution_payments", sourceId: rows[0].id,
+        metadata: { amount: rows[0].amount, contributionType: rows[0].contribution_type },
       });
       return rows[0];
     });

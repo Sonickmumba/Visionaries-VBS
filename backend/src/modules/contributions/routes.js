@@ -1,3 +1,4 @@
+import { enqueueActivity } from "../../services/notificationOutbox.js";
 import { financialWrite } from "../../services/idempotencyService.js";
 import express from "express";
 import { z } from "zod";
@@ -60,6 +61,11 @@ contributionsRouter.post("/", requireRole("ADMIN"), validate(contributionSchema)
         afterData: rows[0],
         reason: req.body.notes || `${req.body.contributionType} contribution posted`,
         req,
+      });
+      await enqueueActivity(client, {
+        type: "CONTRIBUTION_POSTED", cycleId: ledger.cycle_id, cycleMonthId: ledger.cycle_month_id,
+        cycleMemberId: ledger.cycle_member_id, sourceTable: "contribution_payments", sourceId: rows[0].id,
+        metadata: { amount: rows[0].amount, contributionType: rows[0].contribution_type },
       });
       return rows[0];
     });

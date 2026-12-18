@@ -45,6 +45,10 @@ try {
   const { rows: [month] } = await query(`SELECT id AS "cycleMonthId",cycle_id AS "cycleId",
     period_start::text AS "expenseDate" FROM cycle_months WHERE month_number=1`);
   const { cycleMonthId } = month;
+  const { rows:[cm] } = await query("SELECT id FROM cycle_members WHERE cycle_id=$1 LIMIT 1",[month.cycleId]);
+  const payment = { cycleId:month.cycleId, cycleMonthId, cycleMemberId:cm.id };
+  await write(maker,"contributions",{ ...payment, contributionType:"MEMBERSHIP_FEE", amount:80 }).expect(201);
+  await write(maker,"savings/contributions",{ ...payment, contributionType:"SOCIAL_FUND", amount:240 }).expect(201);
   const list = agent => agent.get("/api/expenses").query({cycleMonthId});
   await list(member).expect(403);
   await list(auditor).expect(200);
@@ -120,6 +124,26 @@ try {
   assert.equal((await query("SELECT id FROM ledger_transactions WHERE transaction_type='GROUP_EXPENSE'")).rowCount,2);
   assert.equal((await query("SELECT id FROM ledger_transactions WHERE is_reversal")).rowCount,1);
   assert.equal((await query("SELECT id FROM monthly_closing_runs")).rowCount,0);
+  const announcement = { title: "Meeting", message: "Group meeting on Friday" };
+  const route = "notifications/announcements";
+  await write(member,route,announcement).expect(403);
+  await write(auditor,route,announcement).expect(403);
+  const announceKey = randomUUID();
+  await write(maker,route,announcement,announceKey).expect(201);
+  await write(maker,route,announcement,announceKey).expect(201);
+  const { processOutboxBatch } = await import("../src/services/notificationOutbox.js");
+  await database.withTransaction(processOutboxBatch);
+  const feed = async actor => (await actor.get("/api/notifications").expect(200)).body.data;
+  const group = await feed(member);
+  assert.equal(group.filter(e => e.type==="CONTRIBUTION_POSTED").length,2);
+  assert.equal(group.filter(e => e.type==="EXPENSE_POSTED").length,2);
+  assert.equal(group.filter(e => e.type==="EXPENSE_REVERSED").length,1);
+  assert.equal(group.filter(e => e.type==="GROUP_ANNOUNCEMENT").length,1);
+  assert(!group.some(e => ["EXPENSE_PENDING","EXPENSE_REJECTED"].includes(e.type)));
+  assert(!JSON.stringify(group).includes("REF-1"));
+  const staff = await feed(checker);
+  assert.equal(staff.filter(e => e.type==="EXPENSE_PENDING").length,3);
+  assert.equal(staff.filter(e => e.type==="EXPENSE_REJECTED").length,1);
   console.log("Expense lifecycle, authorisation, retries, concurrent decisions, month locks and ledger checks passed");
 } finally {
   await pool?.end();

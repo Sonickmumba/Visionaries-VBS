@@ -141,6 +141,7 @@ describe("settings screens", () => {
     })).toEqual({
       emailEnabled: true,
       smsEnabled: false,
+      pushEnabled: false,
       declarationReminderDays: [28, 1, 3],
       payoutReminderDays: [4, 5],
       reason: "Reminder policy",
@@ -174,4 +175,11 @@ describe("settings screens", () => {
     expect(css).toContain(".settings-desktop-table");
     expect(css).toContain("@media (max-width: 767px)");
   });
+});
+
+it("supports disabling reminders without silently accepting invalid calendar days", () => {
+  expect(notificationPayload({ declarationReminderDays:"", payoutReminderDays:"28,29,28" }))
+    .toMatchObject({ declarationReminderDays: [], payoutReminderDays:[28,29] });
+  expect(() => notificationPayload({ payoutReminderDays:"4,34" })).toThrow();
+  expect(() => notificationPayload({ declarationReminderDays:"typo" })).toThrow();
 });

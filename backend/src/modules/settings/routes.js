@@ -378,6 +378,7 @@ settingsRouter.get("/notification-preferences", async (req, res, next) => {
 settingsRouter.patch("/notification-preferences", validate(z.object({
   emailEnabled: z.boolean(),
   smsEnabled: z.boolean(),
+  pushEnabled: z.boolean().optional(),
   declarationReminderDays: z.array(z.number().int()),
   payoutReminderDays: z.array(z.number().int()),
   reason: z.string().min(1),
@@ -387,6 +388,7 @@ settingsRouter.patch("/notification-preferences", validate(z.object({
     const updated = await withTransaction(async (client) => {
       const before = (await client.query("SELECT * FROM app_settings WHERE key = 'notification_preferences' FOR UPDATE")).rows[0];
       if (!before) throw badRequest("Notification preferences setting has not been initialized");
+      value.pushEnabled = req.body.pushEnabled ?? before.value.pushEnabled ?? false;
       const { rows } = await client.query(
         `UPDATE app_settings SET value = $1, updated_by = $2, updated_at = now()
          WHERE key = 'notification_preferences'

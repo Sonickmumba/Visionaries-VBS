@@ -1,7 +1,8 @@
+import { DeliveryPreferences } from "./DeliveryPreferences.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Bell, FileBarChart, RefreshCw } from "lucide-react";
 import { api } from "../api/client.js";
-import { Alert, Badge, Button, EmptyState, Skeleton } from "../components/ui/index.jsx";
+import { Alert, Badge, Button, EmptyState, Field, Modal, Skeleton, Textarea } from "../components/ui/index.jsx";
 import { useNotificationUnread } from "../contexts/NotificationUnreadContext.jsx";
 import { Page } from "../layouts/AppLayouts.jsx";
 import "../styles/notifications.css";
@@ -42,7 +43,7 @@ export function notificationsViewModel(events = []) {
     total: events.length,
     declarationCount: events.filter((event) => String(event.type || "").startsWith("DECLARATION")).length,
     loanCount: events.filter((event) => String(event.type || "").startsWith("LOAN")).length,
-    financialCount: events.filter((event) => /PENALTY|COMMON_INTEREST|MONTHLY_CLOSING/.test(String(event.type || ""))).length,
+    financialCount: events.filter((event) => /PENALTY|COMMON_INTEREST|MONTHLY_CLOSING|SAVINGS|CONTRIBUTION|EXPENSE|SHAREOUT|LEDGER/.test(String(event.type || ""))).length,
   };
 }
 
@@ -84,6 +85,47 @@ export function NotificationCard({ event, onOpenTarget, onMarkRead }) {
       </div>
     </article>
   );
+}
+
+function Announcement({ notificationsApi }) {
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [sent, setSent] = useState(false);
+
+  async function submit(event) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await notificationsApi("/notifications/announcements", { method: "POST", body: { title, message } });
+      setTitle("");
+      setMessage("");
+      setSent(true);
+      setOpen(false);
+    } catch (err) {
+      setError(err.message || "Could not queue the announcement.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    {sent && <span role="status">Announcement queued</span>}
+    <Button type="button" onClick={() => { setOpen(true); setSent(false); }}>New announcement</Button>
+    <Modal open={open} title="Group announcement" onClose={() => !busy && setOpen(false)}>
+      <form onSubmit={submit} className="grid gap-4">
+        <p>This message will appear in everyone's notification feed.</p>
+        {error && <Alert title="Announcement failed" tone="danger">{error}</Alert>}
+        <Field label="Title" value={title} onChange={setTitle} required maxLength={100} />
+        <Textarea label="Message" value={message} onChange={setMessage} required maxLength={1000} />
+        <Button type="submit" loading={busy} disabled={!title.trim() || !message.trim()}>Send to everyone</Button>
+      </form>
+    </Modal>
+  </>;
 }
 
 export function NotificationsPage({ notificationsApi = api, initialEvents = null, setPage, role = "ADMIN" }) {
@@ -140,7 +182,8 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
     if (filter === "unread") return !event.readAt;
     if (filter === "declarations") return event.type.startsWith("DECLARATION");
     if (filter === "loans") return event.type.startsWith("LOAN");
-    if (filter === "financial") return /PENALTY|COMMON_INTEREST|MONTHLY_CLOSING/.test(event.type);
+    if (filter === "reminders") return event.type.endsWith("_REMINDER");
+    if (filter === "financial") return /PENALTY|COMMON_INTEREST|MONTHLY_CLOSING|SAVINGS|CONTRIBUTION|EXPENSE|SHAREOUT|LEDGER/.test(event.type);
     return true;
   }), [events, filter, initialEvents]);
   const groupedEvents = useMemo(() => filteredEvents.reduce((groups, event) => {
@@ -186,6 +229,7 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
         className="notifications-page"
         actions={(
           <>
+            {role === "ADMIN" && <Announcement notificationsApi={notificationsApi} />}
             <Button type="button" icon={RefreshCw} onClick={refresh} loading={loading}>Refresh</Button>
             <Button type="button" variant="secondary" icon={FileBarChart} onClick={openReports}>Open Reports</Button>
           </>
@@ -201,15 +245,17 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
           <div>
             <span>Live Updates</span>
             <h2>Group Activity Feed</h2>
-            <p>Declarations, loans, penalties, common interest, and monthly closings in one transparent feed.</p>
+            <p>Declarations, loans, penalties, common interest, savings, expenses, reminders and share-outs in one transparent feed.</p>
           </div>
         </section>
+        <div className="mb-3"><DeliveryPreferences api={notificationsApi} /></div>
         <div className="notifications-filter-bar" role="group" aria-label="Filter notifications">
           {[
             ["all", initialEvents === null ? "All" : `All ${view.total}`],
             ["unread", `Unread ${unreadCount}`],
             ["declarations", initialEvents === null ? "Declarations" : `Declarations ${view.declarationCount}`],
             ["loans", initialEvents === null ? "Loans" : `Loans ${view.loanCount}`],
+            ["reminders", "Reminders"],
             ["financial", initialEvents === null ? "Financial" : `Financial ${view.financialCount}`],
           ].map(([id, label]) => (
             <button key={id} type="button" className={filter === id ? "active" : ""} aria-pressed={filter === id} onClick={() => id !== filter && navigate(id, [])}>{label}</button>

@@ -1,5 +1,5 @@
 import { decimal } from "../../services/precision.js";
-import { executeClosing, notifyClosing } from "../../services/executeClosing.js";
+import { executeClosing } from "../../services/executeClosing.js";
 import { drainClosings, enqueueClosing, readClosingJob } from "../../services/closingJobs.js";
 import { financialWrite } from "../../services/idempotencyService.js";
 import express from "express";
@@ -127,7 +127,6 @@ closingRouter.post("/run", validate(z.object({
       if (process.env.NODE_ENV !== "test") setImmediate(drainClosings);
       return;
     }
-    if (!res.getHeader("Idempotency-Replayed")) notifyClosing(req, result);
     res.status(201).json({ data: result });
   } catch (error) {
     next(error);

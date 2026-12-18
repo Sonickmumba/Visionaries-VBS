@@ -1,12 +1,18 @@
+import { randomUUID } from "node:crypto";
 import { env } from "../config/env.js";
 import { getRedisPublisherConnection, getRedisSubscriberConnection, redisEnabled } from "./redisService.js";
 
 const MAX_EVENTS = 200;
 const FANOUT_CHANNEL = "visionaries:notifications:fanout";
 const clients = new Map();
+const sessionsByUser = new Map();
+let heartbeat;
 let events = [];
 let nextId = 1;
-let subscriberStarted = false;
+const instanceId = randomUUID();
+let subscribed = false;
+let subscriber;
+let publisher;
 
 function toCamelEvent(row = {}) {
   return {
@@ -84,6 +90,14 @@ function declarationParts(metadata = {}) {
 }
 
 function targetFor(type) {
+  if (type === "GROUP_ANNOUNCEMENT") return null;
+  if (type === "DECLARATION_REMINDER") return { adminPage: "declarations", memberPage: "my-declaration" };
+  if (type === "LOAN_BALANCE_REMINDER") return { adminPage: "loans", memberPage: "my-loans" };
+  if (type === "PAYOUT_REMINDER") return { adminPage: "loans", memberPage: "my-loans" };
+  if (type === "SHAREOUT_POSTED") return { adminPage: "shareout", memberPage: "my-shareout" };
+  if (type === "SAVINGS_POSTED" || type === "CONTRIBUTION_POSTED") return { adminPage: "savings", memberPage: "my-savings" };
+  if (String(type).startsWith("EXPENSE_")) return { adminPage: "expenses", memberPage: "my-reports" };
+  if (type === "LEDGER_REVERSED") return { adminPage: "ledger", memberPage: "my-statement" };
   if (String(type).startsWith("DECLARATION")) {
     return { adminPage: "declarations", memberPage: "my-reports", report: "declarations" };
   }
@@ -110,6 +124,37 @@ function messageFor(input, context = {}) {
   const month = monthLabel(context);
   const metadata = input.metadata || {};
   switch (input.type) {
+    case "DECLARATION_REMINDER":
+      return { title: `${month} declaration reminder`, message: `The declaration window for ${context.cycle_name} ends on ${metadata.deadline}. Submit your declaration if you have not already done so.` };
+    case "PAYOUT_REMINDER":
+      return { title: `${month} payout reminder`, message: `The payout window for ${context.cycle_name} ends on ${metadata.deadline}. Check the status of your loan request.` };
+    case "LOAN_BALANCE_REMINDER":
+      return { title: `${month} loan balance reminder`, message: `As of ${metadata.day}, your posted balance was ${money(metadata.amount)}. No repayment was recorded for ${month}. Please review your loan statement.` };
+    case "SAVINGS_POSTED":
+      return { title: "Savings deposit posted", message: `${name} saved ${money(metadata.amount)} for ${month}.` };
+    case "CONTRIBUTION_POSTED":
+      return { title: "Contribution posted", message: `${name} paid ${money(metadata.amount)} toward the ${metadata.contributionType === "SOCIAL_FUND" ? "social fund" : "membership fee"}.` };
+    case "EXPENSE_PENDING":
+      return { title: "Expense awaiting approval", message: `${metadata.category} of ${money(metadata.amount)} for ${month} needs review.` };
+    case "EXPENSE_REJECTED":
+      return { title: "Expense rejected", message: `${metadata.category} of ${money(metadata.amount)} for ${month} was rejected.` };
+    case "EXPENSE_POSTED":
+      return { title: "Group expense approved", message: `${metadata.category} of ${money(metadata.amount)} was posted for ${month}.` };
+    case "LEDGER_REVERSED":
+    case "EXPENSE_REVERSED":
+      return { title: "Transaction reversed", message: `A ${money(metadata.amount)} ${metadata.transactionType.replaceAll("_"," ").toLowerCase()} transaction${input.cycleMemberId ? " for " + name : ""} was reversed.` };
+    case "SHAREOUT_POSTED":
+      return { title: "Share-out available", message: `The share-out for ${context.cycle_name} has been posted. Open the share-out statement to review it.` };
+    case "PENALTY_WAIVED":
+    case "PENALTY_REVERSED": {
+      const action = input.type === "PENALTY_WAIVED" ? "waived" : "reversed";
+      return { title: `Penalty ${action}`, message: `${name}'s ${money(metadata.amount)} penalty was ${action} for ${month}.` };
+    }
+    case "DECLARATION_UPDATED":
+    case "DECLARATION_CANCELLED": {
+      const action = input.type === "DECLARATION_UPDATED" ? "updated" : "cancelled";
+      return { title: `Declaration ${action}`, message: `${name}'s declaration for ${month} was ${action}.` };
+    }
     case "DECLARATION_DRAFT_SAVED":
       return {
         title: `${name} saved a declaration draft`,
@@ -171,7 +216,7 @@ function messageFor(input, context = {}) {
     case "PENALTY_PAYMENT_POSTED":
       return {
         title: `${name} penalty payment posted`,
-        message: `${name}'s penalty payment was posted for ${month}.`,
+        message: `${name}'s penalty payment${metadata.amount ? " of " + money(metadata.amount) : ""} was posted for ${month}.`,
       };
     case "PENALTY_CONVERTED_TO_LOAN":
       return {
@@ -193,25 +238,64 @@ function messageFor(input, context = {}) {
   }
 }
 
-async function contextFor(db, input = {}) {
-  const runQuery = typeof db === "function" ? db : db?.query;
-  if (!runQuery || (!input.cycleMemberId && !input.cycleMonthId && !input.cycleId)) return {};
-  const { rows } = await runQuery(
+async function contextsFor(query, inputs) {
+  const { rows } = await query(
     `SELECT m.first_name, m.last_name, m.member_code, cmn.month_number, c.name AS cycle_name
-     FROM (SELECT $1::uuid AS cycle_member_id, $2::uuid AS cycle_month_id, $3::uuid AS cycle_id) input
+     FROM unnest($1::uuid[], $2::uuid[], $3::uuid[]) WITH ORDINALITY
+       AS input(cycle_member_id, cycle_month_id, cycle_id, position)
      LEFT JOIN cycle_members cycle_member ON cycle_member.id = input.cycle_member_id
      LEFT JOIN members m ON m.id = cycle_member.member_id
      LEFT JOIN cycle_months cmn ON cmn.id = input.cycle_month_id
      LEFT JOIN cycles c ON c.id = COALESCE(cmn.cycle_id, cycle_member.cycle_id, input.cycle_id)
-     LIMIT 1`,
-    [input.cycleMemberId || null, input.cycleMonthId || null, input.cycleId || null]
+     ORDER BY input.position`,
+    [inputs.map(e => e.cycleMemberId), inputs.map(e => e.cycleMonthId), inputs.map(e => e.cycleId)]
   );
-  return rows[0] || {};
+  return rows;
 }
 
-function writeEvent(res, eventName, data) {
-  res.write(`event: ${eventName}\n`);
-  res.write(`data: ${JSON.stringify(data)}\n\n`);
+function frame(name, data) {
+  return `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+
+function removeClient(client) {
+  clearTimeout(client.pending);
+  clients.delete(client.id);
+  const sessions = sessionsByUser.get(client.user.id);
+  sessions?.delete(client);
+  if (!sessions?.size) sessionsByUser.delete(client.user.id);
+  if (!clients.size) {
+    clearInterval(heartbeat);
+    heartbeat = null;
+  }
+}
+
+function send(client, message) {
+  try {
+    if (client.res.write(message) !== false) return;
+  } catch { /* disconnected */ }
+  // Bound buffered data. EventSource reconnects and reconciles the database snapshot.
+  removeClient(client);
+  client.res.destroy?.();
+}
+
+// The browser fetches its own authorised snapshot. Collapse a burst into one
+// small invalidation per tab while preserving full events for legacy clients.
+function notify(client, message) {
+  if (!client.signals) return send(client, message);
+  if (client.pending) return;
+  client.pending = setTimeout(() => {
+    client.pending = null;
+    send(client, frame("read-sync", {}));
+  }, 100).unref();
+}
+
+function streamStatus() {
+  return { degraded: env.notificationsRedisFanoutEnabled && !fanoutReady() };
+}
+
+function heartbeatAll() {
+  const message = frame("heartbeat", { ...streamStatus(), at: new Date().toISOString() });
+  for (const client of clients.values()) send(client, message);
 }
 
 function audienceMatches(event, user = {}) {
@@ -220,73 +304,72 @@ function audienceMatches(event, user = {}) {
   return !event.audience || event.audience === "ALL" || event.audience === user.role;
 }
 
-async function persistNotification(db, event) {
-  const runQuery = typeof db === "function" ? db : db?.query;
-  if (!runQuery) return event;
-  const { rows } = await runQuery(
+async function persistNotifications(query, batch) {
+  const params = [];
+  const recipients = new Map();
+  const values = batch.map(({ event, deliveryId }) => {
+    const ids = [...new Set(event.recipientUserIds.filter(Boolean))];
+    if (event.recipientUserIds.length && !ids.length) throw new Error("Missing direct recipients");
+    recipients.set(deliveryId, ids);
+    const fields = [
+      event.type, event.title, event.message, event.audience, event.severity,
+      event.cycleId, event.cycleMonthId, event.cycleMemberId, event.sourceTable, event.sourceId,
+      event.actionUrl, event.actionTarget, event.metadata, ids.length ? "USERS" : "AUDIENCE", event.expiresAt,
+    ];
+    const placeholders = fields.map(value => "$" + params.push(value));
+    placeholders.push("COALESCE($" + params.push(deliveryId) + "::uuid,gen_random_uuid())");
+    return "(" + placeholders.join(",") + ")";
+  });
+  const { rows } = await query(
     `INSERT INTO notifications
       (type, title, message, audience, severity, cycle_id, cycle_month_id, cycle_member_id,
-       source_table, source_id, action_url, action_target, metadata, recipient_mode, expires_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-     RETURNING *`,
-    [
-      event.type,
-      event.title,
-      event.message,
-      event.audience,
-      event.severity,
-      event.cycleId,
-      event.cycleMonthId,
-      event.cycleMemberId,
-      event.sourceTable,
-      event.sourceId,
-      event.actionUrl,
-      event.actionTarget ? JSON.stringify(event.actionTarget) : null,
-      JSON.stringify(event.metadata || {}),
-      event.recipientUserIds?.length ? "USERS" : "AUDIENCE",
-      event.expiresAt || null,
-    ]
+       source_table, source_id, action_url, action_target, metadata, recipient_mode, expires_at, id)
+     VALUES ${values.join(",")}
+     ON CONFLICT (id) DO NOTHING RETURNING *`, params
   );
-  const saved = rows[0]?.id ? toCamelEvent(rows[0]) : event;
-  const recipientUserIds = Array.from(new Set((event.recipientUserIds || []).filter(Boolean)));
-  if (saved.id && recipientUserIds.length) {
-    await runQuery(
+  // RETURNING order is not guaranteed. Always associate private recipients by ID.
+  const pairs = [];
+  const saved = rows.map(row => {
+    const ids = recipients.get(row.id) || recipients.get(undefined);
+    if (!ids) throw new Error("Unexpected notification ID");
+    const event = row.id ? toCamelEvent(row) : batch[0].event;
+    for (const id of ids) pairs.push([event.id, id]);
+    return ids.length ? { ...event, recipientUserIds: ids } : event;
+  });
+  if (pairs.length) {
+    await query(
       `INSERT INTO notification_recipients (notification_id, user_id)
-       SELECT $1, unnest($2::uuid[])
+       SELECT * FROM unnest($1::uuid[], $2::uuid[])
        ON CONFLICT (notification_id, user_id) DO NOTHING`,
-      [saved.id, recipientUserIds]
+      [pairs.map(pair => pair[0]), pairs.map(pair => pair[1])]
     );
   }
-  return recipientUserIds.length ? { ...saved, recipientUserIds } : saved;
+  return saved;
 }
 
 function broadcastNotification(event) {
-  for (const [clientId, client] of clients.entries()) {
-    try {
-      if (!audienceMatches(event, client.user)) continue;
-      if (event.readSync) writeEvent(client.res, "read-sync", {});
-      else writeEvent(client.res, "notification", event);
-    } catch {
-      clients.delete(clientId);
+  if (!clients.size) return;
+  const message = event.readSync ? frame("read-sync", {}) : frame("notification", event);
+  if (event.recipientUserIds?.length) {
+    for (const id of new Set(event.recipientUserIds)) {
+      for (const client of sessionsByUser.get(id) || []) notify(client, message);
     }
+    return;
+  }
+  for (const client of clients.values()) {
+    if (audienceMatches(event, client.user)) notify(client, message);
   }
 }
 
 async function publishFanout(event) {
-  if (env.nodeEnv === "test" || !env.notificationsRedisFanoutEnabled || !redisEnabled()) {
-    broadcastNotification(event);
-    return;
-  }
-  const publisher = getRedisPublisherConnection();
+  // Always notify this process, even if its subscriber is reconnecting.
+  broadcastNotification(event);
+  if (publisher?.status !== "ready") return;
   try {
-    await publisher.connect().catch((error) => {
-      if (error.message?.includes("already connecting") || error.message?.includes("already connected")) return;
-      throw error;
-    });
-    await publisher.publish(FANOUT_CHANNEL, JSON.stringify(event));
+    await publisher.publish(FANOUT_CHANNEL, JSON.stringify({ ...event, sender: instanceId }));
   } catch (error) {
-    console.warn(`Redis notification fanout failed: ${error.message}`);
-    broadcastNotification(event);
+    if (subscribed) console.warn("Redis notification fanout failed", error.code || error.name);
+    subscribed = false;
   }
 }
 
@@ -297,49 +380,45 @@ export function publishNotification(input) {
   return event;
 }
 
+// Only call after the notification and its recipients have committed.
+export async function announceNotification(event) {
+  events = [event, ...events.filter((item) => item.id !== event.id)].slice(0, MAX_EVENTS);
+  await publishFanout(event);
+  return event;
+}
+
 export async function publishPersistentNotification(db, input) {
-  const fallback = normalizeEvent(input);
-  try {
-    const event = await persistNotification(db, fallback);
-    events = [event, ...events.filter((item) => item.id !== event.id)].slice(0, MAX_EVENTS);
-    await publishFanout(event);
-    return event;
-  } catch {
-    return publishNotification(fallback);
-  }
+  const query = typeof db === "function" ? db : db.query.bind(db);
+  const [event] = await persistNotifications(query, [{ event: normalizeEvent(input) }]);
+  return announceNotification(event);
+}
+
+function formatActivity(input, context = {}) {
+  const copy = {
+    ...input,
+    actionTarget: input.actionTarget || targetFor(input.type),
+    metadata: {
+      ...(input.metadata || {}),
+      memberName: memberLabel(context),
+      memberCode: context.member_code || null,
+      monthNumber: context.month_number || null,
+      cycleName: context.cycle_name || null,
+    },
+  };
+  return normalizeEvent({ ...copy, ...messageFor(copy, context) });
+}
+
+export async function storeActivities(query, rows) {
+  const contexts = await contextsFor(query, rows.map(row => row.payload));
+  return persistNotifications(query, rows.map(({ id, payload }, i) => ({
+    deliveryId: id, event: formatActivity(payload, contexts[i]),
+  })));
 }
 
 export async function publishActivityNotification(db, input) {
-  try {
-    const context = await contextFor(db, input);
-    const copy = {
-      ...input,
-      actionTarget: input.actionTarget || targetFor(input.type),
-      metadata: {
-        ...(input.metadata || {}),
-        memberName: memberLabel(context),
-        memberCode: context.member_code || null,
-        monthNumber: context.month_number || null,
-        cycleName: context.cycle_name || null,
-      },
-    };
-    const text = messageFor(copy, context);
-    return publishPersistentNotification(db, { ...copy, ...text });
-  } catch {
-    return publishPersistentNotification(db, { ...input, actionTarget: input.actionTarget || targetFor(input.type) });
-  }
-}
-
-export function queueActivityNotification(db, input) {
-  if (env.nodeEnv !== "test" && env.notificationsQueueEnabled && redisEnabled()) {
-    import("./notificationQueueService.js")
-      .then(({ addNotificationJob }) => addNotificationJob(input))
-      .catch(() => {
-        setTimeout(() => publishActivityNotification(db, input).catch(() => null), 0);
-      });
-    return;
-  }
-  setTimeout(() => publishActivityNotification(db, input).catch(() => null), 0);
+  const query = typeof db === "function" ? db : db.query.bind(db);
+  const [event] = await storeActivities(query, [{ payload: input }]);
+  return announceNotification(event);
 }
 
 export function recentNotifications({ limit = 50 } = {}) {
@@ -360,7 +439,8 @@ const filters = {
   unread: "r.read_at IS NULL",
   declarations: "n.type LIKE 'DECLARATION%'",
   loans: "n.type LIKE 'LOAN%'",
-  financial: "n.type ~ 'PENALTY|COMMON_INTEREST|MONTHLY_CLOSING'",
+  financial: "n.type ~ 'PENALTY|COMMON_INTEREST|MONTHLY_CLOSING|SAVINGS|CONTRIBUTION|EXPENSE|SHAREOUT|LEDGER'",
+  reminders: "n.type ~ '_REMINDER$'",
 };
 
 export async function listNotifications(db, { user, limit = 50, cursor, filter = "all", includeCount = true } = {}) {
@@ -421,44 +501,80 @@ export async function markNotificationsRead(db, { user, notificationIds = [], al
 export async function archiveExpiredNotifications(db, { retentionDays = env.notificationRetentionDays, reason = "Retention policy" } = {}) {
   const runQuery = typeof db === "function" ? db : db?.query;
   if (!runQuery) return { archived: 0 };
-  const { rowCount } = await runQuery(
-    `UPDATE notifications
-     SET archived_at = now(), archived_reason = $2
-     WHERE archived_at IS NULL
-       AND (
-         (expires_at IS NOT NULL AND expires_at <= now())
-         OR created_at < now() - ($1::int * interval '1 day')
-       )`,
-    [retentionDays, reason]
-  );
-  return { archived: rowCount || 0 };
+  let archived = 0;
+  for (;;) {
+    const { rowCount } = await runQuery(
+      `WITH expired AS (
+         SELECT id FROM notifications
+         WHERE archived_at IS NULL AND (
+           (expires_at IS NOT NULL AND expires_at <= now())
+           OR created_at < now() - ($1::int * interval '1 day')
+         )
+         ORDER BY created_at, id LIMIT 500 FOR UPDATE SKIP LOCKED
+       )
+       UPDATE notifications SET archived_at = now(), archived_reason = $2
+       FROM expired WHERE notifications.id = expired.id`,
+      [retentionDays, reason]
+    );
+    archived += rowCount || 0;
+    if (rowCount !== 500) return { archived };
+  }
+}
+
+function receiveFanout(channel, payload) {
+  if (channel !== FANOUT_CHANNEL) return;
+  try {
+    const { sender, ...event } = JSON.parse(payload);
+    if (sender === instanceId) return;
+    if (!event.readSync) {
+      if (!event.id || events.some(item => item.id === event.id)) return;
+      events = [event, ...events].slice(0, MAX_EVENTS);
+    }
+    broadcastNotification(event);
+  } catch {
+    // Ignore malformed pub/sub messages.
+  }
+}
+
+export function fanoutReady() {
+  return redisEnabled() && subscribed && subscriber?.status === "ready" && publisher?.status === "ready";
 }
 
 export async function startNotificationFanoutSubscriber() {
-  if (env.nodeEnv === "test" || subscriberStarted || !env.notificationsRedisFanoutEnabled || !redisEnabled()) return null;
-  const subscriber = getRedisSubscriberConnection();
-  try {
-    await subscriber.connect().catch((error) => {
-      if (error.message?.includes("already connecting") || error.message?.includes("already connected")) return;
-      throw error;
-    });
-    await subscriber.subscribe(FANOUT_CHANNEL);
-    subscriber.on("message", (channel, payload) => {
-      if (channel !== FANOUT_CHANNEL) return;
-      try {
-        const event = JSON.parse(payload);
-        if (!event.readSync) events = [event, ...events.filter((item) => item.id !== event.id)].slice(0, MAX_EVENTS);
-        broadcastNotification(event);
-      } catch {
-        // Ignore malformed pub/sub messages.
-      }
-    });
-    subscriberStarted = true;
-    return subscriber;
-  } catch (error) {
-    console.warn(`Redis notification subscriber unavailable: ${error.message}`);
-    return null;
+  if (!env.notificationsRedisFanoutEnabled || !redisEnabled()) return;
+  if (!subscriber) {
+    subscriber = getRedisSubscriberConnection();
+    publisher = getRedisPublisherConnection();
+    subscriber.on("message", receiveFanout);
+    subscriber.on("close", () => { subscribed = false; });
+    publisher.on("close", () => { subscribed = false; });
   }
+  for (const client of [subscriber, publisher]) {
+    if (client.status === "wait" || client.status === "end") await client.connect();
+    if (client.status !== "ready") return;
+  }
+  if (subscribed) {
+    // A silent network failure may leave a socket looking connected.
+    try {
+      await Promise.all([subscriber.ping(), publisher.ping()]);
+    } catch (error) {
+      subscribed = false;
+      subscriber.disconnect(true);
+      publisher.disconnect(true);
+      throw error;
+    }
+  } else {
+    await subscriber.subscribe(FANOUT_CHANNEL);
+    subscribed = true;
+    // Redis Pub/Sub has no replay. Tell clients to reconcile with PostgreSQL.
+    await publishFanout({ readSync: true, audience: "ALL" });
+  }
+}
+
+export function resetNotificationFanout() {
+  subscriber?.off("message", receiveFanout);
+  subscriber = publisher = undefined;
+  subscribed = false;
 }
 
 export async function streamNotifications(req, res, db) {
@@ -468,30 +584,26 @@ export async function streamNotifications(req, res, db) {
   res.setHeader("Connection", "keep-alive");
   res.flushHeaders?.();
 
-  clients.set(clientId, { res, user: req.user });
-  writeEvent(res, "ready", { clientId, connectedAt: new Date().toISOString() });
-  const heartbeat = setInterval(() => {
-    if (!clients.has(clientId)) return;
-    writeEvent(res, "heartbeat", { at: new Date().toISOString() });
-  }, 25000);
-
-  req.on("close", () => {
-    clearInterval(heartbeat);
-    clients.delete(clientId);
-  });
+  const client = { id: clientId, user: req.user, res, signals: req.query?.signals === "1" };
+  clients.set(clientId, client);
+  if (!sessionsByUser.has(req.user.id)) sessionsByUser.set(req.user.id, new Set());
+  sessionsByUser.get(req.user.id).add(client);
+  if (!heartbeat) heartbeat = setInterval(heartbeatAll, 25000).unref();
+  req.once("close", () => removeClient(client));
+  send(client, frame("ready", { clientId, ...streamStatus(), connectedAt: new Date().toISOString() }));
   // The paginated UI fetches its own snapshot on connection and reconnection.
-  if (req.query?.replay === "0") return;
+  if (client.signals || req.query?.replay === "0") return;
   const { data } = await listNotifications(db, { user: req.user, limit: 25, includeCount: false }).catch(() => ({
     data: recentNotifications({ limit: 25 }).filter((event) => audienceMatches(event, req.user)),
   }));
   for (const event of data.reverse()) {
     if (!clients.has(clientId)) return;
-    writeEvent(res, "notification", event);
+    send(client, frame("notification", event));
   }
 }
 
 export function clearNotificationsForTests() {
   events = [];
   nextId = 1;
-  clients.clear();
+  for (const client of clients.values()) removeClient(client);
 }

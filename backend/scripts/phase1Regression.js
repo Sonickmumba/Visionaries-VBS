@@ -165,6 +165,9 @@ try {
   assert.equal((await agent.get("/api/monthly-closing/jobs/" + invalid.body.jobId)).body.status,"FAILED");
   const { processOutboxBatch } = await import("../src/services/notificationOutbox.js");
   const before = (await query("SELECT id, payload FROM notification_outbox")).rows;
+  for (const type of ["SAVINGS_POSTED","LEDGER_REVERSED","DECLARATION_UPDATED"]) {
+    assert.equal(before.filter(row => row.payload.type === type).length,1);
+  }
   assert.equal(before.filter(row => row.payload.type === "MONTHLY_CLOSING_COMPLETED").length,2);
   assert.equal(before.filter(row => row.payload.type === "LOAN_REPAYMENT_POSTED").length,3);
   assert.equal(before.filter(row => row.payload.type === "LOAN_DISBURSED").length,1);

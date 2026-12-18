@@ -243,6 +243,7 @@ penaltiesRouter.post("/:id/pay", requireRole("ADMIN"), validate(z.object({
           actionUrl: "reports:penalties",
           metadata: {
             amountPaid: activity.amount_paid,
+            amount: req.body.amount,
             status: activity.status,
           },
         });
@@ -394,6 +395,11 @@ penaltiesRouter.post("/:id/waive", requireRole("ADMIN"), validate(z.object({ rea
           reason: req.body.reason,
           req,
         });
+        await enqueueActivity(client, {
+          type: "PENALTY_WAIVED", cycleId: penalty.cycle_id, cycleMonthId: penalty.cycle_month_id,
+          cycleMemberId: penalty.cycle_member_id, sourceTable: "penalties", sourceId: penalty.id,
+          metadata: { amount: outstanding },
+        });
         return { status: 200, body: { data: rows[0] } };
       });
       return idem;
@@ -434,6 +440,11 @@ penaltiesRouter.post("/:id/reverse", requireRole("ADMIN"), validate(z.object({ r
           afterData: { ...rows[0], reversalLedgerTransactionId: reversal.reversal.id },
           reason: req.body.reason,
           req,
+        });
+        await enqueueActivity(client, {
+          type: "PENALTY_REVERSED", cycleId: penalty.cycle_id, cycleMonthId: penalty.cycle_month_id,
+          cycleMemberId: penalty.cycle_member_id, sourceTable: "penalties", sourceId: penalty.id,
+          metadata: { amount: penalty.amount_assessed },
         });
         return { status: 200, body: { data: rows[0] } };
       });

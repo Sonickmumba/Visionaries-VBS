@@ -143,12 +143,32 @@ export function roundingPayload(form) {
   };
 }
 
+function parseDays(value) {
+  const days = String(value || "").split(",").map(day => day.trim()).filter(Boolean);
+  if (days.some(day => !/^\d{1,2}$/.test(day) || Number(day) < 1 || Number(day) > 31)) {
+    throw new Error("Enter comma-separated calendar days from 1 to 31.");
+  }
+  return [...new Set(days.map(Number))];
+}
+
+function ReminderWindow({ cycle, kind, days }) {
+  const start = cycle?.[kind + "_start_day"];
+  const end = cycle?.[kind + "_end_day"];
+  if (!start || !end) return null;
+  const entries = days.split(",").map(Number).filter(Boolean);
+  const matches = entries.some(day => start <= end ? day >= start && day <= end : day >= start || day <= end);
+  return <p className="text-sm">
+    Selected cycle window runs from day {start} to day {end}.
+    {!entries.length ? " Reminders disabled." : !matches && <strong role="alert"> No selected day falls within this window.</strong>}
+  </p>;
+}
+
 export function notificationPayload(form) {
   return {
     emailEnabled: Boolean(form.emailEnabled),
     smsEnabled: Boolean(form.smsEnabled),
-    declarationReminderDays: String(form.declarationReminderDays || "").split(",").map((item) => Number(item.trim())).filter((item) => Number.isFinite(item)),
-    payoutReminderDays: String(form.payoutReminderDays || "").split(",").map((item) => Number(item.trim())).filter((item) => Number.isFinite(item)),
+    declarationReminderDays: parseDays(form.declarationReminderDays),
+    payoutReminderDays: parseDays(form.payoutReminderDays),
     reason: String(form.reason || "").trim(),
   };
 }
@@ -696,8 +716,11 @@ export function SettingsPage({
                 <div className="panel-head mb-3 flex flex-wrap items-center justify-between gap-3"><h2 className="m-0 text-lg font-extrabold text-charcoal">Notification Preferences</h2><Button type="submit" icon={Save} loading={busy === "notifications"}>Save</Button></div>
                 <label className="settings-check"><input type="checkbox" checked={notificationForm.emailEnabled} onChange={(event) => setNotificationForm((current) => ({ ...current, emailEnabled: event.target.checked }))} /> Email enabled</label>
                 <label className="settings-check"><input type="checkbox" checked={notificationForm.smsEnabled} onChange={(event) => setNotificationForm((current) => ({ ...current, smsEnabled: event.target.checked }))} /> SMS enabled</label>
+                <p className="text-sm">In-app reminders run from 08:00 Lusaka time on the listed calendar days within each active window. Leave a list blank to disable it. Declaration days also trigger personal reminders for outstanding loans without a recorded repayment.</p>
                 <Field label="Declaration reminder days" value={notificationForm.declarationReminderDays} onChange={(value) => setNotificationForm((current) => ({ ...current, declarationReminderDays: value }))} />
+                <ReminderWindow cycle={selectedCycle} kind="declaration" days={notificationForm.declarationReminderDays} />
                 <Field label="Payout reminder days" value={notificationForm.payoutReminderDays} onChange={(value) => setNotificationForm((current) => ({ ...current, payoutReminderDays: value }))} />
+                <ReminderWindow cycle={selectedCycle} kind="payout" days={notificationForm.payoutReminderDays} />
                 <Textarea label="Reason" value={notificationForm.reason} onChange={(value) => setNotificationForm((current) => ({ ...current, reason: value }))} rows={2} required />
               </form>
 

@@ -708,6 +708,10 @@ declarationsRouter.patch("/:id", requireRole("ADMIN"), validate(declarationField
         reason: "Declaration inputs edited",
         req,
       });
+      await enqueueActivity(client, {
+        type: "DECLARATION_UPDATED", cycleId: before.cycle_id, cycleMonthId: before.cycle_month_id,
+        cycleMemberId: before.cycle_member_id, sourceTable: "declarations", sourceId: before.id,
+      });
       return rows[0];
     });
     res.json({ data: updated });
@@ -734,6 +738,10 @@ declarationsRouter.post("/:id/cancel", requireRole("ADMIN"), requireUnlockedMont
         afterData: rows[0],
         reason: req.body?.reason || "Declaration cancelled",
         req,
+      });
+      await enqueueActivity(client, {
+        type: "DECLARATION_CANCELLED", cycleId: before.cycle_id, cycleMonthId: before.cycle_month_id,
+        cycleMemberId: before.cycle_member_id, sourceTable: "declarations", sourceId: before.id,
       });
       return rows[0];
     });

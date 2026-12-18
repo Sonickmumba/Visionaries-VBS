@@ -1,3 +1,6 @@
+import { financialWrite } from "../../services/idempotencyService.js";
+import { enqueueActivity } from "../../services/notificationOutbox.js";
+import { audit } from "../../services/auditService.js";
 import express from "express";
 import { z } from "zod";
 import { query } from "../../db/pool.js";
@@ -11,12 +14,29 @@ notificationsRouter.use(requireAuth);
 const inboxSchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).optional(),
   cursor: z.string().uuid().optional(),
-  filter: z.enum(["all", "unread", "declarations", "loans", "financial"]).optional(),
+  filter: z.enum(["all", "unread", "declarations", "loans", "financial", "reminders"]).optional(),
   includeCount: z.enum(["0", "1"]).optional().transform(value => value !== "0"),
 });
 
 const readReceiptSchema = z.object({
   notificationIds: z.array(z.string().uuid()).min(1).max(100),
+});
+
+notificationsRouter.post("/announcements", requireRole("ADMIN"), validate(z.object({
+  title: z.string().trim().min(1).max(100),
+  message: z.string().trim().min(1).max(1000),
+}).strict()), async (req, res, next) => {
+  try {
+    const data = await financialWrite(req, res, async client => {
+      await enqueueActivity(client, { type: "GROUP_ANNOUNCEMENT", audience: "ALL", ...req.body });
+      await audit(client, { actorUserId: req.user.id, action: "CREATE", entityTable: "notifications",
+        afterData: req.body, reason: "Group announcement", req });
+      return { queued: true };
+    });
+    res.status(201).json({ data });
+  } catch (error) {
+    next(error);
+  }
 });
 
 notificationsRouter.get("/", async (req, res, next) => {

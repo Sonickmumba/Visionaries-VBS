@@ -1,3 +1,4 @@
+import { enqueueActivity } from "../../services/notificationOutbox.js";
 import express from "express";
 import { z } from "zod";
 import { env } from "../../config/env.js";
@@ -43,6 +44,13 @@ function write(schema, work) {
 async function record(client, req, action, after, before = null, table = "expenses") {
   await audit(client, { req, actorUserId: req.user.id, entityTable: table, entityId: after.id,
     action, beforeData: before, afterData: after, reason: req.body.reason ?? null });
+  if (table === "expenses" && after.status !== "DRAFT") {
+    await enqueueActivity(client, {
+      type: "EXPENSE_" + after.status, audience: after.status === "POSTED" ? "ALL" : "ADMIN",
+      cycleId: after.cycle_id, cycleMonthId: after.cycle_month_id, sourceTable: table, sourceId: after.id,
+      metadata: { category: after.category_name, amount: after.amount },
+    });
+  }
   return after;
 }
 

@@ -91,6 +91,8 @@ describe("notifications", () => {
     expect(html).toContain("Mark all read");
     expect(html).toContain('aria-label="Filter notifications"');
     expect(html).toContain("All 3");
+    expect(html).toContain("New announcement");
+    expect(html).toContain("Reminders");
     expect(html).toContain("Declarations 1");
     expect(html).toContain("Loans 1");
     expect(html).toContain("Financial 1");
@@ -101,6 +103,7 @@ describe("notifications", () => {
     const html = renderToStaticMarkup(<NotificationsPage initialEvents={events} setPage={() => {}} role="MEMBER" />);
 
     expect(html).toContain("member-notifications-shell");
+    expect(html).not.toContain("New announcement");
     expect(html).toContain("Reports");
     expect(html).not.toContain("Alerts");
     expect(html).not.toContain("Primary mobile navigation");

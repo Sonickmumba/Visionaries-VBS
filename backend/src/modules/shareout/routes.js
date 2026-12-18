@@ -1,3 +1,4 @@
+import { enqueueActivity } from "../../services/notificationOutbox.js";
 import { financialWrite } from "../../services/idempotencyService.js";
 import express from "express";
 import { z } from "zod";
@@ -104,13 +105,20 @@ shareoutRouter.post("/post", requireRole("ADMIN"), validate(z.object({
   notes: z.string().optional().nullable(),
 })), async (req, res, next) => {
   try {
-    const result = await financialWrite(req, res, async (client) => postShareout(client, {
-      cycleId: req.body.cycleId,
-      postedBy: req.user.id,
-      notes: req.body.notes || null,
-      req,
-      auditFn: audit,
-    }));
+    const result = await financialWrite(req, res, async (client) => {
+      const posted = await postShareout(client, {
+        cycleId: req.body.cycleId,
+        postedBy: req.user.id,
+        notes: req.body.notes || null,
+        req,
+        auditFn: audit,
+      });
+      await enqueueActivity(client, {
+        type: "SHAREOUT_POSTED", cycleId: req.body.cycleId, sourceTable: "cycle_shareouts",
+        sourceId: posted.shareout.id,
+      });
+      return posted;
+    });
     res.json({ data: result });
   } catch (error) {
     next(error);

@@ -175,3 +175,10 @@ describe("settings screens", () => {
     expect(css).toContain("@media (max-width: 767px)");
   });
 });
+
+it("supports disabling reminders without silently accepting invalid calendar days", () => {
+  expect(notificationPayload({ declarationReminderDays:"", payoutReminderDays:"28,29,28" }))
+    .toMatchObject({ declarationReminderDays: [], payoutReminderDays:[28,29] });
+  expect(() => notificationPayload({ payoutReminderDays:"4,34" })).toThrow();
+  expect(() => notificationPayload({ declarationReminderDays:"typo" })).toThrow();
+});

@@ -90,6 +90,14 @@ function declarationParts(metadata = {}) {
 }
 
 function targetFor(type) {
+  if (type === "GROUP_ANNOUNCEMENT") return null;
+  if (type === "DECLARATION_REMINDER") return { adminPage: "declarations", memberPage: "my-declaration" };
+  if (type === "LOAN_BALANCE_REMINDER") return { adminPage: "loans", memberPage: "my-loans" };
+  if (type === "PAYOUT_REMINDER") return { adminPage: "loans", memberPage: "my-loans" };
+  if (type === "SHAREOUT_POSTED") return { adminPage: "shareout", memberPage: "my-shareout" };
+  if (type === "SAVINGS_POSTED" || type === "CONTRIBUTION_POSTED") return { adminPage: "savings", memberPage: "my-savings" };
+  if (String(type).startsWith("EXPENSE_")) return { adminPage: "expenses", memberPage: "my-reports" };
+  if (type === "LEDGER_REVERSED") return { adminPage: "ledger", memberPage: "my-statement" };
   if (String(type).startsWith("DECLARATION")) {
     return { adminPage: "declarations", memberPage: "my-reports", report: "declarations" };
   }
@@ -116,6 +124,37 @@ function messageFor(input, context = {}) {
   const month = monthLabel(context);
   const metadata = input.metadata || {};
   switch (input.type) {
+    case "DECLARATION_REMINDER":
+      return { title: `${month} declaration reminder`, message: `The declaration window for ${context.cycle_name} ends on ${metadata.deadline}. Submit your declaration if you have not already done so.` };
+    case "PAYOUT_REMINDER":
+      return { title: `${month} payout reminder`, message: `The payout window for ${context.cycle_name} ends on ${metadata.deadline}. Check the status of your loan request.` };
+    case "LOAN_BALANCE_REMINDER":
+      return { title: `${month} loan balance reminder`, message: `As of ${metadata.day}, your posted balance was ${money(metadata.amount)}. No repayment was recorded for ${month}. Please review your loan statement.` };
+    case "SAVINGS_POSTED":
+      return { title: "Savings deposit posted", message: `${name} saved ${money(metadata.amount)} for ${month}.` };
+    case "CONTRIBUTION_POSTED":
+      return { title: "Contribution posted", message: `${name} paid ${money(metadata.amount)} toward the ${metadata.contributionType === "SOCIAL_FUND" ? "social fund" : "membership fee"}.` };
+    case "EXPENSE_PENDING":
+      return { title: "Expense awaiting approval", message: `${metadata.category} of ${money(metadata.amount)} for ${month} needs review.` };
+    case "EXPENSE_REJECTED":
+      return { title: "Expense rejected", message: `${metadata.category} of ${money(metadata.amount)} for ${month} was rejected.` };
+    case "EXPENSE_POSTED":
+      return { title: "Group expense approved", message: `${metadata.category} of ${money(metadata.amount)} was posted for ${month}.` };
+    case "LEDGER_REVERSED":
+    case "EXPENSE_REVERSED":
+      return { title: "Transaction reversed", message: `A ${money(metadata.amount)} ${metadata.transactionType.replaceAll("_"," ").toLowerCase()} transaction${input.cycleMemberId ? " for " + name : ""} was reversed.` };
+    case "SHAREOUT_POSTED":
+      return { title: "Share-out available", message: `The share-out for ${context.cycle_name} has been posted. Open the share-out statement to review it.` };
+    case "PENALTY_WAIVED":
+    case "PENALTY_REVERSED": {
+      const action = input.type === "PENALTY_WAIVED" ? "waived" : "reversed";
+      return { title: `Penalty ${action}`, message: `${name}'s ${money(metadata.amount)} penalty was ${action} for ${month}.` };
+    }
+    case "DECLARATION_UPDATED":
+    case "DECLARATION_CANCELLED": {
+      const action = input.type === "DECLARATION_UPDATED" ? "updated" : "cancelled";
+      return { title: `Declaration ${action}`, message: `${name}'s declaration for ${month} was ${action}.` };
+    }
     case "DECLARATION_DRAFT_SAVED":
       return {
         title: `${name} saved a declaration draft`,
@@ -177,7 +216,7 @@ function messageFor(input, context = {}) {
     case "PENALTY_PAYMENT_POSTED":
       return {
         title: `${name} penalty payment posted`,
-        message: `${name}'s penalty payment was posted for ${month}.`,
+        message: `${name}'s penalty payment${metadata.amount ? " of " + money(metadata.amount) : ""} was posted for ${month}.`,
       };
     case "PENALTY_CONVERTED_TO_LOAN":
       return {
@@ -400,7 +439,8 @@ const filters = {
   unread: "r.read_at IS NULL",
   declarations: "n.type LIKE 'DECLARATION%'",
   loans: "n.type LIKE 'LOAN%'",
-  financial: "n.type ~ 'PENALTY|COMMON_INTEREST|MONTHLY_CLOSING'",
+  financial: "n.type ~ 'PENALTY|COMMON_INTEREST|MONTHLY_CLOSING|SAVINGS|CONTRIBUTION|EXPENSE|SHAREOUT|LEDGER'",
+  reminders: "n.type ~ '_REMINDER$'",
 };
 
 export async function listNotifications(db, { user, limit = 50, cursor, filter = "all", includeCount = true } = {}) {

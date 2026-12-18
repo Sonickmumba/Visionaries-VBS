@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { describe, expect, it, beforeEach } from "vitest";
 import {
   archiveExpiredNotifications,
@@ -8,6 +9,7 @@ import {
   publishActivityNotification,
   publishNotification,
   recentNotifications,
+  streamNotifications,
 } from "../src/services/notificationService.js";
 
 describe("notification service", () => {
@@ -145,7 +147,7 @@ describe("notification service", () => {
       limit: 10,
     });
     const marked = await markNotificationsRead(db, {
-      userId: "00000000-0000-0000-0000-000000000001",
+      user: { id: "00000000-0000-0000-0000-000000000001", role: "MEMBER" },
       notificationIds: ["11111111-1111-4111-8111-111111111111"],
     });
 
@@ -153,6 +155,24 @@ describe("notification service", () => {
     expect(listed.data[0]).toMatchObject({ id: "11111111-1111-4111-8111-111111111111", readAt: null });
     expect(marked.read).toBe(1);
     expect(calls.at(-1).sql).toContain("notification_read_receipts");
+  });
+
+  it("syncs read changes only to sessions of the same user without replaying feed items", async () => {
+    const sessions = ["first", "first", "other"].map(id => ({
+      req: Object.assign(new EventEmitter(), { user: { id, role: "MEMBER" }, query: { replay: "0" } }),
+      writes: [],
+    }));
+    try {
+      for (const { req, writes } of sessions) {
+        await streamNotifications(req, { setHeader() {}, write: line => writes.push(line) });
+      }
+      await markNotificationsRead(async () => ({ rowCount: 1 }), { user: sessions[0].req.user, all: true });
+      expect(sessions.map(({ writes }) => writes.some(line => line.includes("event: read-sync"))))
+        .toEqual([true, true, false]);
+      expect(recentNotifications()).toEqual([]);
+    } finally {
+      sessions.forEach(({ req }) => req.emit("close"));
+    }
   });
 
   it("archives expired notifications by retention policy", async () => {

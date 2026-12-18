@@ -46,9 +46,10 @@ export function notificationsViewModel(events = []) {
   };
 }
 
-export async function loadNotifications({ notificationsApi = api } = {}) {
-  const response = await notificationsApi("/notifications?limit=75");
-  return response.data || [];
+export async function loadNotifications({ notificationsApi = api, filter = "all", cursor } = {}) {
+  const params = new URLSearchParams({ limit: 50, filter, includeCount: 0 });
+  if (cursor) params.set("cursor", cursor);
+  return notificationsApi("/notifications?" + params);
 }
 
 export function NotificationCard({ event, onOpenTarget, onMarkRead }) {
@@ -87,45 +88,61 @@ export function NotificationCard({ event, onOpenTarget, onMarkRead }) {
 
 export function NotificationsPage({ notificationsApi = api, initialEvents = null, setPage, role = "ADMIN" }) {
   const shared = useNotificationUnread();
-  const useSharedTracker = initialEvents === null && notificationsApi === api;
-  const [localEvents, setLocalEvents] = useState(initialEvents || []);
-  const [localLoading, setLocalLoading] = useState(initialEvents === null && !useSharedTracker);
-  const [localError, setLocalError] = useState("");
+  const [events, setEvents] = useState(initialEvents || []);
+  const [loading, setLoading] = useState(initialEvents === null);
+  const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [writeError, setWriteError] = useState("");
   const [filter, setFilter] = useState("all");
-  const { markAllRead, markRead } = shared;
-  const events = useSharedTracker ? shared.events : localEvents;
-  const loading = useSharedTracker ? shared.loading : localLoading;
-  const error = useSharedTracker ? shared.error : localError;
-  const connected = useSharedTracker ? shared.connected : false;
+  const [history, setHistory] = useState([]);
+  const [next, setNext] = useState(null);
+  const [reload, setReload] = useState(0);
+  const cursor = history.at(-1);
+  const connected = shared.connected;
+  const error = writeError || loadError || shared.error;
+  const unreadCount = initialEvents === null ? shared.unreadCount : events.filter(e => !e.readAt).length;
 
-  async function refresh() {
-    if (useSharedTracker) {
-      await shared.refresh();
-      return;
-    }
-    setLocalLoading(true);
-    setLocalError("");
-    try {
-      setLocalEvents(await loadNotifications({ notificationsApi }));
-    } catch (err) {
-      setLocalError(err.message || "Notifications could not load.");
-    } finally {
-      setLocalLoading(false);
-    }
+  function refresh() {
+    setWriteError("");
+    if (shared.sync) shared.sync();
+    else setReload(value => value + 1);
   }
 
   useEffect(() => {
-    if (initialEvents === null && useSharedTracker) refresh();
-    if (initialEvents === null && !useSharedTracker) refresh();
-  }, [initialEvents, useSharedTracker]);
+    if (initialEvents !== null) return;
+    let active = true;
+    loadNotifications({ notificationsApi, filter, cursor }).then(result => {
+      if (!active) return;
+      setLoadError("");
+      setEvents(result.data);
+      setNext(result.next);
+      if (!result.data.length && cursor) setHistory([]);
+    }).catch(err => {
+      if (active) setLoadError(err.message || "Notifications could not load.");
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [initialEvents, notificationsApi, filter, cursor, shared.revision, reload]);
+
+  function navigate(category, cursors) {
+    setLoading(initialEvents === null);
+    setWriteError("");
+    setEvents(initialEvents || []);
+    setNext(null);
+    setFilter(category);
+    setHistory(cursors);
+  }
 
   const view = useMemo(() => notificationsViewModel(events), [events]);
-  const filteredEvents = useMemo(() => events.filter((event) => {
-    if (filter === "declarations") return String(event.type || "").startsWith("DECLARATION");
-    if (filter === "loans") return String(event.type || "").startsWith("LOAN");
-    if (filter === "financial") return /PENALTY|COMMON_INTEREST|MONTHLY_CLOSING/.test(String(event.type || ""));
+  const filteredEvents = useMemo(() => events.filter(event => {
+    if (initialEvents === null) return true;
+    if (filter === "unread") return !event.readAt;
+    if (filter === "declarations") return event.type.startsWith("DECLARATION");
+    if (filter === "loans") return event.type.startsWith("LOAN");
+    if (filter === "financial") return /PENALTY|COMMON_INTEREST|MONTHLY_CLOSING/.test(event.type);
     return true;
-  }), [events, filter]);
+  }), [events, filter, initialEvents]);
   const groupedEvents = useMemo(() => filteredEvents.reduce((groups, event) => {
     const date = event.createdAt ? new Date(event.createdAt) : new Date();
     const key = Number.isNaN(date.getTime()) ? "Recent" : date.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
@@ -134,33 +151,25 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
     return groups;
   }, {}), [filteredEvents]);
   const openReports = () => setPage?.(role === "MEMBER" ? "my-reports" : "reports");
-  async function markEventRead(event) {
-    if (!event?.id || event.readAt) return;
-    if (useSharedTracker) {
-      await markRead(event);
-      return;
+  async function markRead(event) {
+    if (busy || event?.readAt) return;
+    setBusy(true);
+    setWriteError("");
+    try {
+      await notificationsApi(event ? "/notifications/read?includeCount=0" : "/notifications/read-all?includeCount=0", {
+        method: "POST", body: event ? { notificationIds: [event.id] } : {},
+      });
+      if (!event) setHistory([]);
+      shared.broadcastRead?.();
+      refresh();
+    } catch (err) {
+      setWriteError(err.message || "Could not save read status.");
+    } finally {
+      setBusy(false);
     }
-    const readAt = new Date().toISOString();
-    setLocalEvents((current) => current.map((item) => (item.id === event.id ? { ...item, readAt } : item)));
-    await notificationsApi("/notifications/read", {
-      method: "POST",
-      body: { notificationIds: [event.id] },
-    }).catch(() => null);
   }
-  async function markVisibleRead() {
-    if (useSharedTracker) {
-      await markAllRead(events);
-      return;
-    }
-    const unreadEvents = events.filter((event) => event.id && !event.readAt);
-    if (!unreadEvents.length) return;
-    const readAt = new Date().toISOString();
-    setLocalEvents((current) => current.map((event) => (!event.readAt ? { ...event, readAt } : event)));
-    await notificationsApi("/notifications/read", {
-      method: "POST",
-      body: { notificationIds: unreadEvents.map((event) => event.id) },
-    }).catch(() => null);
-  }
+  const markEventRead = event => markRead(event);
+  const markAllRead = () => markRead();
   const openTarget = async (event) => {
     await markEventRead(event);
     const target = event.actionTarget || {};
@@ -197,12 +206,13 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
         </section>
         <div className="notifications-filter-bar" role="group" aria-label="Filter notifications">
           {[
-            ["all", `All ${view.total}`],
-            ["declarations", `Declarations ${view.declarationCount}`],
-            ["loans", `Loans ${view.loanCount}`],
-            ["financial", `Financial ${view.financialCount}`],
+            ["all", initialEvents === null ? "All" : `All ${view.total}`],
+            ["unread", `Unread ${unreadCount}`],
+            ["declarations", initialEvents === null ? "Declarations" : `Declarations ${view.declarationCount}`],
+            ["loans", initialEvents === null ? "Loans" : `Loans ${view.loanCount}`],
+            ["financial", initialEvents === null ? "Financial" : `Financial ${view.financialCount}`],
           ].map(([id, label]) => (
-            <button key={id} type="button" className={filter === id ? "active" : ""} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>
+            <button key={id} type="button" className={filter === id ? "active" : ""} aria-pressed={filter === id} onClick={() => id !== filter && navigate(id, [])}>{label}</button>
           ))}
         </div>
         <section className="panel">
@@ -210,7 +220,7 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
             <h2>Recent Notifications</h2>
             <div className="button-row compact">
               <Badge text={connected ? "Streaming" : "Offline fallback"} tone={connected ? "green" : "amber"} />
-              <Button type="button" size="sm" variant="secondary" onClick={markVisibleRead} disabled={!events.some((event) => !event.readAt)}>Mark all read</Button>
+              <Button type="button" size="sm" variant="secondary" onClick={markAllRead} disabled={busy || !unreadCount} title="Mark every notification in your inbox as read across all pages and filters">Mark all read</Button>
             </div>
           </div>
           {loading ? <Skeleton lines={8} /> : filteredEvents.length ? (
@@ -225,6 +235,11 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
           ) : (
             <EmptyState title="No matching notifications" message="Try another category or wait for new group activity." />
           )}
+          {(cursor || next) && <nav className="button-row compact" aria-label="Notification pages">
+            <Button type="button" variant="secondary" disabled={loading || !cursor} onClick={() => navigate(filter, history.slice(0,-1))}>Newer</Button>
+            <span>Page {history.length + 1}</span>
+            <Button type="button" disabled={loading || !next} onClick={() => navigate(filter, [...history, next])}>Older</Button>
+          </nav>}
         </section>
       </Page>
     </div>

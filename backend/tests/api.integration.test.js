@@ -219,6 +219,16 @@ describe("API integration smoke tests", () => {
     expect(mocks.query.mock.calls[1][0]).toContain("COUNT(*)::int AS unread_count");
   });
 
+  it("marks the full signed-in inbox read without accepting a target user", async () => {
+    mocks.query.mockResolvedValueOnce({ rowCount: 41 }).mockResolvedValueOnce({ rows: [{ unread_count: 0 }] });
+    const response = await inject({
+      method: "POST", url: "/api/notifications/read-all", headers: { "x-test-role": "MEMBER" },
+      body: { userId: "another-user" },
+    });
+    expect(response.body).toEqual({ read: 41, unreadCount: 0 });
+    expect(mocks.query.mock.calls[0][1]).not.toContain("another-user");
+  });
+
   it("archives expired notifications for administrators", async () => {
     mocks.query.mockResolvedValueOnce({ rows: [], rowCount: 2 });
 

@@ -1,3 +1,4 @@
+import { stageSummaries } from "./channelDelivery.js";
 import { withTransaction } from "../db/pool.js";
 import { announceNotification, storeActivities } from "./notificationService.js";
 
@@ -25,6 +26,7 @@ export async function processOutboxBatch(client) {
     await query("SAVEPOINT delivery");
     try {
       const events = await storeActivities(query, batch);
+      await stageSummaries(client, events);
       await query("DELETE FROM notification_outbox WHERE id=ANY($1::uuid[])", [batch.map(row => row.id)]);
       await query("RELEASE SAVEPOINT delivery");
       return events;

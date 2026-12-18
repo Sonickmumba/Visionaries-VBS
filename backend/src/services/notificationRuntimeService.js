@@ -1,3 +1,4 @@
+import { startDelivery } from "./channelDelivery.js";
 import { startReminders } from "./reminderService.js";
 import { startOutbox, stopOutbox } from "./notificationOutbox.js";
 import { env } from "../config/env.js";
@@ -38,6 +39,7 @@ export async function startNotificationRuntime() {
   const state = runtime = {};
   startOutbox();
   state.stopReminders = startReminders();
+  state.stopDelivery = startDelivery();
   const maintain = async () => {
     try {
       await archiveExpiredNotifications(query);
@@ -60,6 +62,7 @@ export async function stopNotificationRuntime() {
   runtime = undefined;
   clearTimeout(state.retry);
   state.stopReminders();
+  state.stopDelivery();
   clearTimeout(state.maintenance);
   await Promise.allSettled([state.check, stopOutbox()]);
   resetNotificationFanout();

@@ -141,6 +141,7 @@ describe("settings screens", () => {
     })).toEqual({
       emailEnabled: true,
       smsEnabled: false,
+      pushEnabled: false,
       declarationReminderDays: [28, 1, 3],
       payoutReminderDays: [4, 5],
       reason: "Reminder policy",

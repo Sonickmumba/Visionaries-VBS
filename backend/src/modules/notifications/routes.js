@@ -1,3 +1,4 @@
+import { channels } from "./channels.js";
 import { financialWrite } from "../../services/idempotencyService.js";
 import { enqueueActivity } from "../../services/notificationOutbox.js";
 import { audit } from "../../services/auditService.js";
@@ -10,6 +11,7 @@ import { archiveExpiredNotifications, countUnreadNotifications, listNotification
 
 export const notificationsRouter = express.Router();
 notificationsRouter.use(requireAuth);
+notificationsRouter.use("/channels", channels);
 
 const inboxSchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).optional(),

@@ -1,3 +1,4 @@
+import { DeliveryPreferences } from "./DeliveryPreferences.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Bell, FileBarChart, RefreshCw } from "lucide-react";
 import { api } from "../api/client.js";
@@ -247,6 +248,7 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
             <p>Declarations, loans, penalties, common interest, savings, expenses, reminders and share-outs in one transparent feed.</p>
           </div>
         </section>
+        <div className="mb-3"><DeliveryPreferences api={notificationsApi} /></div>
         <div className="notifications-filter-bar" role="group" aria-label="Filter notifications">
           {[
             ["all", initialEvents === null ? "All" : `All ${view.total}`],

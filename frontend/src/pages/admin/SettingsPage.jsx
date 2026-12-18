@@ -167,6 +167,7 @@ export function notificationPayload(form) {
   return {
     emailEnabled: Boolean(form.emailEnabled),
     smsEnabled: Boolean(form.smsEnabled),
+    pushEnabled: Boolean(form.pushEnabled),
     declarationReminderDays: parseDays(form.declarationReminderDays),
     payoutReminderDays: parseDays(form.payoutReminderDays),
     reason: String(form.reason || "").trim(),
@@ -321,6 +322,7 @@ export function SettingsPage({
     setNotificationForm({
       emailEnabled: notifications.emailEnabled ?? true,
       smsEnabled: notifications.smsEnabled ?? false,
+      pushEnabled: notifications.pushEnabled ?? false,
       declarationReminderDays: (notifications.declarationReminderDays || [28, 1, 3]).join(","),
       payoutReminderDays: (notifications.payoutReminderDays || [4, 5]).join(","),
       reason: "",
@@ -716,6 +718,8 @@ export function SettingsPage({
                 <div className="panel-head mb-3 flex flex-wrap items-center justify-between gap-3"><h2 className="m-0 text-lg font-extrabold text-charcoal">Notification Preferences</h2><Button type="submit" icon={Save} loading={busy === "notifications"}>Save</Button></div>
                 <label className="settings-check"><input type="checkbox" checked={notificationForm.emailEnabled} onChange={(event) => setNotificationForm((current) => ({ ...current, emailEnabled: event.target.checked }))} /> Email enabled</label>
                 <label className="settings-check"><input type="checkbox" checked={notificationForm.smsEnabled} onChange={(event) => setNotificationForm((current) => ({ ...current, smsEnabled: event.target.checked }))} /> SMS enabled</label>
+                <label className="settings-check"><input type="checkbox" checked={Boolean(notificationForm.pushEnabled)} onChange={(event) => setNotificationForm((current) => ({ ...current, pushEnabled: event.target.checked }))} /> Browser push enabled</label>
+                <p className="text-sm">These channels also require provider setup and individual opt-in under Notifications. Sign-in and account emails are separate.</p>
                 <p className="text-sm">In-app reminders run from 08:00 Lusaka time on the listed calendar days within each active window. Leave a list blank to disable it. Declaration days also trigger personal reminders for outstanding loans without a recorded repayment.</p>
                 <Field label="Declaration reminder days" value={notificationForm.declarationReminderDays} onChange={(value) => setNotificationForm((current) => ({ ...current, declarationReminderDays: value }))} />
                 <ReminderWindow cycle={selectedCycle} kind="declaration" days={notificationForm.declarationReminderDays} />

@@ -1,88 +1,74 @@
 import IORedis from "ioredis";
 import { env } from "../config/env.js";
 
-let commandConnection = null;
-let subscriberConnection = null;
-let publisherConnection = null;
-let queueConnection = null;
-let redisAvailable = null;
-
-function redisErrorMessage(error) {
-  if (!error) return "unknown error";
-  if (error.code) return error.code;
-  if (error.message) return error.message;
-  return String(error);
-}
+const connections = new Map();
+let redisAvailable;
 
 export function redisEnabled() {
   return Boolean(env.redisUrl) && redisAvailable !== false;
 }
 
-function createRedisConnection(role) {
-  if (!redisEnabled()) return null;
-  const connection = new IORedis(env.redisUrl, {
+function connection(role) {
+  if (!env.redisUrl) return null;
+  if (connections.has(role)) return connections.get(role);
+  const queue = role === "queue";
+  const redis = new IORedis(env.redisUrl, {
     lazyConnect: true,
-    maxRetriesPerRequest: role === "queue" ? null : 2,
-    enableReadyCheck: false,
+    connectTimeout: 1500,
+    maxRetriesPerRequest: queue ? null : 1,
+    ...(queue ? {} : { commandTimeout: 2000, enableOfflineQueue: false }),
+    autoResubscribe: role !== "subscriber",
+    enableAutoPipelining: role === "publisher",
+    retryStrategy(attempt) {
+      return Math.min(15000, 500 * 2 ** Math.min(attempt - 1, 5)) + Math.floor(Math.random() * 400);
+    },
   });
-  connection.on("error", (error) => {
-    console.warn(`Redis ${role} connection error: ${redisErrorMessage(error)}`);
+  let warned = false;
+  redis.on("error", error => {
+    if (!warned) console.warn("Redis connection unavailable", role, error.code || error.name);
+    warned = true;
   });
-  return connection;
+  redis.on("ready", () => { warned = false; });
+  connections.set(role, redis);
+  return redis;
 }
 
 export async function probeRedisAvailability() {
-  if (!env.redisUrl) {
-    redisAvailable = false;
-    return false;
-  }
-  const probe = new IORedis(env.redisUrl, {
-    lazyConnect: true,
-    maxRetriesPerRequest: 1,
-    connectTimeout: 1000,
-    enableReadyCheck: false,
-  });
-  probe.on("error", () => {
-    // The availability probe reports failures through the catch block below.
-  });
+  if (!env.redisUrl) return false;
+  const probe = connection("command");
   try {
-    await probe.connect();
+    if (probe.status === "wait" || probe.status === "end") await probe.connect();
+    if (probe.status !== "ready") {
+      redisAvailable = false;
+      return false;
+    }
     await probe.ping();
     redisAvailable = true;
     return true;
-  } catch (error) {
+  } catch {
     redisAvailable = false;
-    console.warn(`Redis unavailable; notification queue/fanout disabled for this process: ${redisErrorMessage(error)}`);
     return false;
-  } finally {
-    await probe.quit().catch(() => probe.disconnect());
   }
 }
 
 export function getRedisCommandConnection() {
-  if (!commandConnection) commandConnection = createRedisConnection("command");
-  return commandConnection;
+  return redisEnabled() ? connection("command") : null;
 }
 
 export function getRedisSubscriberConnection() {
-  if (!subscriberConnection) subscriberConnection = createRedisConnection("subscriber");
-  return subscriberConnection;
+  return connection("subscriber");
 }
 
 export function getRedisPublisherConnection() {
-  if (!publisherConnection) publisherConnection = createRedisConnection("publisher");
-  return publisherConnection;
+  return connection("publisher");
 }
 
 export function getRedisQueueConnection() {
-  if (!queueConnection) queueConnection = createRedisConnection("queue");
-  return queueConnection;
+  return connection("queue");
 }
 
-export async function closeRedisConnections() {
-  await Promise.allSettled([commandConnection, subscriberConnection, publisherConnection, queueConnection].filter(Boolean).map((connection) => connection.quit()));
-  commandConnection = null;
-  subscriberConnection = null;
-  publisherConnection = null;
-  queueConnection = null;
+export function closeRedisConnections() {
+  for (const redis of connections.values()) redis.disconnect();
+  connections.clear();
+  redisAvailable = undefined;
 }

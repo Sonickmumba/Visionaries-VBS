@@ -1,12 +1,18 @@
+import { randomUUID } from "node:crypto";
 import { env } from "../config/env.js";
 import { getRedisPublisherConnection, getRedisSubscriberConnection, redisEnabled } from "./redisService.js";
 
 const MAX_EVENTS = 200;
 const FANOUT_CHANNEL = "visionaries:notifications:fanout";
 const clients = new Map();
+const sessionsByUser = new Map();
+let heartbeat;
 let events = [];
 let nextId = 1;
-let subscriberStarted = false;
+const instanceId = randomUUID();
+let subscribed = false;
+let subscriber;
+let publisher;
 
 function toCamelEvent(row = {}) {
   return {
@@ -208,9 +214,49 @@ async function contextsFor(query, inputs) {
   return rows;
 }
 
-function writeEvent(res, eventName, data) {
-  res.write(`event: ${eventName}\n`);
-  res.write(`data: ${JSON.stringify(data)}\n\n`);
+function frame(name, data) {
+  return `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+
+function removeClient(client) {
+  clearTimeout(client.pending);
+  clients.delete(client.id);
+  const sessions = sessionsByUser.get(client.user.id);
+  sessions?.delete(client);
+  if (!sessions?.size) sessionsByUser.delete(client.user.id);
+  if (!clients.size) {
+    clearInterval(heartbeat);
+    heartbeat = null;
+  }
+}
+
+function send(client, message) {
+  try {
+    if (client.res.write(message) !== false) return;
+  } catch { /* disconnected */ }
+  // Bound buffered data. EventSource reconnects and reconciles the database snapshot.
+  removeClient(client);
+  client.res.destroy?.();
+}
+
+// The browser fetches its own authorised snapshot. Collapse a burst into one
+// small invalidation per tab while preserving full events for legacy clients.
+function notify(client, message) {
+  if (!client.signals) return send(client, message);
+  if (client.pending) return;
+  client.pending = setTimeout(() => {
+    client.pending = null;
+    send(client, frame("read-sync", {}));
+  }, 100).unref();
+}
+
+function streamStatus() {
+  return { degraded: env.notificationsRedisFanoutEnabled && !fanoutReady() };
+}
+
+function heartbeatAll() {
+  const message = frame("heartbeat", { ...streamStatus(), at: new Date().toISOString() });
+  for (const client of clients.values()) send(client, message);
 }
 
 function audienceMatches(event, user = {}) {
@@ -263,32 +309,28 @@ async function persistNotifications(query, batch) {
 }
 
 function broadcastNotification(event) {
-  for (const [clientId, client] of clients.entries()) {
-    try {
-      if (!audienceMatches(event, client.user)) continue;
-      if (event.readSync) writeEvent(client.res, "read-sync", {});
-      else writeEvent(client.res, "notification", event);
-    } catch {
-      clients.delete(clientId);
+  if (!clients.size) return;
+  const message = event.readSync ? frame("read-sync", {}) : frame("notification", event);
+  if (event.recipientUserIds?.length) {
+    for (const id of new Set(event.recipientUserIds)) {
+      for (const client of sessionsByUser.get(id) || []) notify(client, message);
     }
+    return;
+  }
+  for (const client of clients.values()) {
+    if (audienceMatches(event, client.user)) notify(client, message);
   }
 }
 
 async function publishFanout(event) {
-  if (env.nodeEnv === "test" || !env.notificationsRedisFanoutEnabled || !redisEnabled()) {
-    broadcastNotification(event);
-    return;
-  }
-  const publisher = getRedisPublisherConnection();
+  // Always notify this process, even if its subscriber is reconnecting.
+  broadcastNotification(event);
+  if (publisher?.status !== "ready") return;
   try {
-    await publisher.connect().catch((error) => {
-      if (error.message?.includes("already connecting") || error.message?.includes("already connected")) return;
-      throw error;
-    });
-    await publisher.publish(FANOUT_CHANNEL, JSON.stringify(event));
+    await publisher.publish(FANOUT_CHANNEL, JSON.stringify({ ...event, sender: instanceId }));
   } catch (error) {
-    console.warn(`Redis notification fanout failed: ${error.message}`);
-    broadcastNotification(event);
+    if (subscribed) console.warn("Redis notification fanout failed", error.code || error.name);
+    subscribed = false;
   }
 }
 
@@ -419,44 +461,80 @@ export async function markNotificationsRead(db, { user, notificationIds = [], al
 export async function archiveExpiredNotifications(db, { retentionDays = env.notificationRetentionDays, reason = "Retention policy" } = {}) {
   const runQuery = typeof db === "function" ? db : db?.query;
   if (!runQuery) return { archived: 0 };
-  const { rowCount } = await runQuery(
-    `UPDATE notifications
-     SET archived_at = now(), archived_reason = $2
-     WHERE archived_at IS NULL
-       AND (
-         (expires_at IS NOT NULL AND expires_at <= now())
-         OR created_at < now() - ($1::int * interval '1 day')
-       )`,
-    [retentionDays, reason]
-  );
-  return { archived: rowCount || 0 };
+  let archived = 0;
+  for (;;) {
+    const { rowCount } = await runQuery(
+      `WITH expired AS (
+         SELECT id FROM notifications
+         WHERE archived_at IS NULL AND (
+           (expires_at IS NOT NULL AND expires_at <= now())
+           OR created_at < now() - ($1::int * interval '1 day')
+         )
+         ORDER BY created_at, id LIMIT 500 FOR UPDATE SKIP LOCKED
+       )
+       UPDATE notifications SET archived_at = now(), archived_reason = $2
+       FROM expired WHERE notifications.id = expired.id`,
+      [retentionDays, reason]
+    );
+    archived += rowCount || 0;
+    if (rowCount !== 500) return { archived };
+  }
+}
+
+function receiveFanout(channel, payload) {
+  if (channel !== FANOUT_CHANNEL) return;
+  try {
+    const { sender, ...event } = JSON.parse(payload);
+    if (sender === instanceId) return;
+    if (!event.readSync) {
+      if (!event.id || events.some(item => item.id === event.id)) return;
+      events = [event, ...events].slice(0, MAX_EVENTS);
+    }
+    broadcastNotification(event);
+  } catch {
+    // Ignore malformed pub/sub messages.
+  }
+}
+
+export function fanoutReady() {
+  return redisEnabled() && subscribed && subscriber?.status === "ready" && publisher?.status === "ready";
 }
 
 export async function startNotificationFanoutSubscriber() {
-  if (env.nodeEnv === "test" || subscriberStarted || !env.notificationsRedisFanoutEnabled || !redisEnabled()) return null;
-  const subscriber = getRedisSubscriberConnection();
-  try {
-    await subscriber.connect().catch((error) => {
-      if (error.message?.includes("already connecting") || error.message?.includes("already connected")) return;
-      throw error;
-    });
-    await subscriber.subscribe(FANOUT_CHANNEL);
-    subscriber.on("message", (channel, payload) => {
-      if (channel !== FANOUT_CHANNEL) return;
-      try {
-        const event = JSON.parse(payload);
-        if (!event.readSync) events = [event, ...events.filter((item) => item.id !== event.id)].slice(0, MAX_EVENTS);
-        broadcastNotification(event);
-      } catch {
-        // Ignore malformed pub/sub messages.
-      }
-    });
-    subscriberStarted = true;
-    return subscriber;
-  } catch (error) {
-    console.warn(`Redis notification subscriber unavailable: ${error.message}`);
-    return null;
+  if (!env.notificationsRedisFanoutEnabled || !redisEnabled()) return;
+  if (!subscriber) {
+    subscriber = getRedisSubscriberConnection();
+    publisher = getRedisPublisherConnection();
+    subscriber.on("message", receiveFanout);
+    subscriber.on("close", () => { subscribed = false; });
+    publisher.on("close", () => { subscribed = false; });
   }
+  for (const client of [subscriber, publisher]) {
+    if (client.status === "wait" || client.status === "end") await client.connect();
+    if (client.status !== "ready") return;
+  }
+  if (subscribed) {
+    // A silent network failure may leave a socket looking connected.
+    try {
+      await Promise.all([subscriber.ping(), publisher.ping()]);
+    } catch (error) {
+      subscribed = false;
+      subscriber.disconnect(true);
+      publisher.disconnect(true);
+      throw error;
+    }
+  } else {
+    await subscriber.subscribe(FANOUT_CHANNEL);
+    subscribed = true;
+    // Redis Pub/Sub has no replay. Tell clients to reconcile with PostgreSQL.
+    await publishFanout({ readSync: true, audience: "ALL" });
+  }
+}
+
+export function resetNotificationFanout() {
+  subscriber?.off("message", receiveFanout);
+  subscriber = publisher = undefined;
+  subscribed = false;
 }
 
 export async function streamNotifications(req, res, db) {
@@ -466,30 +544,26 @@ export async function streamNotifications(req, res, db) {
   res.setHeader("Connection", "keep-alive");
   res.flushHeaders?.();
 
-  clients.set(clientId, { res, user: req.user });
-  writeEvent(res, "ready", { clientId, connectedAt: new Date().toISOString() });
-  const heartbeat = setInterval(() => {
-    if (!clients.has(clientId)) return;
-    writeEvent(res, "heartbeat", { at: new Date().toISOString() });
-  }, 25000);
-
-  req.on("close", () => {
-    clearInterval(heartbeat);
-    clients.delete(clientId);
-  });
+  const client = { id: clientId, user: req.user, res, signals: req.query?.signals === "1" };
+  clients.set(clientId, client);
+  if (!sessionsByUser.has(req.user.id)) sessionsByUser.set(req.user.id, new Set());
+  sessionsByUser.get(req.user.id).add(client);
+  if (!heartbeat) heartbeat = setInterval(heartbeatAll, 25000).unref();
+  req.once("close", () => removeClient(client));
+  send(client, frame("ready", { clientId, ...streamStatus(), connectedAt: new Date().toISOString() }));
   // The paginated UI fetches its own snapshot on connection and reconnection.
-  if (req.query?.replay === "0") return;
+  if (client.signals || req.query?.replay === "0") return;
   const { data } = await listNotifications(db, { user: req.user, limit: 25, includeCount: false }).catch(() => ({
     data: recentNotifications({ limit: 25 }).filter((event) => audienceMatches(event, req.user)),
   }));
   for (const event of data.reverse()) {
     if (!clients.has(clientId)) return;
-    writeEvent(res, "notification", event);
+    send(client, frame("notification", event));
   }
 }
 
 export function clearNotificationsForTests() {
   events = [];
   nextId = 1;
-  clients.clear();
+  for (const client of clients.values()) removeClient(client);
 }

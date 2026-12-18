@@ -25,9 +25,9 @@ describe("notification production architecture", () => {
     expect(queue).toContain("new Queue");
     expect(queue).toContain("new Worker");
     expect(queue).toContain("getRedisQueueConnection");
-    expect(redis).toContain("maxRetriesPerRequest: role === \"queue\" ? null : 2");
+    expect(redis).toContain("maxRetriesPerRequest: queue ? null : 1");
     expect(redis).toContain("probeRedisAvailability");
-    expect(redis).toContain("Redis unavailable; notification queue/fanout disabled");
+    expect(runtime).toContain("checkRedis(state)");
     expect(runtime).toContain("startNotificationFanoutSubscriber");
     expect(runtime).toContain("await probeRedisAvailability()");
     expect(runtime).toContain("startNotificationWorker");

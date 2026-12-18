@@ -53,6 +53,10 @@ export async function processOutboxBatch(client) {
 
 let timer;
 let enabled = false;
+let running;
+function run() {
+  running = drain();
+}
 async function drain() {
   let delay = 1000;
   try {
@@ -64,17 +68,18 @@ async function drain() {
     console.warn("Notification outbox worker failed", error.code || error.name);
     delay = 5000;
   } finally {
-    if (enabled) timer = setTimeout(drain, delay).unref();
+    if (enabled) timer = setTimeout(run, delay).unref();
   }
 }
 
 export function startOutbox() {
   if (enabled) return;
   enabled = true;
-  void drain();
+  run();
 }
 
 export function stopOutbox() {
   enabled = false;
   clearTimeout(timer);
+  return running;
 }

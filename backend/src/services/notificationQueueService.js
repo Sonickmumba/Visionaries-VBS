@@ -24,6 +24,7 @@ function getQueue() {
         removeOnFail: { count: 5000 },
       },
     });
+    queue.on("error", error => console.warn("Notification queue unavailable", error.code || error.name));
   }
   return queue;
 }
@@ -54,6 +55,9 @@ export function startNotificationWorker() {
       concurrency: 5,
     }
   );
+  worker.on("error", error => {
+    console.warn("Redis notification worker error", error.code || error.name);
+  });
   worker.on("failed", (job, error) => {
     console.warn(`Notification job ${job?.id || "unknown"} failed: ${error.message}`);
   });
@@ -61,7 +65,7 @@ export function startNotificationWorker() {
 }
 
 export async function closeNotificationQueue() {
-  await Promise.allSettled([worker?.close(), queue?.close()].filter(Boolean));
+  await Promise.allSettled([worker?.close(true), queue?.close()].filter(Boolean));
   worker = null;
   queue = null;
 }

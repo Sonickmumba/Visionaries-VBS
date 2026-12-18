@@ -1,6 +1,6 @@
 import { query, withTransaction } from "../db/pool.js";
 import { conflict } from "../utils/httpError.js";
-import { executeClosing, notifyClosing } from "./executeClosing.js";
+import { executeClosing } from "./executeClosing.js";
 
 export async function enqueueClosing(client, req) {
   const { rows: [job] } = await client.query(
@@ -43,7 +43,6 @@ export async function processClosingJob() {
       return { failed: true };
     }
   });
-  if (completed?.result) notifyClosing(completed.req, completed.result);
   return Boolean(completed);
 }
 

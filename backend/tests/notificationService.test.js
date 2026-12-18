@@ -79,6 +79,13 @@ describe("notification service", () => {
     expect(recentNotifications()[0]).toMatchObject({ id: event.id, type: "COMMON_INTEREST_POSTED" });
   });
 
+  it("propagates persistence failures without creating a phantom live event", async () => {
+    const unavailable = async () => { throw new Error("database unavailable"); };
+    await expect(publishPersistentNotification(unavailable, { type: "LOAN_DISBURSED" }))
+      .rejects.toThrow("database unavailable");
+    expect(recentNotifications()).toEqual([]);
+  });
+
   it("supports direct notification recipients", async () => {
     const calls = [];
     const db = {

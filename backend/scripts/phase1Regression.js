@@ -46,6 +46,12 @@ try {
     .set("Idempotency-Key", key).send({ ...ids, ...data });
   await query(`UPDATE cycle_months SET declaration_window_start=(now() AT TIME ZONE 'Africa/Lusaka')::date,
     declaration_window_end=(now() AT TIME ZONE 'Africa/Lusaka')::date WHERE id=$1`, [ids.cycleMonthId]);
+  // Fail the notification insert inside a synthetic write. Neither row may commit.
+  await query("ALTER TABLE notification_outbox ADD CONSTRAINT simulate_failure CHECK(false)");
+  const failed = await post("declarations", { savingsAmount: 10 });
+  assert(failed.status >= 400);
+  assert.equal((await query("SELECT id FROM declarations")).rowCount,0);
+  await query("ALTER TABLE notification_outbox DROP CONSTRAINT simulate_failure");
   const declaration = await post("declarations", { savingsAmount: 10 }).expect(201);
   assert.equal(declaration.body.data.status, "SUBMITTED");
   await agent.post("/api/loans/repayments").send({ ...ids, principalAmount: 1 }).expect(400);
@@ -157,6 +163,47 @@ try {
   const invalid = await submit(third.id,"locked-job").expect(202);
   await processClosingJob();
   assert.equal((await agent.get("/api/monthly-closing/jobs/" + invalid.body.jobId)).body.status,"FAILED");
+  const { processOutboxBatch } = await import("../src/services/notificationOutbox.js");
+  const before = (await query("SELECT id, payload FROM notification_outbox")).rows;
+  assert.equal(before.filter(row => row.payload.type === "MONTHLY_CLOSING_COMPLETED").length,2);
+  assert.equal(before.filter(row => row.payload.type === "LOAN_REPAYMENT_POSTED").length,3);
+  assert.equal(before.filter(row => row.payload.type === "LOAN_DISBURSED").length,1);
+  assert.equal(before.filter(row => row.payload.type === "DECLARATION_SUBMITTED").length,1);
+  await assert.rejects(withTransaction(async client => {
+    await processOutboxBatch(client);
+    throw new Error("worker interrupted");
+  }), /worker interrupted/);
+  assert.equal((await query("SELECT id FROM notifications")).rowCount,0);
+  const batches = await Promise.all([withTransaction(processOutboxBatch), withTransaction(processOutboxBatch)]);
+  assert.equal(batches.flatMap(batch => batch.events).length,before.length);
+  const inbox = await agent.get("/api/notifications").expect(200);
+  assert.equal(inbox.body.data.length,before.length);
+  assert(inbox.body.data.every(event => event.audience === "ALL"));
+  assert.equal((await query("SELECT id FROM notification_outbox")).rowCount,0);
+  // Simulate replay after commit, an invalid recipient and a valid direct message together.
+  const direct = randomUUID();
+  const broken = randomUUID();
+  const privateNotice = id => ({ type: "TEST_PRIVATE", recipientUserIds: [id] });
+  await query(`INSERT INTO notification_outbox(id,payload) VALUES ($1,$2),($3,$4),($5,$6)`,
+    [before[0].id,before[0].payload,direct,privateNotice(userId),broken,privateNotice(randomUUID())]);
+  const mixed = await withTransaction(processOutboxBatch);
+  assert.deepEqual(mixed.events.map(event => event.id),[direct]);
+  assert.deepEqual(mixed.events[0].recipientUserIds,[userId]);
+  assert.equal((await query("SELECT id FROM notifications WHERE id=$1",[broken])).rowCount,0);
+  const retry = await query("SELECT attempts,last_error,available_at>created_at AS delayed FROM notification_outbox");
+  assert.deepEqual(retry.rows,[{ attempts:1,last_error:"23503",delayed:true }]);
+  await query("UPDATE notification_outbox SET attempts=9,available_at=now() WHERE id=$1",[broken]);
+  await withTransaction(processOutboxBatch);
+  assert.equal((await query("SELECT id FROM notification_outbox WHERE failed_at IS NOT NULL")).rowCount,1);
+  await query(`UPDATE notification_outbox SET attempts=0,failed_at=NULL,available_at=now(),payload=$2 WHERE id=$1`,
+    [broken,privateNotice(userId)]);
+  const recovered = await withTransaction(processOutboxBatch);
+  assert.deepEqual(recovered.events.map(event => event.id),[broken]);
+  assert.equal((await query("SELECT id FROM notifications")).rowCount,before.length+2);
+  assert.equal((await query("SELECT id FROM notification_outbox")).rowCount,0);
+  const peer = await checker.get("/api/notifications").expect(200);
+  assert.equal(peer.body.data.length,before.length);
+  console.log("Transactional notifications verified",before.length);
   assert.equal((await query("SELECT id FROM monthly_closing_runs WHERE cycle_month_id=$1",[third.id])).rowCount,1);
   assert.equal((await query("SELECT * FROM ledger_discrepancies")).rowCount,0);
   const other = await query("SELECT id FROM cycle_months WHERE cycle_id = $1 AND month_number=2", [ids.cycleId]);

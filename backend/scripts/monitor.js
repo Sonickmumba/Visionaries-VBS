@@ -4,6 +4,9 @@ try {
   const { rows: [summary] } = await pool.query(`WITH recent AS (
     SELECT action, after_data FROM audit_logs WHERE created_at >= now() - interval '15 minutes'
   ) SELECT
+    EXISTS (SELECT FROM notification_outbox WHERE failed_at IS NOT NULL) AS notification_failed,
+    EXISTS (SELECT FROM notification_outbox WHERE failed_at IS NULL
+      AND available_at < now()-interval '5 minutes') AS notification_overdue,
     (SELECT count(*)::int FROM ledger_discrepancies) AS ledger_errors,
     (SELECT count(*)::int FROM recent WHERE action='SECURITY_CSRF_REJECTED') AS csrf,
     (SELECT count(*)::int FROM recent WHERE action='SECURITY_RATE_LIMITED') AS throttled,

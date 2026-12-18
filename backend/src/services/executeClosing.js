@@ -1,10 +1,9 @@
-import { query } from "../db/pool.js";
 import { insertRows } from "../db/batch.js";
 import { conflict } from "../utils/httpError.js";
 import { audit } from "./auditService.js";
 import { postCommonInterestRun } from "./commonInterestService.js";
 import { postLedgerBatch } from "./ledgerService.js";
-import { queueActivityNotification } from "./notificationService.js";
+import { enqueueActivity } from "./notificationOutbox.js";
 import { calculateMemberMonthlyClosing, closingBalances } from "./monthlyClosingService.js";
 
 export async function executeClosing(client, req) {
@@ -322,11 +321,8 @@ export async function executeClosing(client, req) {
     reason: req.body.lock ? "Monthly closing approved and month locked" : "Monthly closing approved",
     req,
   });
-  return { run: approvedRun, summary, snapshots, commonInterest };
-}
-
-export function notifyClosing(req, result) {
-  queueActivityNotification(query, {
+  const result = { run: approvedRun, summary, snapshots, commonInterest };
+  await enqueueActivity(client, {
     type: "MONTHLY_CLOSING_COMPLETED",
     title: "Monthly closing completed",
     message: req.body.lock ? "Monthly closing was completed and the month was locked." : "Monthly closing was completed.",
@@ -344,4 +340,5 @@ export function notifyClosing(req, result) {
       totalPenaltiesAssessed: result.summary?.total_penalties_assessed,
     },
   });
+  return result;
 }

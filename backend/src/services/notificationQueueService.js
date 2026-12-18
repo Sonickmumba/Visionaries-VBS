@@ -1,7 +1,7 @@
 import { Queue, Worker } from "bullmq";
 import { env } from "../config/env.js";
 import { query } from "../db/pool.js";
-import { publishActivityNotification } from "./notificationService.js";
+import { createHash } from "node:crypto";
 import { getRedisQueueConnection, redisEnabled } from "./redisService.js";
 
 const QUEUE_NAME = "visionaries-notifications";
@@ -40,7 +40,14 @@ export function startNotificationWorker() {
   worker = new Worker(
     QUEUE_NAME,
     async (job) => {
-      await publishActivityNotification(query, job.data);
+      // Drain jobs queued before the outbox rollout. Reusing the delivery ID
+      // makes a worker restart after the INSERT safe, even after outbox cleanup.
+      const hash = createHash("sha256").update(JSON.stringify([QUEUE_NAME, job.id, job.timestamp])).digest();
+      hash[6] = (hash[6] & 15) | 0x50;
+      hash[8] = (hash[8] & 63) | 0x80;
+      await query(`INSERT INTO notification_outbox(id,payload)
+        SELECT $1,$2 WHERE NOT EXISTS (SELECT 1 FROM notifications WHERE id=$1)
+        ON CONFLICT (id) DO NOTHING`, [hash.subarray(0,16).toString("hex"), job.data]);
     },
     {
       connection: getRedisQueueConnection(),

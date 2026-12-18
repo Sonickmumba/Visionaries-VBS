@@ -193,20 +193,19 @@ function messageFor(input, context = {}) {
   }
 }
 
-async function contextFor(db, input = {}) {
-  const runQuery = typeof db === "function" ? db : db?.query;
-  if (!runQuery || (!input.cycleMemberId && !input.cycleMonthId && !input.cycleId)) return {};
-  const { rows } = await runQuery(
+async function contextsFor(query, inputs) {
+  const { rows } = await query(
     `SELECT m.first_name, m.last_name, m.member_code, cmn.month_number, c.name AS cycle_name
-     FROM (SELECT $1::uuid AS cycle_member_id, $2::uuid AS cycle_month_id, $3::uuid AS cycle_id) input
+     FROM unnest($1::uuid[], $2::uuid[], $3::uuid[]) WITH ORDINALITY
+       AS input(cycle_member_id, cycle_month_id, cycle_id, position)
      LEFT JOIN cycle_members cycle_member ON cycle_member.id = input.cycle_member_id
      LEFT JOIN members m ON m.id = cycle_member.member_id
      LEFT JOIN cycle_months cmn ON cmn.id = input.cycle_month_id
      LEFT JOIN cycles c ON c.id = COALESCE(cmn.cycle_id, cycle_member.cycle_id, input.cycle_id)
-     LIMIT 1`,
-    [input.cycleMemberId || null, input.cycleMonthId || null, input.cycleId || null]
+     ORDER BY input.position`,
+    [inputs.map(e => e.cycleMemberId), inputs.map(e => e.cycleMonthId), inputs.map(e => e.cycleId)]
   );
-  return rows[0] || {};
+  return rows;
 }
 
 function writeEvent(res, eventName, data) {
@@ -220,44 +219,47 @@ function audienceMatches(event, user = {}) {
   return !event.audience || event.audience === "ALL" || event.audience === user.role;
 }
 
-async function persistNotification(db, event) {
-  const runQuery = typeof db === "function" ? db : db?.query;
-  if (!runQuery) return event;
-  const { rows } = await runQuery(
+async function persistNotifications(query, batch) {
+  const params = [];
+  const recipients = new Map();
+  const values = batch.map(({ event, deliveryId }) => {
+    const ids = [...new Set(event.recipientUserIds.filter(Boolean))];
+    if (event.recipientUserIds.length && !ids.length) throw new Error("Missing direct recipients");
+    recipients.set(deliveryId, ids);
+    const fields = [
+      event.type, event.title, event.message, event.audience, event.severity,
+      event.cycleId, event.cycleMonthId, event.cycleMemberId, event.sourceTable, event.sourceId,
+      event.actionUrl, event.actionTarget, event.metadata, ids.length ? "USERS" : "AUDIENCE", event.expiresAt,
+    ];
+    const placeholders = fields.map(value => "$" + params.push(value));
+    placeholders.push("COALESCE($" + params.push(deliveryId) + "::uuid,gen_random_uuid())");
+    return "(" + placeholders.join(",") + ")";
+  });
+  const { rows } = await query(
     `INSERT INTO notifications
       (type, title, message, audience, severity, cycle_id, cycle_month_id, cycle_member_id,
-       source_table, source_id, action_url, action_target, metadata, recipient_mode, expires_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-     RETURNING *`,
-    [
-      event.type,
-      event.title,
-      event.message,
-      event.audience,
-      event.severity,
-      event.cycleId,
-      event.cycleMonthId,
-      event.cycleMemberId,
-      event.sourceTable,
-      event.sourceId,
-      event.actionUrl,
-      event.actionTarget ? JSON.stringify(event.actionTarget) : null,
-      JSON.stringify(event.metadata || {}),
-      event.recipientUserIds?.length ? "USERS" : "AUDIENCE",
-      event.expiresAt || null,
-    ]
+       source_table, source_id, action_url, action_target, metadata, recipient_mode, expires_at, id)
+     VALUES ${values.join(",")}
+     ON CONFLICT (id) DO NOTHING RETURNING *`, params
   );
-  const saved = rows[0]?.id ? toCamelEvent(rows[0]) : event;
-  const recipientUserIds = Array.from(new Set((event.recipientUserIds || []).filter(Boolean)));
-  if (saved.id && recipientUserIds.length) {
-    await runQuery(
+  // RETURNING order is not guaranteed. Always associate private recipients by ID.
+  const pairs = [];
+  const saved = rows.map(row => {
+    const ids = recipients.get(row.id) || recipients.get(undefined);
+    if (!ids) throw new Error("Unexpected notification ID");
+    const event = row.id ? toCamelEvent(row) : batch[0].event;
+    for (const id of ids) pairs.push([event.id, id]);
+    return ids.length ? { ...event, recipientUserIds: ids } : event;
+  });
+  if (pairs.length) {
+    await query(
       `INSERT INTO notification_recipients (notification_id, user_id)
-       SELECT $1, unnest($2::uuid[])
+       SELECT * FROM unnest($1::uuid[], $2::uuid[])
        ON CONFLICT (notification_id, user_id) DO NOTHING`,
-      [saved.id, recipientUserIds]
+      [pairs.map(pair => pair[0]), pairs.map(pair => pair[1])]
     );
   }
-  return recipientUserIds.length ? { ...saved, recipientUserIds } : saved;
+  return saved;
 }
 
 function broadcastNotification(event) {
@@ -297,49 +299,45 @@ export function publishNotification(input) {
   return event;
 }
 
+// Only call after the notification and its recipients have committed.
+export async function announceNotification(event) {
+  events = [event, ...events.filter((item) => item.id !== event.id)].slice(0, MAX_EVENTS);
+  await publishFanout(event);
+  return event;
+}
+
 export async function publishPersistentNotification(db, input) {
-  const fallback = normalizeEvent(input);
-  try {
-    const event = await persistNotification(db, fallback);
-    events = [event, ...events.filter((item) => item.id !== event.id)].slice(0, MAX_EVENTS);
-    await publishFanout(event);
-    return event;
-  } catch {
-    return publishNotification(fallback);
-  }
+  const query = typeof db === "function" ? db : db.query.bind(db);
+  const [event] = await persistNotifications(query, [{ event: normalizeEvent(input) }]);
+  return announceNotification(event);
+}
+
+function formatActivity(input, context = {}) {
+  const copy = {
+    ...input,
+    actionTarget: input.actionTarget || targetFor(input.type),
+    metadata: {
+      ...(input.metadata || {}),
+      memberName: memberLabel(context),
+      memberCode: context.member_code || null,
+      monthNumber: context.month_number || null,
+      cycleName: context.cycle_name || null,
+    },
+  };
+  return normalizeEvent({ ...copy, ...messageFor(copy, context) });
+}
+
+export async function storeActivities(query, rows) {
+  const contexts = await contextsFor(query, rows.map(row => row.payload));
+  return persistNotifications(query, rows.map(({ id, payload }, i) => ({
+    deliveryId: id, event: formatActivity(payload, contexts[i]),
+  })));
 }
 
 export async function publishActivityNotification(db, input) {
-  try {
-    const context = await contextFor(db, input);
-    const copy = {
-      ...input,
-      actionTarget: input.actionTarget || targetFor(input.type),
-      metadata: {
-        ...(input.metadata || {}),
-        memberName: memberLabel(context),
-        memberCode: context.member_code || null,
-        monthNumber: context.month_number || null,
-        cycleName: context.cycle_name || null,
-      },
-    };
-    const text = messageFor(copy, context);
-    return publishPersistentNotification(db, { ...copy, ...text });
-  } catch {
-    return publishPersistentNotification(db, { ...input, actionTarget: input.actionTarget || targetFor(input.type) });
-  }
-}
-
-export function queueActivityNotification(db, input) {
-  if (env.nodeEnv !== "test" && env.notificationsQueueEnabled && redisEnabled()) {
-    import("./notificationQueueService.js")
-      .then(({ addNotificationJob }) => addNotificationJob(input))
-      .catch(() => {
-        setTimeout(() => publishActivityNotification(db, input).catch(() => null), 0);
-      });
-    return;
-  }
-  setTimeout(() => publishActivityNotification(db, input).catch(() => null), 0);
+  const query = typeof db === "function" ? db : db.query.bind(db);
+  const [event] = await storeActivities(query, [{ payload: input }]);
+  return announceNotification(event);
 }
 
 export function recentNotifications({ limit = 50 } = {}) {

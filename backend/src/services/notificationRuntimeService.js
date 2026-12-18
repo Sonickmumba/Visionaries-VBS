@@ -1,3 +1,4 @@
+import { startOutbox, stopOutbox } from "./notificationOutbox.js";
 import { env } from "../config/env.js";
 import { query } from "../db/pool.js";
 import { archiveExpiredNotifications, startNotificationFanoutSubscriber } from "./notificationService.js";
@@ -7,6 +8,7 @@ import { probeRedisAvailability } from "./redisService.js";
 let maintenanceTimer = null;
 
 export async function startNotificationRuntime() {
+  startOutbox();
   await probeRedisAvailability();
   await startNotificationFanoutSubscriber();
   startNotificationWorker();
@@ -25,6 +27,7 @@ export async function startNotificationRuntime() {
 }
 
 export function stopNotificationRuntime() {
+  stopOutbox();
   if (maintenanceTimer) clearInterval(maintenanceTimer);
   maintenanceTimer = null;
 }

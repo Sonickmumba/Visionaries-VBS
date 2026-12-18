@@ -1,135 +1,80 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { API_URL, api } from "../api/client.js";
 
-const NotificationUnreadContext = createContext({
-  events: [],
-  unreadCount: 0,
-  connected: false,
-  loading: false,
-  error: "",
-  refreshUnreadCount: async () => 0,
-  refresh: async () => [],
-  markRead: async () => {},
-  markAllRead: () => {},
-});
+const NotificationUnreadContext = createContext({ unreadCount: 0, connected: false, revision: 0 });
 
-function mergeEvents(current, nextEvent) {
-  return [nextEvent, ...current.filter((item) => item.id !== nextEvent.id)].slice(0, 75);
-}
-
-export function NotificationUnreadProvider({ user, page, children, notificationsApi = api }) {
-  const [events, setEvents] = useState([]);
+export function NotificationUnreadProvider({ user, children, notificationsApi = api }) {
   const [unreadCount, setUnreadCount] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const [connected, setConnected] = useState(false);
-
-  const markRead = useCallback(async (items = []) => {
-    const list = Array.isArray(items) ? items : [items];
-    const notificationIds = list
-      .filter((event) => event?.id && !event.readAt)
-      .map((event) => event.id);
-    if (!notificationIds.length) return { read: 0 };
-    const readAt = new Date().toISOString();
-    setError("");
-    setEvents((current) => current.map((event) => (
-      notificationIds.includes(event.id) && !event.readAt ? { ...event, readAt } : event
-    )));
-    setUnreadCount((current) => Math.max(0, current - notificationIds.length));
-    try {
-      const response = await notificationsApi("/notifications/read", {
-        method: "POST",
-        body: { notificationIds },
-      });
-      setUnreadCount(Number(response.unreadCount || 0));
-      return response;
-    } catch (err) {
-      setError(err.message || "Notifications could not be marked read.");
-      return { read: 0, error: err };
-    }
-  }, [notificationsApi]);
-
-  const markAllRead = useCallback((items = []) => markRead(items), [markRead]);
+  const sequence = useRef(0);
+  const identity = user && JSON.stringify([user.id, user.role, user.email]);
 
   const refreshUnreadCount = useCallback(async () => {
-    setError("");
+    const request = ++sequence.current;
     try {
       const response = await notificationsApi("/notifications/unread-count");
-      const count = Number(response.unreadCount || 0);
-      setUnreadCount(count);
-      return count;
-    } catch (err) {
-      setError(err.message || "Notification count could not load.");
-      return 0;
-    }
-  }, [notificationsApi]);
-
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const response = await notificationsApi("/notifications?limit=75");
-      const nextEvents = response.data || [];
-      setEvents(nextEvents);
+      if (request !== sequence.current) return;
       setUnreadCount(Number(response.unreadCount || 0));
-      return nextEvents;
+      setError("");
     } catch (err) {
-      setError(err.message || "Notifications could not load.");
-      return [];
-    } finally {
-      setLoading(false);
+      if (request === sequence.current) setError(err.message || "Could not refresh unread count.");
     }
   }, [notificationsApi]);
 
+  const timer = useRef(null);
+  const channel = useRef(null);
+  const broadcastRead = useCallback(() => channel.current?.postMessage("read"), []);
+  // Combine local writes, tab updates and stream bursts into one persisted snapshot.
+  const sync = useCallback(() => {
+    if (timer.current) return;
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      setRevision(value => value + 1);
+      refreshUnreadCount();
+    }, 200);
+  }, [refreshUnreadCount]);
+
   useEffect(() => {
-    setEvents([]);
     setUnreadCount(0);
+    setError("");
     setConnected(false);
-  }, [user?.id, user?.email, user?.role]);
-
-  useEffect(() => {
-    if (!user) return undefined;
-    refreshUnreadCount();
-    return undefined;
-  }, [user, refreshUnreadCount]);
-
-  useEffect(() => {
-    if (!user || typeof EventSource === "undefined") return undefined;
-    const stream = new EventSource(`${API_URL}/notifications/stream`, { withCredentials: true });
-    stream.addEventListener("ready", () => setConnected(true));
-    stream.addEventListener("heartbeat", () => setConnected(true));
-    stream.addEventListener("notification", (message) => {
-      const event = JSON.parse(message.data);
-      let isNew = false;
-      setEvents((current) => {
-        isNew = !current.some((item) => item.id === event.id);
-        return mergeEvents(current, event);
+    if (!identity) return;
+    sync();
+    let stream;
+    if (typeof BroadcastChannel !== "undefined") {
+      channel.current = new BroadcastChannel("notification-reads");
+      channel.current.onmessage = sync;
+    }
+    if (typeof EventSource !== "undefined") {
+      stream = new EventSource(`${API_URL}/notifications/stream?replay=0`, { withCredentials: true });
+      stream.addEventListener("ready", () => {
+        setConnected(true);
+        sync();
       });
-      if (isNew) {
-        setUnreadCount((current) => event.readAt ? current : current + 1);
-      }
-    });
-    stream.onerror = () => setConnected(false);
+      stream.addEventListener("notification", sync);
+      stream.addEventListener("read-sync", sync);
+      stream.onerror = () => setConnected(false);
+    }
+    window.addEventListener("focus", sync);
+    const fallback = setInterval(() => {
+      if (!document.hidden && stream?.readyState !== 1) sync();
+    }, 60000);
     return () => {
-      setConnected(false);
-      stream.close();
+      ++sequence.current;
+      clearTimeout(timer.current);
+      timer.current = null;
+      channel.current?.close();
+      channel.current = null;
+      clearInterval(fallback);
+      window.removeEventListener("focus", sync);
+      stream?.close();
     };
-  }, [user]);
-
-  const value = useMemo(() => ({
-    events,
-    unreadCount,
-    connected,
-    loading,
-    error,
-    refreshUnreadCount,
-    refresh,
-    markRead,
-    markAllRead,
-  }), [connected, error, events, loading, markAllRead, markRead, refresh, refreshUnreadCount, unreadCount]);
+  }, [identity, refreshUnreadCount, sync]);
 
   return (
-    <NotificationUnreadContext.Provider value={value}>
+    <NotificationUnreadContext.Provider value={{ unreadCount, revision, connected, error, sync, broadcastRead }}>
       {children}
     </NotificationUnreadContext.Provider>
   );

@@ -54,11 +54,22 @@ describe("notifications", () => {
 
   it("loads recent notifications from the API", async () => {
     const notificationsApi = async (path) => {
-      expect(path).toBe("/notifications?limit=75");
+      expect(path).toBe("/notifications?limit=50&filter=all&includeCount=0");
       return { data: events };
     };
 
-    await expect(loadNotifications({ notificationsApi })).resolves.toEqual(events);
+    await expect(loadNotifications({ notificationsApi })).resolves.toEqual({ data: events });
+  });
+
+  it("keeps the unread filter when fetching older pages", async () => {
+    const notificationsApi = async path => {
+      const params = new URL(path, "https://example.test").searchParams;
+      expect(params.get("cursor")).toBe("previous-id");
+      expect(params.get("filter")).toBe("unread");
+      return { data: events, next: "next-id" };
+    };
+    const result = await loadNotifications({ notificationsApi, filter: "unread", cursor: "previous-id" });
+    expect(result.next).toBe("next-id");
   });
 
   it("renders the real-time transparency feed", () => {
@@ -124,18 +135,13 @@ describe("notifications", () => {
     expect(contextSource).toContain("unreadCount");
     expect(contextSource).toContain("refreshUnreadCount");
     expect(contextSource).toContain("/notifications/unread-count");
-    expect(contextSource).toContain("markRead");
-    expect(contextSource).toContain("markAllRead");
-    expect(contextSource).toContain("/notifications/read");
-    expect(contextSource).toContain("!event.readAt");
-    expect(contextSource).toContain("Math.max(0, current - notificationIds.length)");
-    expect(contextSource).toContain("setUnreadCount(Number(response.unreadCount || 0))");
-    expect(contextSource).not.toContain("markAllRead(nextEvents)");
-    expect(contextSource).not.toContain("markAllRead(events)");
+    expect(contextSource).toContain("read-sync");
+    expect(source).toContain("/notifications/read-all");
+    expect(source).toContain("Notification pages");
     expect(contextSource).not.toContain("localStorage");
     expect(source).not.toContain("useSharedTracker && events.length");
     expect(source).toContain("markEventRead");
-    expect(source).toContain("markVisibleRead");
+    expect(source).toContain("markAllRead");
     expect(source).toContain("actionTarget");
     expect(source).toContain("target.adminPage");
     expect(source).toContain("target.memberPage");

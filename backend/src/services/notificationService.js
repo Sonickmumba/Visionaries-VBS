@@ -264,7 +264,8 @@ function broadcastNotification(event) {
   for (const [clientId, client] of clients.entries()) {
     try {
       if (!audienceMatches(event, client.user)) continue;
-      writeEvent(client.res, "notification", event);
+      if (event.readSync) writeEvent(client.res, "read-sync", {});
+      else writeEvent(client.res, "notification", event);
     } catch {
       clients.delete(clientId);
     }
@@ -345,70 +346,75 @@ export function recentNotifications({ limit = 50 } = {}) {
   return events.slice(0, Math.max(1, Math.min(Number(limit) || 50, MAX_EVENTS)));
 }
 
-export async function listNotifications(db, { user, limit = 50 } = {}) {
+// All inbox operations share the same visibility predicate. Financial broadcasts stay public to members.
+const visible = `n.archived_at IS NULL AND (
+  (n.recipient_mode = 'AUDIENCE' AND n.audience IN ('ALL', $2))
+  OR EXISTS (SELECT 1 FROM notification_recipients nr
+             WHERE nr.notification_id=n.id AND nr.user_id=$1)
+)`;
+// EXCEPT avoids a quadratic anti-join when a large bulk read precedes auto-analyze.
+const unreadIds = `SELECT n.id FROM notifications n WHERE ${visible}
+  EXCEPT SELECT notification_id FROM notification_read_receipts WHERE user_id=$1`;
+const filters = {
+  all: "TRUE",
+  unread: "r.read_at IS NULL",
+  declarations: "n.type LIKE 'DECLARATION%'",
+  loans: "n.type LIKE 'LOAN%'",
+  financial: "n.type ~ 'PENALTY|COMMON_INTEREST|MONTHLY_CLOSING'",
+};
+
+export async function listNotifications(db, { user, limit = 50, cursor, filter = "all", includeCount = true } = {}) {
   const runQuery = typeof db === "function" ? db : db?.query;
   const bounded = Math.max(1, Math.min(Number(limit) || 50, MAX_EVENTS));
   if (!runQuery) {
     const data = recentNotifications({ limit: bounded }).filter((event) => audienceMatches(event, user));
     return { data, unreadCount: data.length };
   }
+  // Resolve the cursor in PostgreSQL to retain timestamp microseconds.
+  const params = [user.id, user.role, bounded + 1];
+  if (cursor) params.push(cursor);
   const { rows } = await runQuery(
     `SELECT n.*, r.read_at
      FROM notifications n
-     LEFT JOIN notification_read_receipts r
-       ON r.notification_id = n.id AND r.user_id = $1
-     WHERE n.archived_at IS NULL
-       AND (
-         n.recipient_mode = 'AUDIENCE' AND (n.audience = 'ALL' OR n.audience = $2)
-         OR EXISTS (
-           SELECT 1 FROM notification_recipients nr
-           WHERE nr.notification_id = n.id AND nr.user_id = $1
-         )
-       )
-     ORDER BY n.created_at DESC
-     LIMIT $3`,
-    [user.id, user.role, bounded]
+     LEFT JOIN LATERAL (
+       SELECT read_at FROM notification_read_receipts
+       WHERE notification_id=n.id AND user_id=$1 LIMIT 1
+     ) r ON TRUE
+     WHERE ${visible} AND ${filters[filter]}
+       ${cursor ? "AND (n.created_at,n.id) < (SELECT created_at,id FROM notifications WHERE id=$4)" : ""}
+     ORDER BY n.created_at DESC, n.id DESC
+     LIMIT $3`, params
   );
-  const data = rows.map(toCamelEvent);
-  const unreadCount = await countUnreadNotifications(db, { user });
-  return { data, unreadCount };
+  const data = rows.slice(0, bounded).map(toCamelEvent);
+  const result = { data, next: rows.length > bounded ? data.at(-1).id : null };
+  if (includeCount) result.unreadCount = await countUnreadNotifications(db, { user });
+  return result;
 }
 
 export async function countUnreadNotifications(db, { user } = {}) {
   const runQuery = typeof db === "function" ? db : db?.query;
   if (!runQuery || !user?.id) return 0;
   const { rows } = await runQuery(
-    `SELECT COUNT(*)::int AS unread_count
-     FROM notifications n
-     WHERE n.archived_at IS NULL
-       AND (
-         n.recipient_mode = 'AUDIENCE' AND (n.audience = 'ALL' OR n.audience = $2)
-         OR EXISTS (
-           SELECT 1 FROM notification_recipients nr
-           WHERE nr.notification_id = n.id AND nr.user_id = $1
-         )
-       )
-       AND NOT EXISTS (
-         SELECT 1
-         FROM notification_read_receipts r
-         WHERE r.notification_id = n.id AND r.user_id = $1
-       )`,
+    `SELECT COUNT(*)::int AS unread_count FROM (${unreadIds}) inbox`,
     [user.id, user.role]
   );
   return Number(rows[0]?.unread_count || 0);
 }
 
-export async function markNotificationsRead(db, { userId, notificationIds = [] } = {}) {
+export async function markNotificationsRead(db, { user, notificationIds = [], all = false }) {
   const runQuery = typeof db === "function" ? db : db?.query;
-  if (!runQuery || !userId || !notificationIds.length) return { read: 0 };
+  if (!user?.id || (!all && !notificationIds.length)) return { read: 0 };
+  // One statement snapshot keeps concurrent arrivals unread. Retries cannot duplicate receipts.
+  const params = [user.id, user.role];
+  if (!all) params.push(notificationIds);
+  const eligible = all ? unreadIds : `SELECT n.id FROM notifications n WHERE ${visible} AND n.id = ANY($3::uuid[])`;
   const { rowCount } = await runQuery(
     `INSERT INTO notification_read_receipts (notification_id, user_id)
-     SELECT id, $1
-     FROM notifications
-     WHERE id = ANY($2::uuid[])
-     ON CONFLICT (notification_id, user_id) DO NOTHING`,
-    [userId, notificationIds]
+     SELECT id, $1 FROM (${eligible}) inbox ORDER BY id
+     ON CONFLICT (notification_id, user_id) DO NOTHING`, params
   );
+  if (rowCount) void publishFanout({ readSync: true, recipientUserIds: [user.id] })
+    .catch(error => console.warn("Read status sync failed", error.message));
   return { read: rowCount || 0 };
 }
 
@@ -441,7 +447,7 @@ export async function startNotificationFanoutSubscriber() {
       if (channel !== FANOUT_CHANNEL) return;
       try {
         const event = JSON.parse(payload);
-        events = [event, ...events.filter((item) => item.id !== event.id)].slice(0, MAX_EVENTS);
+        if (!event.readSync) events = [event, ...events.filter((item) => item.id !== event.id)].slice(0, MAX_EVENTS);
         broadcastNotification(event);
       } catch {
         // Ignore malformed pub/sub messages.
@@ -464,13 +470,6 @@ export async function streamNotifications(req, res, db) {
 
   clients.set(clientId, { res, user: req.user });
   writeEvent(res, "ready", { clientId, connectedAt: new Date().toISOString() });
-  const { data } = await listNotifications(db, { user: req.user, limit: 25 }).catch(() => ({
-    data: recentNotifications({ limit: 25 }).filter((event) => audienceMatches(event, req.user)),
-  }));
-  for (const event of data.reverse()) {
-    writeEvent(res, "notification", event);
-  }
-
   const heartbeat = setInterval(() => {
     if (!clients.has(clientId)) return;
     writeEvent(res, "heartbeat", { at: new Date().toISOString() });
@@ -480,6 +479,15 @@ export async function streamNotifications(req, res, db) {
     clearInterval(heartbeat);
     clients.delete(clientId);
   });
+  // The paginated UI fetches its own snapshot on connection and reconnection.
+  if (req.query?.replay === "0") return;
+  const { data } = await listNotifications(db, { user: req.user, limit: 25, includeCount: false }).catch(() => ({
+    data: recentNotifications({ limit: 25 }).filter((event) => audienceMatches(event, req.user)),
+  }));
+  for (const event of data.reverse()) {
+    if (!clients.has(clientId)) return;
+    writeEvent(res, "notification", event);
+  }
 }
 
 export function clearNotificationsForTests() {

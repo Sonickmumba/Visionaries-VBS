@@ -48,7 +48,10 @@ try {
   const email = "new@example.com";
   await post("auth/signup",{email,password:"Strong#Test123",firstName:"Test",lastName:"Account"}).expect(201);
   await reset();
-  await post("auth/login",{email:"admin@example.com",password:"password123"}).expect(200);
+  await post("auth/mfa/resend",{}).expect(401);
+  const initial = await post("auth/login",{email:"admin@example.com",password:"password123"}).expect(200);
+  assert(initial.body.expiresIn > 0 && initial.body.resendAfter > 0);
+  await post("auth/mfa/resend",{}).expect(429);
   await post("auth/login",{email:"admin@example.com",password:"password123"}).expect(429);
   assert.equal(calls.length,0);
   const userId = (await query("SELECT id FROM users WHERE email=$1",[email])).rows[0].id;
@@ -66,7 +69,26 @@ try {
   assert(verify && before.every(row=>!row.payload.includes(verify)));
   assert.equal((await query("SELECT FROM auth_email_jobs WHERE outcome='accepted' AND payload IS NULL")).rowCount,3);
   const code = calls[0].text.match(/\d{6}/)[0];
-  csrf = (await post("auth/mfa/verify",{code}).expect(200)).body.csrfToken;
+  const challenge = async () => (await query("SELECT sess->'pendingAdminMfa' AS mfa FROM user_sessions WHERE sess->'pendingAdminMfa' IS NOT NULL")).rows[0].mfa;
+  const old = await challenge();
+  // Advance the issuance window in this disposable database only.
+  await query("UPDATE auth_rate_windows SET expires_at=now() WHERE expires_at<=now()+interval '60 seconds'");
+  const replacement = await post("auth/mfa/resend",{}).expect(200);
+  assert(replacement.body.expiresIn <= initial.body.expiresIn);
+  const current = await challenge();
+  assert.equal(current.expiresAt,old.expiresAt);
+  assert.equal(current.attemptGroup,old.attemptGroup);
+  assert.notEqual(current.challengeId,old.challengeId);
+  let newCode;
+  await drain(query,async (kind,message) => {
+    assert.equal(kind,"ADMIN_MFA");
+    newCode = message.code;
+    return {skipped:false};
+  });
+  assert(newCode && newCode!==code);
+  await post("auth/mfa/verify",{code}).expect(401);
+  csrf = (await post("auth/mfa/verify",{code:newCode}).expect(200)).body.csrfToken;
+  await post("auth/mfa/resend",{}).expect(401);
   await post("settings/users",{email:"invite@example.com",role:"MEMBER"}).expect(201);
   status = 429;
   await drain(query);

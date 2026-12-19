@@ -8,7 +8,7 @@ import { HttpError } from "../utils/httpError.js";
 
 const minute = 60000;
 const routes = new Set(["login","signup","forgot-password","resend-verification",
-  "verify-email","reset-password","accept-invite","mfa/verify"]);
+  "verify-email","reset-password","accept-invite","mfa/verify","mfa/resend"]);
 
 function rule(scope, value, max, ms = env.authRateLimitWindowMs) {
   const digest = createHmac("sha256",env.sessionSecret).update("auth-limit/"+scope+"/"+value).digest("hex");
@@ -42,7 +42,7 @@ export function identityRules(req) {
     const challenge = req.session?.pendingAdminMfa;
     if (!challenge?.userId) return [];
     return [
-      rule("mfa-challenge",challenge.challengeId || req.sessionID,5,env.adminMfaTtlMinutes*minute),
+      rule("mfa-challenge",challenge.attemptGroup || challenge.challengeId || req.sessionID,5,env.adminMfaTtlMinutes*minute),
       rule("mfa-account",challenge.userId,env.authRateLimitMax),
     ];
   }

@@ -1,3 +1,4 @@
+import { passwordError } from "./authFeedback.js";
 import React, { useState } from "react";
 import { ArrowLeft, ArrowRight, Eye, EyeOff, Lock, Mail, Smartphone, UserRound, UserPlus } from "lucide-react";
 import { api } from "../../api/client.js";
@@ -40,8 +41,8 @@ export function validateSignupForm({ firstName, lastName, email, password, confi
   }
   if (!String(password || "")) {
     errors.password = "Password is required.";
-  } else if (String(password).length < 10) {
-    errors.password = "Password must be at least 10 characters.";
+  } else if (passwordError(password)) {
+    errors.password = passwordError(password);
   }
   if (!String(confirmPassword || "")) {
     errors.confirmPassword = "Confirm your password.";
@@ -100,7 +101,7 @@ function AuthInput({ label, icon: Icon, error, action, desktop = false, ...props
   );
 }
 
-export function SignupPage({ onSignup, onBackToLogin, onBackToWelcome, authApi = api }) {
+export function SignupPage({ onVerifyEmail, onSignup, onBackToLogin, onBackToWelcome, authApi = api }) {
   const [form, setForm] = useState({
     firstName: "",
     lastName: "",
@@ -133,6 +134,7 @@ export function SignupPage({ onSignup, onBackToLogin, onBackToWelcome, authApi =
     setLoading(true);
     try {
       const session = await performSignup({ form, authApi });
+      setForm(current => ({ ...current, password:"", confirmPassword:"" }));
       setSuccess(session);
     } catch (err) {
       setError(err.validationErrors ? "Check the highlighted fields." : err.message || "Signup failed.");
@@ -176,7 +178,7 @@ export function SignupPage({ onSignup, onBackToLogin, onBackToWelcome, authApi =
             </button>
           )}
         />
-        {desktop ? <small className="-mt-2 text-[13px] font-normal leading-5 text-charcoal/60 md:text-[11px] md:leading-4">Use at least 10 characters.</small> : null}
+        <small className="text-xs text-charcoal/80">Use at least 10 characters. Include uppercase and lowercase letters, a number and a symbol.</small>
         <AuthInput
           label="Confirm Password"
           value={form.confirmPassword}
@@ -225,6 +227,7 @@ export function SignupPage({ onSignup, onBackToLogin, onBackToWelcome, authApi =
                 We’ll send a verification link to {success.email || "your email"}. Verify your email, then wait for administrator approval before signing in.
               </Alert>
               <DevEmailLink delivery={success.delivery} />
+              {onVerifyEmail && <Button type="button" onClick={() => onVerifyEmail(success.email)}>Request another verification link</Button>}
               <Button type="button" variant="secondary" onClick={onBackToLogin}>Back to Login</Button>
             </section>
           </AuthDesktopShell>
@@ -247,6 +250,7 @@ export function SignupPage({ onSignup, onBackToLogin, onBackToWelcome, authApi =
                 We’ll send a verification link to {success.email || "your email"}. Verify your email, then wait for administrator approval before signing in.
               </Alert>
               <DevEmailLink delivery={success.delivery} />
+              {onVerifyEmail && <Button type="button" onClick={() => onVerifyEmail(success.email)}>Request another verification link</Button>}
               <Button type="button" variant="secondary" onClick={onBackToLogin}>Back to Login</Button>
             </div>
           </section>

@@ -1,3 +1,4 @@
+import { useCountdown } from "./authFeedback.js";
 import React, { useState } from "react";
 import { ArrowLeft, ArrowRight, Eye, EyeOff, Lock, Mail, ShieldCheck, UserRound } from "lucide-react";
 import { api } from "../../api/client.js";
@@ -13,7 +14,7 @@ const phoneFrameClass = "relative min-h-[min(932px,calc(100svh-24px))] w-[min(10
 
 const backButtonClass = "absolute left-[22px] top-[58px] z-[8] grid h-[42px] w-[42px] place-items-center rounded-app border border-cream/25 bg-cream/10 text-cream backdrop-blur transition hover:bg-cream/20 max-[430px]:top-7 max-[380px]:top-5";
 const loginHeroClass = "relative z-[2] grid min-h-[436px] content-start justify-items-center gap-2.5 px-[34px] pb-[84px] pt-[112px] text-center max-[430px]:h-[43svh] max-[430px]:min-h-[270px] max-[430px]:max-h-[390px] max-[430px]:shrink-0 max-[430px]:gap-2 max-[430px]:px-[26px] max-[430px]:pb-[72px] max-[430px]:pt-[72px] max-[380px]:pb-12 max-[380px]:pt-[68px] [@media(max-width:430px)_and_(max-height:700px)]:gap-1.5 [@media(max-width:430px)_and_(max-height:700px)]:pt-10 [@media(max-width:430px)_and_(max-height:620px)]:h-[282px] [@media(max-width:430px)_and_(max-height:620px)]:min-h-0 [@media(max-width:430px)_and_(max-height:620px)]:px-5 [@media(max-width:430px)_and_(max-height:620px)]:pb-10 [@media(max-width:430px)_and_(max-height:620px)]:pt-8";
-const loginSheetClass = "relative z-[4] -mt-[58px] flex min-h-[496px] w-full flex-col gap-3.5 rounded-t-[38px] px-[38px] pb-[34px] pt-12 text-charcoal shadow-[0_-20px_46px_rgba(31,41,51,0.14)] max-[430px]:-mt-[54px] max-[430px]:min-h-0 max-[430px]:flex-1 max-[430px]:gap-3 max-[430px]:px-6 max-[430px]:pb-[max(22px,env(safe-area-inset-bottom))] max-[430px]:pt-11 max-[380px]:-mt-8 max-[380px]:gap-2.5 max-[380px]:pt-7";
+const loginSheetClass = "relative z-[4] -mt-[58px] flex min-h-[496px] w-full flex-col gap-3.5 rounded-t-[38px] px-[38px] pb-[34px] pt-12 text-charcoal shadow-[0_-20px_46px_rgba(31,41,51,0.14)] max-[430px]:-mt-[54px] max-[430px]:min-h-0 max-[430px]:flex-1 max-[430px]:overflow-y-auto max-[430px]:gap-3 max-[430px]:px-6 max-[430px]:pb-[max(22px,env(safe-area-inset-bottom))] max-[430px]:pt-11 max-[380px]:-mt-8 max-[380px]:gap-2.5 max-[380px]:pt-7";
 const primaryActionClass = "mt-1 grid h-14 shrink-0 grid-cols-[1fr_auto] items-center rounded-[18px] border-0 bg-gradient-to-br from-emerald to-forest px-4 text-xl font-black text-cream shadow-[0_14px_34px_rgba(13,59,46,0.22)] transition hover:-translate-y-0.5 disabled:cursor-wait disabled:opacity-70 max-[430px]:h-[54px] max-[430px]:text-lg max-[380px]:h-[50px] max-[380px]:text-base [@media(max-width:430px)_and_(max-height:620px)]:h-11";
 const inputActionClass = "grid h-[34px] w-[34px] place-items-center rounded-full border-0 bg-transparent text-forest transition hover:bg-emerald/10";
 const desktopLoginFormClass = "grid gap-4";
@@ -122,13 +123,17 @@ export function LoginPage({
   onForgotPassword,
   onBackToWelcome,
   authApi = api,
-  initialEmail = "admin@example.com",
+  initialEmail = "",
+  onVerifyEmail,
 }) {
   const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState("");
   const rememberMe = true;
   const [mfaRequired, setMfaRequired] = useState(false);
   const [mfaCode, setMfaCode] = useState("");
+  const [expires, startExpiry] = useCountdown();
+  const [cooldown, startCooldown] = useCountdown();
+  const [resent, setResent] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState({});
   const [error, setError] = useState("");
@@ -136,8 +141,33 @@ export function LoginPage({
   const navigateSignup = onNavigateSignup || onSignup;
   const navigateForgot = onNavigateForgot || onForgotPassword;
 
+  function showChallenge(response, replacement) {
+    setMfaRequired(true);
+    setResent(replacement);
+    setMfaCode("");
+    setPassword("");
+    setShowPassword(false);
+    startExpiry(response.expiresIn ?? 600);
+    startCooldown(response.resendAfter ?? 60);
+    setError("");
+  }
+
+  async function resendCode() {
+    if (loading || cooldown || !expires) return;
+    setLoading(true);
+    setError("");
+    try {
+      showChallenge(await authApi("/auth/mfa/resend", { method:"POST" }), true);
+    } catch (err) {
+      if (err.retryAfter) startCooldown(err.retryAfter);
+      if (err.status === 401) startExpiry(0);
+      setError(friendlyLoginError(err));
+    } finally { setLoading(false); }
+  }
+
   async function submit(event) {
     event.preventDefault();
+    if (loading || (mfaRequired && !expires)) return;
     setError("");
     if (mfaRequired) {
       if (!/^\d{6}$/.test(mfaCode.trim())) {
@@ -166,9 +196,7 @@ export function LoginPage({
     try {
       const session = await performLogin({ email, password, authApi });
       if (session.mfaRequired) {
-        setMfaRequired(true);
-        setPassword("");
-        setError("");
+        showChallenge(session, false);
         return;
       }
       onLogin?.(session.user, landingPageForRole(session.user?.role), { rememberMe });
@@ -191,7 +219,8 @@ export function LoginPage({
             if (errors.email) setErrors((current) => ({ ...current, email: "" }));
           }}
           type="email"
-          placeholder="Phone Number or Email"
+          placeholder="Email address"
+          readOnly={mfaRequired || loading}
           autoComplete="email"
           error={errors.email}
           icon={desktop ? Mail : UserRound}
@@ -202,7 +231,9 @@ export function LoginPage({
           <AuthInput
             label="Admin verification code"
             value={mfaCode}
-            onChange={(event) => setMfaCode(event.target.value)}
+            onChange={(event) => setMfaCode(event.target.value.replace(/\D/g, "").slice(0,6))}
+            inputMode="numeric"
+            readOnly={!expires || loading}
             type="text"
             placeholder="6-digit code"
             autoComplete="one-time-code"
@@ -231,17 +262,29 @@ export function LoginPage({
           />
         )}
 
-        {mfaRequired && <button type="button" disabled={loading} className="text-forest font-bold"
-          onClick={() => { setMfaRequired(false); setMfaCode(""); setError(""); }}>Restart sign-in</button>}
+        {mfaRequired && <div className="grid gap-2 text-sm text-forest">
+          <p className="m-0">{expires
+            ? (resent ? "Use the newest code. " : "Check your email. ") + "Code expires in " + Math.floor(expires/60) + ":" + String(expires%60).padStart(2,"0")
+            : "Code expired. Restart sign-in to request another."}</p>
+          <div className="flex flex-wrap justify-between gap-2 font-bold">
+            {expires > 0 && <button type="button" disabled={loading || cooldown > 0} onClick={resendCode}>
+              {cooldown ? "Resend in " + cooldown + "s" : "Resend code"}
+            </button>}
+            <button type="button" disabled={loading} onClick={() => {
+              setMfaRequired(false); setMfaCode(""); setError(""); startExpiry(0); startCooldown(0);
+            }}>Restart sign-in</button>
+          </div>
+        </div>}
         {!mfaRequired ? (
-          <div className="flex min-h-7 justify-end">
-            <button type="button" className={`border-0 bg-transparent text-[14px] font-semibold text-forest ${desktop ? "hover:underline" : "font-black"}`} onClick={navigateForgot}>Forgot password?</button>
+          <div className="flex min-h-7 flex-wrap justify-between gap-2">
+            {onVerifyEmail && <button type="button" disabled={loading} className="text-sm font-semibold text-forest" onClick={() => onVerifyEmail(email)}>Verify email</button>}
+            <button type="button" className={`border-0 bg-transparent text-[14px] font-semibold text-forest ${desktop ? "hover:underline" : "font-black"}`} disabled={loading} onClick={() => navigateForgot?.(email)}>Forgot password?</button>
           </div>
         ) : null}
 
         {error ? <Alert tone="danger" title="Unable to log in">{error}</Alert> : null}
 
-        <button type="submit" className={actionClass} disabled={loading} aria-busy={loading ? "true" : undefined}>
+        <button type="submit" className={actionClass} disabled={loading || (mfaRequired && !expires)} aria-busy={loading ? "true" : undefined}>
           <span>{mfaRequired ? "Verify Code" : "Log In"}</span>
           <ArrowRight size={26} aria-hidden="true" />
         </button>

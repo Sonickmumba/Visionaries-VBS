@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import { api, clearSession } from "./api/client.js";
 import { BrandMark } from "./components/BrandMark.jsx";
 import { SplashScreen } from "./components/SplashScreen.jsx";
@@ -62,9 +62,26 @@ export function App() {
         : new URLSearchParams(window.location.search).has("inviteToken") ? "invite"
           : "login"
   ));
-  const resetToken = useMemo(() => new URLSearchParams(window.location.search).get("resetToken") || "", []);
-  const verifyToken = useMemo(() => new URLSearchParams(window.location.search).get("verifyToken") || "", []);
-  const inviteToken = useMemo(() => new URLSearchParams(window.location.search).get("inviteToken") || "", []);
+  const [contact, setContact] = useState("");
+  const [links, setLinks] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return {resetToken:params.get("resetToken") || "", verifyToken:params.get("verifyToken") || "",
+      inviteToken:params.get("inviteToken") || ""};
+  });
+  const {resetToken, verifyToken, inviteToken} = links;
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    for (const key of ["resetToken", "verifyToken", "inviteToken"]) url.searchParams.delete(key);
+    if (url.href !== window.location.href) window.history.replaceState(window.history.state, "", url.href);
+  }, []);
+  function openAccess(mode, email = "") {
+    setLinks({});
+    setNotice("");
+    setContact(email.trim().toLowerCase());
+    setAuthMode(mode);
+  }
+  function openVerification(email) { openAccess("verify",email); }
+  function backToLogin() { openAccess("login", contact); }
   const backToWelcome = resetToken ? undefined : () => {
     setShowWelcomeSplash(true);
     setAuthMode("login");
@@ -72,6 +89,8 @@ export function App() {
 
   useEffect(() => {
     function end(event) {
+      setContact("");
+      setLinks({});
       setUser(null);
       setNavigationIntent(null);
       setLogoutState("");
@@ -129,36 +148,41 @@ export function App() {
   }, [authMode, user]);
 
   const authFallback = authMode === "signup" ? (
-    <SignupPage onSignup={(nextUser) => {
+    <SignupPage onVerifyEmail={openVerification} onSignup={(nextUser) => {
       setUser(nextUser);
       setShowWelcomeSplash(false);
       navigate(nextUser.role === "MEMBER" ? "member-dashboard" : "dashboard");
-    }} onBackToLogin={() => setAuthMode("login")} onBackToWelcome={backToWelcome} />
+    }} onBackToLogin={backToLogin} onBackToWelcome={backToWelcome} />
   ) : authMode === "forgot" ? (
     <PasswordRecoveryPage
+      initialEmail={contact}
       initialToken={resetToken}
-      onBackToLogin={() => setAuthMode("login")}
+      onBackToLogin={backToLogin}
       onBackToWelcome={backToWelcome}
     />
   ) : authMode === "verify" ? (
     <EmailVerificationPage
+      email={contact}
       token={verifyToken}
-      onBackToLogin={() => setAuthMode("login")}
+      onBackToLogin={backToLogin}
     />
   ) : authMode === "invite" ? (
     <AcceptInvitationPage
       token={inviteToken}
       onAccepted={(nextUser) => {
+        setLinks({});
         notifyTabs();
         setNotice("");
         setUser(nextUser);
         setShowWelcomeSplash(false);
         navigate(nextUser.role === "MEMBER" ? "member-dashboard" : "dashboard");
       }}
-      onBackToLogin={() => setAuthMode("login")}
+      onBackToLogin={backToLogin}
     />
   ) : (
     <LoginPage
+      initialEmail={contact}
+      onVerifyEmail={openVerification}
       onLogin={(nextUser) => {
         notifyTabs();
         setNotice("");
@@ -167,7 +191,7 @@ export function App() {
         navigate(nextUser.role === "MEMBER" ? "member-dashboard" : "dashboard");
       }}
       onSignup={() => setAuthMode("signup")}
-      onForgotPassword={() => setAuthMode("forgot")}
+      onForgotPassword={email => openAccess("forgot",email)}
       onBackToWelcome={backToWelcome}
     />
   );
@@ -184,6 +208,8 @@ export function App() {
     setLogoutState("");
     setNotice("");
     setUser(null);
+    setContact("");
+    if (resetToken || inviteToken || verifyToken) return;
     setShowWelcomeSplash(true);
     setAuthMode("login");
   }
@@ -210,6 +236,15 @@ export function App() {
       {notice && authMode === "login" && <div role="status" className="bg-forest p-3 text-center text-white">{notice}</div>}
       <Suspense fallback={null}>{authFallback}</Suspense>
     </>;
+  }
+
+  if (resetToken || inviteToken || verifyToken) {
+    return <main className="grid min-h-screen place-content-center gap-4 p-6 text-center">
+      <h1 className="text-xl font-bold">You’re already signed in</h1>
+      <p>Sign out to continue with the email link, or stay in your current account.</p>
+      <button className="btn primary" onClick={logout}>Sign out and continue</button>
+      <button className="btn secondary" onClick={() => setLinks({})}>Stay signed in</button>
+    </main>;
   }
 
   if (user.is_active === false) {

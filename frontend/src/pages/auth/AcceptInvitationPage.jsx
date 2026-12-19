@@ -1,3 +1,4 @@
+import { passwordError } from "./authFeedback.js";
 import React, { useState } from "react";
 import { ArrowLeft, Eye, EyeOff, KeyRound, Lock, UserCheck } from "lucide-react";
 import { api } from "../../api/client.js";
@@ -9,7 +10,7 @@ import "../../styles/auth.css";
 export function validateAcceptInviteForm({ password, confirmPassword }) {
   const errors = {};
   if (!String(password || "")) errors.password = "Password is required.";
-  else if (String(password).length < 10) errors.password = "Password must be at least 10 characters.";
+  else if (passwordError(password)) errors.password = passwordError(password);
   if (!String(confirmPassword || "")) errors.confirmPassword = "Confirm your password.";
   else if (password !== confirmPassword) errors.confirmPassword = "Passwords do not match.";
   return errors;
@@ -44,7 +45,9 @@ export function AcceptInvitationPage({ token = "", onAccepted, onBackToLogin, au
       if (response.signInRequired) return onBackToLogin?.();
       onAccepted?.(response.user, landingPageForRole(response.user?.role));
     } catch (err) {
-      setError(err.message || "Invitation could not be accepted.");
+      setError(/expired|already been used|invalid or|no longer available/i.test(err.message)
+        ? "This invitation is no longer valid. If you already accepted, sign in. Otherwise ask your administrator for another invitation."
+        : err.message || "Invitation could not be accepted.");
     } finally {
       setLoading(false);
     }
@@ -55,7 +58,7 @@ export function AcceptInvitationPage({ token = "", onAccepted, onBackToLogin, au
       eyebrow="Account invitation"
       title="Set your password"
       description="Accept your invitation and create a secure password for your account."
-      note="Use at least 10 characters. Your invitation token is validated securely when you continue."
+      note="Use at least 10 characters with uppercase and lowercase letters, a number and a symbol."
       icon={UserCheck}
     >
       <form className="grid gap-4" onSubmit={submit} noValidate>

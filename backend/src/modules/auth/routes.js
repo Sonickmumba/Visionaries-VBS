@@ -88,6 +88,15 @@ authRouter.get("/csrf", (req, res) => {
   res.json({ csrfToken: ensureCsrfToken(req) });
 });
 
+function challengeStatus(req) {
+  return {
+    mfaRequired: true,
+    expiresIn: Math.max(0, Math.ceil((req.session.pendingAdminMfa.expiresAt - Date.now()) / 1000)),
+    resendAfter: env.authEmailCooldown,
+    message: "Check your admin email for a verification code.",
+  };
+}
+
 authRouter.post("/login", authRateLimit, validate(loginSchema), (req, res, next) => {
   passport.authenticate("local", async (error, user, info) => {
     try {
@@ -102,7 +111,7 @@ authRouter.post("/login", authRateLimit, validate(loginSchema), (req, res, next)
         await limitMfaIssue(req, res, user.id);
         await beginAdminMfa(req, user, info.version);
         await auditLoginAttempt({ req, user, success: false, reason: "Admin MFA challenge issued" });
-        return res.json({ mfaRequired: true, message: "Check your admin email for a verification code." });
+        return res.json(challengeStatus(req));
       }
 
       // Check that access did not change while password verification was queued.
@@ -120,6 +129,24 @@ authRouter.post("/login", authRateLimit, validate(loginSchema), (req, res, next)
       next(innerError);
     }
   })(req, res, next);
+});
+
+authRouter.post("/mfa/resend", async (req, res, next) => {
+  try {
+    const prior = req.session.pendingAdminMfa;
+    if (!prior || prior.expiresAt <= Date.now() || prior.failures >= 5) {
+      throw unauthorized("Verification code expired. Restart sign-in.");
+    }
+    await limitMfaIssue(req, res, prior.userId);
+    const { rows: [user] } = await query(
+      `SELECT id,email,role FROM users WHERE id=$1 AND role='ADMIN' AND is_active
+       AND email_verified_at IS NOT NULL AND updated_at=$2::timestamptz`,
+      [prior.userId, prior.version]
+    );
+    if (!user || !shouldRequireAdminMfa(user)) throw unauthorized("Verification code expired. Restart sign-in.");
+    await beginAdminMfa(req, user, prior.version, prior);
+    res.json(challengeStatus(req));
+  } catch (error) { next(error); }
 });
 
 authRouter.post("/mfa/verify", authRateLimit, validate(mfaVerifySchema), async (req, res, next) => {
@@ -196,6 +223,7 @@ authRouter.post("/resend-verification", authRateLimit, validate(resendVerificati
       return null;
     });
     res.json({
+      resendAfter: env.authEmailCooldown,
       message: "If the account needs verification, a new email will be sent.",
     });
   } catch (error) {
@@ -298,7 +326,7 @@ authRouter.post("/forgot-password", authRateLimit, validate(z.object({
         userId: user.id, tokenType: "PASSWORD_RESET", ttlHours: 0.5, req, message:{to:user.email},
       });
     });
-    res.json({ message: "If the email exists, a reset link will be sent." });
+    res.json({ resendAfter: env.authEmailCooldown, message: "If the email exists, a reset link will be sent." });
   } catch (error) {
     next(error);
   }

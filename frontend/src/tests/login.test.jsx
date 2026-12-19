@@ -74,7 +74,8 @@ describe("login screen", () => {
 
     expect(html).toContain("Log In");
     expect(html).toContain("Back to welcome");
-    expect(html).toContain("Phone Number or Email");
+    expect(html).toContain("Email address");
+    expect(html).not.toContain("admin@example.com");
     expect(html).toContain("Password");
     expect(html).toContain("Forgot password?");
     expect(html).toContain("Sign Up");

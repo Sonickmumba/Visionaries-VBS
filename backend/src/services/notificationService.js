@@ -259,6 +259,7 @@ function frame(name, data) {
 
 function removeClient(client) {
   clearTimeout(client.pending);
+  clearTimeout(client.expiry);
   clients.delete(client.id);
   const sessions = sessionsByUser.get(client.user.id);
   sessions?.delete(client);
@@ -347,17 +348,26 @@ async function persistNotifications(query, batch) {
   return saved;
 }
 
+export function closeSessionStreams(userId, streamKey) {
+  if (!streamKey) return;
+  return publishFanout({ revokeUser: userId, streamKey });
+}
+
+function disconnect(userId, streamKey) {
+  for (const client of sessionsByUser.get(userId) || []) {
+    if (streamKey && client.streamKey !== streamKey) continue;
+    removeClient(client);
+    client.res.end();
+  }
+}
+
 export function revokeStreams(userId) {
   return publishFanout({ revokeUser: userId });
 }
 
 function broadcastNotification(event) {
   if (event.revokeUser) {
-    for (const client of sessionsByUser.get(event.revokeUser) || []) {
-      removeClient(client);
-      client.res.end();
-    }
-    return;
+    return disconnect(event.revokeUser, event.streamKey);
   }
   if (!clients.size) return;
   const message = event.readSync ? frame("read-sync", {}) : frame("notification", event);
@@ -597,6 +607,14 @@ export async function streamNotifications(req, res, db) {
   res.flushHeaders?.();
 
   const client = { id: clientId, user: req.user, res, signals: req.query?.signals === "1" };
+  client.streamKey = req.session?.streamKey;
+  if (req.session?.authenticatedAt) {
+    const remaining = req.session.authenticatedAt + env.sessionMaxAgeMs - Date.now();
+    client.expiry = setTimeout(() => {
+      removeClient(client);
+      res.end();
+    }, Math.max(0, remaining)).unref();
+  }
   clients.set(clientId, client);
   if (!sessionsByUser.has(req.user.id)) sessionsByUser.set(req.user.id, new Set());
   sessionsByUser.get(req.user.id).add(client);

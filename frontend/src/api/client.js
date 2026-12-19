@@ -3,13 +3,35 @@ export const API_URL = import.meta.env.VITE_API_URL || "http://localhost:4000/ap
 const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 let csrfToken = null;
 
-async function fetchCsrfToken() {
+let csrfRequest;
+let generation = 0;
+let expiryTimer;
+let signedIn = false;
+const authChanges = new Set(["/auth/login", "/auth/accept-invite", "/auth/mfa/verify"]);
+const publicAuth = path => path.startsWith("/auth/") && !["/auth/logout", "/auth/me"].includes(path);
+
+export function clearSession(reason) {
+  generation++;
+  signedIn = false;
+  csrfToken = csrfRequest = null;
+  clearTimeout(expiryTimer);
+  if (reason && typeof window !== "undefined") window.dispatchEvent(new CustomEvent("session-ended", { detail: reason }));
+}
+
+function fetchCsrfToken() {
   if (csrfToken) return csrfToken;
-  const response = await fetch(`${API_URL}/auth/csrf`, { credentials: "include" });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || !data.csrfToken) throw new Error(data.error || "Unable to prepare secure request");
-  csrfToken = data.csrfToken;
-  return csrfToken;
+  if (!csrfRequest) {
+    const start = generation;
+    csrfRequest = fetch(`${API_URL}/auth/csrf`, { credentials: "include", cache: "no-store", signal: AbortSignal.timeout(10000) })
+      .then(async response => {
+        const data = await response.json();
+        if (!response.ok || !data.csrfToken) throw new Error(data.error || "Unable to prepare secure request");
+        if (start !== generation) throw new Error("Session changed. Please try again.");
+        csrfToken = data.csrfToken;
+        return csrfToken;
+      }).finally(() => { if (start === generation) csrfRequest = null; });
+  }
+  return csrfRequest;
 }
 
 // Keep the same key for concurrent submits and ambiguous network failures.
@@ -50,7 +72,9 @@ export async function api(path, options = {}) {
   return entry.promise;
 }
 
-async function send(path, options) {
+async function send(path, options, retried = false) {
+  const start = generation;
+  const startedAt = Date.now();
   const method = (options.method || "GET").toUpperCase();
   const headers = {
     "Content-Type": "application/json",
@@ -59,6 +83,7 @@ async function send(path, options) {
   if (method === "POST" && path === "/monthly-closing/run") headers.Prefer = "respond-async";
   if (UNSAFE_METHODS.has(method)) {
     headers["X-CSRF-Token"] = await fetchCsrfToken();
+    if (start !== generation) throw new Error("Session changed. Please try again.");
   }
 
   const response = await fetch(`${API_URL}${path}`, {
@@ -69,9 +94,12 @@ async function send(path, options) {
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
   const data = await response.json().catch(error => {
-    if (response.ok && headers["Idempotency-Key"]) throw error;
+    if (response.ok && (headers["Idempotency-Key"] || path.startsWith("/auth/"))) throw error;
     return {};
   });
+  if (start !== generation && (path === "/auth/me" || authChanges.has(path))) {
+    throw new Error("Session changed. Please try again.");
+  }
   if (response.status === 202 && data.jobId) {
     for (let i = 0; i < 180; i++) {
       await new Promise(resolve => setTimeout(resolve, Math.min(3000, 300 * (i + 1))));
@@ -84,9 +112,30 @@ async function send(path, options) {
   if (response.status === 202 && data.reviewId) {
     throw Object.assign(new Error(data.message), { status: 202, reviewId: data.reviewId });
   }
-  if (data.csrfToken) csrfToken = data.csrfToken;
-  if (response.status === 403 && data.error?.toLowerCase?.().includes("csrf")) {
-    csrfToken = null;
+  if (start === generation) {
+    const rejected = response.status === 403 && data.details?.code === "CSRF_REJECTED";
+    if (rejected && headers["X-CSRF-Token"] === csrfToken) csrfToken = null;
+    // Only retry an auth request explicitly rejected before the handler ran.
+    if (rejected && !retried && (publicAuth(path) || path === "/auth/logout")) {
+      return send(path, options, true);
+    }
+    if (path === "/auth/logout" && (response.ok || response.status === 401)) {
+      clearSession();
+      return data;
+    }
+    if (signedIn && !publicAuth(path) && (response.status === 401 || rejected)) {
+      clearSession("Your session has ended or changed. Please sign in again.");
+    }
+    if (response.ok && data.csrfToken && (authChanges.has(path) || path === "/auth/me")) {
+      if (authChanges.has(path)) clearSession();
+      signedIn = true;
+      csrfToken = data.csrfToken;
+      if (Number.isFinite(data.sessionRemainingMs)) {
+        clearTimeout(expiryTimer);
+        expiryTimer = setTimeout(() => clearSession("Your session expired. Please sign in again."),
+          Math.max(0, data.sessionRemainingMs - (Date.now() - startedAt)));
+      }
+    }
   }
   if (!response.ok) {
     throw Object.assign(new Error(data.error || "Request failed"), { status: response.status });

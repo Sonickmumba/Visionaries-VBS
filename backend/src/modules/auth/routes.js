@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { closeSessionStreams } from "../../services/notificationService.js";
 import { sendPasswordResetEmail } from "../../services/emailDeliveryService.js";
 import express from "express";
 import bcrypt from "bcryptjs";
@@ -86,13 +88,19 @@ async function auditLoginAttempt({ req, user = null, success, reason }) {
 }
 
 async function loginWithRegeneratedSession(req, user) {
-  if (req.session?.regenerate) {
-    await promisify(req.session.regenerate.bind(req.session))();
-  }
+  // Passport regenerates the session before serializing the user.
   await promisify(req.login.bind(req))(user);
   req.session.authenticatedAt = Date.now();
-  return ensureCsrfToken(req);
+  req.session.streamKey = randomUUID();
+  const token = ensureCsrfToken(req);
+  await promisify(req.session.save.bind(req.session))();
+  return token;
 }
+
+authRouter.use((_req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
 
 authRouter.get("/csrf", (req, res) => {
   res.json({ csrfToken: ensureCsrfToken(req) });
@@ -136,7 +144,7 @@ authRouter.post("/login", authRateLimit, validate(loginSchema), async (req, res,
       const csrfToken = await loginWithRegeneratedSession(req, user);
       await query("UPDATE users SET last_login_at = now() WHERE id = $1", [user.id]);
       await auditLoginAttempt({ req, user, success: true, reason: "Successful login" });
-      res.json({ user, csrfToken });
+      res.json({ user, csrfToken, sessionRemainingMs: env.sessionMaxAgeMs });
     } catch (innerError) {
       next(innerError);
     }
@@ -157,7 +165,7 @@ authRouter.post("/mfa/verify", authRateLimit, validate(mfaVerifySchema), async (
     const csrfToken = await loginWithRegeneratedSession(req, user);
     await query("UPDATE users SET last_login_at = now() WHERE id = $1", [user.id]);
     await auditLoginAttempt({ req, user, success: true, reason: "Successful admin MFA login" });
-    res.json({ user, csrfToken });
+    res.json({ user, csrfToken, sessionRemainingMs: env.sessionMaxAgeMs });
   } catch (error) {
     next(error);
   }
@@ -263,20 +271,19 @@ authRouter.post("/accept-invite", authRateLimit, validate(acceptInvitationSchema
     });
     if (shouldRequireAdminMfa(user)) return res.json({ signInRequired: true });
     const csrfToken = await loginWithRegeneratedSession(req, user);
-    res.json({ message: "Invitation accepted.", user, csrfToken });
+    res.json({ message: "Invitation accepted.", user, csrfToken, sessionRemainingMs: env.sessionMaxAgeMs });
   } catch (error) {
     next(error);
   }
 });
 
 authRouter.post("/logout", requireAuth, async (req, res, next) => {
-  req.logout((logoutError) => {
-    if (logoutError) return next(logoutError);
-    req.session.destroy((destroyError) => {
-      if (destroyError) return next(destroyError);
-      res.clearCookie(env.sessionCookieName);
-      return res.json({ message: "Logged out" });
-    });
+  const streamKey = req.session.streamKey;
+  req.session.destroy(error => {
+    if (error) return next(error);
+    void closeSessionStreams(req.user.id, streamKey);
+    res.clearCookie(env.sessionCookieName);
+    res.json({ message: "Logged out" });
   });
 });
 
@@ -295,7 +302,11 @@ authRouter.get("/me", requireAuth, async (req, res, next) => {
           [currentMember.id]
         )
       : { rows: [] };
-    res.json({ user: req.user, member: currentMember, cycleMemberships: cycleMemberships.rows });
+    res.json({
+      user: req.user, member: currentMember, cycleMemberships: cycleMemberships.rows,
+      csrfToken: ensureCsrfToken(req),
+      sessionRemainingMs: Math.max(0, req.session.authenticatedAt + env.sessionMaxAgeMs - Date.now()),
+    });
   } catch (error) {
     next(error);
   }

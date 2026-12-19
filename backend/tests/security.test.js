@@ -63,7 +63,7 @@ describe("security hardening", () => {
       authRateLimitMax: 20, authRateLimitWindowMs: 900000,
       adminMfaRequired: true, adminMfaTtlMinutes: 10, sessionMaxAgeMs: 28800000,
       emailDevFallback: false,
-      resendApiKey: "re_123",
+      emailProvider: "resend", resendApiKey: "re_123",
       emailFrom: "Visionaries <no-reply@example.com>",
       cloudinaryCloudName: "cloud",
       cloudinaryApiKey: "key",

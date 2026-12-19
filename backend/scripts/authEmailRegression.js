@@ -18,7 +18,7 @@ try {
   server.pathname = "/" + db;
   Object.assign(process.env, {
     DUAL_APPROVAL: "false", DATABASE_URL: server.href, NODE_ENV: "development", ADMIN_MFA_REQUIRED: "true", AUTH_EMAIL_KEY: randomUUID().replaceAll("-","").repeat(2),
-    REDIS_URL: "", RESEND_API_KEY: "fake-key", RESEND_ENABLE_TEST_DELIVERY: "false",
+    EMAIL_FROM:"Test <sender@example.org>", BREVO_API_KEY:"fake-brevo", REDIS_URL: "", RESEND_API_KEY: "fake-key", RESEND_ENABLE_TEST_DELIVERY: "false",
   });
   for (const file of ["migrate", "seed"]) {
     execFileSync(process.execPath, [fileURLToPath(new URL("../src/db/" + file + ".js", import.meta.url))],
@@ -36,16 +36,22 @@ try {
   const { createAuthEmailToken } = await import("../src/services/emailVerificationService.js");
   const calls = [];
   let status = 200;
-  const { resendPool } = await import("../src/services/resendTransport.js");
+  const brevo = process.env.EMAIL_PROVIDER !== "resend";
+  const { resendPool, brevoPool } = await import("../src/services/resendTransport.js");
   globalThis.fetch = async (url, options) => {
-    assert.equal(url,"https://api.resend.com/emails");
-    assert.equal(options.dispatcher, resendPool);
+    assert.equal(url,brevo ? "https://api.brevo.com/v3/smtp/email" : "https://api.resend.com/emails");
+    assert.equal(options.dispatcher, brevo ? brevoPool : resendPool);
     assert.equal(options.redirect, "error");
     assert(options.signal instanceof AbortSignal);
     const body = JSON.parse(options.body);
-    calls.push({ key: options.headers.get("Idempotency-Key"), text: body.text });
+    if (brevo) {
+      assert.equal(options.headers["api-key"], "fake-brevo");
+      assert.equal(body.sender.email,"sender@example.org");
+      assert(body.to[0].email && body.htmlContent);
+    }
+    calls.push({ key: brevo ? body.headers.idempotencyKey : options.headers.get("Idempotency-Key"), text: brevo ? body.textContent : body.text });
     if (status === 0) throw new TypeError("Simulated DNS timeout");
-    return Response.json(status===200 ? {id:randomUUID()} : {statusCode:status,name:"test_error",message:"test"},{status});
+    return Response.json(status===200 ? (brevo ? {messageId:randomUUID()} : {id:randomUUID()}) : {statusCode:status,name:"test_error",message:"test"},{status});
   };
   let csrf = (await actor.get(auth+"csrf")).body.csrfToken;
   const post = (path,body) => actor.post("/api/"+path).set("X-CSRF-Token",csrf).send(body);
@@ -140,10 +146,12 @@ try {
     for (let i=0;i<1000;i++) await enqueueReset(client);
   });
   const receipts = new Set();
-  const accept = async (kind,{jobId}) => {
+  const { sendPasswordResetEmail } = await import("../src/services/emailDeliveryService.js");
+  const accept = async (kind, message) => {
+    const { jobId } = message;
     if (receipts.has(jobId)) throw new Error("Duplicate");
     receipts.add(jobId);
-    return {skipped:false};
+    return sendPasswordResetEmail(message);
   };
   const start = performance.now();
   await Promise.all(Array.from({length:8},async () => {

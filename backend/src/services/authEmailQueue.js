@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
 import { env } from "../config/env.js";
-import { sendAdminMfaEmail, sendInvitationEmail, sendPasswordResetEmail, sendVerificationEmail } from "./emailDeliveryService.js";
+import { emailConfigured, sendAdminMfaEmail, sendInvitationEmail, sendPasswordResetEmail, sendVerificationEmail } from "./emailDeliveryService.js";
 
 const providers = {
   ADMIN_MFA: sendAdminMfaEmail, ACCOUNT_INVITATION: sendInvitationEmail,
@@ -66,7 +66,7 @@ async function deliver(job, send) {
     const retry = transient && job.attempts < 6;
     const reason = status === 403 ? "sender_or_permission" :
       !status || error.details?.code === "application_error" ? "transport_or_provider" : "provider";
-    console.warn(JSON.stringify({ event: "auth_email_delivery_error", kind: job.kind,
+    console.warn(JSON.stringify({ event: "auth_email_delivery_error", provider: env.emailProvider, kind: job.kind,
       attempt: job.attempts, reason, status: status || null, retry }));
     return retry ? null : "failed";
   }
@@ -99,8 +99,8 @@ export async function dispatchAuthEmail(query, send = (kind, message) => provide
 
 export function startAuthEmailWorker(query) {
   if (!env.authEmailWorker || env.nodeEnv==="test") return;
-  if (!/^[0-9a-f]{64}$/i.test(env.authEmailKey) || !env.resendApiKey) {
-    console.error("Authentication email worker paused. Configure AUTH_EMAIL_KEY and RESEND_API_KEY.");
+  if (!/^[0-9a-f]{64}$/i.test(env.authEmailKey) || !emailConfigured()) {
+    console.error("Authentication email worker paused. Configure AUTH_EMAIL_KEY, EMAIL_FROM and the selected provider API key.");
     return;
   }
   const rate = Number(process.env.AUTH_EMAIL_PER_SECOND || 2);

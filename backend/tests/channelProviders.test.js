@@ -13,10 +13,10 @@ afterEach(() => {
 });
 
 function fakeProvider(status = "accepted") {
-  Object.assign(env, { nodeEnv:"development", resendApiKey:"fake", twilioSid:"test",
+  Object.assign(env, { nodeEnv:"development", emailProvider:"resend", resendApiKey:"fake", twilioSid:"test",
     twilioToken:"fake", twilioFrom:"sender", twilioVerify:"test-verification",
     frontendOrigin:"https://example.org", emailFrom:"test@example.org" });
-  const fetch = vi.fn(async () => ({ok:true,json:async()=>({status})}));
+  const fetch = vi.fn(async () => ({ok:true,json:async()=>({status,id:"receipt"}),headers:new Headers()}));
   vi.stubGlobal("fetch",fetch);
   return fetch;
 }
@@ -29,9 +29,26 @@ describe("external notification channels", () => {
     await sendSummary({...privateJob,channel:"email",destination:"user@example.org"});
     const [url,opts] = fetch.mock.calls[0];
     expect(url).toBe("https://api.resend.com/emails");
-    expect(opts.headers["Idempotency-Key"]).toBe(privateJob.id);
+    expect(opts.headers.get("Idempotency-Key")).toBe(privateJob.id);
     expect(JSON.parse(opts.body).to).toEqual(["user@example.org"]);
     expect(opts.body).not.toMatch(/K30000|Example member/);
+  });
+  it("sends minimal Brevo summaries and recognizes a repeated idempotency key", async () => {
+    const fetch = fakeProvider();
+    Object.assign(env, { emailProvider:"brevo", brevoApiKey:"fake-brevo" });
+    const job = {...privateJob, channel:"email", destination:"user@example.org"};
+    fetch.mockResolvedValueOnce(Response.json({messageId:"receipt"}, {status:201}));
+    expect(await sendSummary(job)).toEqual({id:"receipt"});
+    const [url, opts] = fetch.mock.calls[0];
+    expect(url).toBe("https://api.brevo.com/v3/smtp/email");
+    expect(JSON.parse(opts.body)).toMatchObject({sender:{email:"test@example.org"},
+      to:[{email:job.destination}],headers:{idempotencyKey:job.id}});
+    expect(opts.body).not.toMatch(/K30000|Example member/);
+    fetch.mockResolvedValueOnce(Response.json({code:"duplicate_parameter", message:"idempotencyKey already used"}, {status:400}));
+    expect(await sendSummary(job)).toEqual({duplicate:true});
+    fetch.mockResolvedValueOnce(Response.json({}, {status:429}));
+    await expect(sendSummary(job)).rejects.toMatchObject({statusCode:429});
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
   it("requires approval of the SMS code and uses the verified destination", async () => {
     const fetch = fakeProvider("pending");

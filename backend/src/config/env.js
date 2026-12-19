@@ -2,8 +2,17 @@ import { randomBytes } from "node:crypto";
 import dotenv from "dotenv";
 
 dotenv.config();
+const emailProvider = (process.env.EMAIL_PROVIDER || "brevo").trim().toLowerCase();
+if (!["brevo", "resend"].includes(emailProvider)) throw new Error("EMAIL_PROVIDER must be brevo or resend");
 
 const DEFAULT_SESSION_SECRET = "dev-session-secret-change-me";
+
+export function brevoSender(value) {
+  const match = /^([^<>\r\n]+?)\s*<([^<>\s]+)>$/.exec(value.trim());
+  const email = match ? match[2] : value.trim();
+  if (!/^[^@<>\s]+@[^@<>\s]+\.[^@<>\s]+$/.test(email) || /@resend\.dev$/i.test(email)) return null;
+  return match ? { name: match[1].trim(), email } : { email };
+}
 
 function authLimit(name, fallback) {
   const value = Number(process.env[name] ?? fallback);
@@ -49,6 +58,8 @@ export const env = {
   deliveryWorker: process.env.NOTIFICATION_DELIVERY_WORKER !== "false",
   authEmailKey: process.env.AUTH_EMAIL_KEY || (process.env.NODE_ENV === "test" ? randomBytes(32).toString("hex") : ""),
   authEmailWorker: process.env.AUTH_EMAIL_WORKER !== "false",
+  emailProvider,
+  brevoApiKey: process.env.BREVO_API_KEY?.trim() || "",
   resendApiKey: process.env.RESEND_API_KEY || "",
   emailFrom: process.env.EMAIL_FROM || "Visionaries Village Banking <onboarding@resend.dev>",
   emailDevFallback: process.env.EMAIL_DEV_FALLBACK === "true",
@@ -84,12 +95,10 @@ export function validateProductionEnv(config = env, rawEnv = process.env) {
   }
   if (!/^[0-9a-f]{64}$/i.test(config.authEmailKey || "")) errors.push("AUTH_EMAIL_KEY must contain 32 random bytes in hex.");
   if (config.emailDevFallback) errors.push("EMAIL_DEV_FALLBACK must be disabled in production.");
-  if (!config.resendApiKey) errors.push("RESEND_API_KEY is required in production for verification and invitation emails.");
-  if (!config.emailFrom || config.emailFrom.includes("@resend.dev")) {
+  if (!(config.emailProvider === "resend" ? config.resendApiKey : config.brevoApiKey))
+    errors.push("Missing API key for the selected email provider.");
+  if (!config.emailFrom || config.emailFrom.includes("@resend.dev") || (config.emailProvider === "brevo" && !brevoSender(config.emailFrom))) {
     errors.push("EMAIL_FROM must use a verified production sender domain.");
-  }
-  if (config.adminMfaRequired && !config.resendApiKey) {
-    errors.push("RESEND_API_KEY is required when ADMIN_MFA_REQUIRED is enabled.");
   }
   if (!config.cloudinaryCloudName || !config.cloudinaryApiKey || !config.cloudinaryApiSecret) {
     errors.push("Cloudinary credentials are required in production for payment proof verification.");

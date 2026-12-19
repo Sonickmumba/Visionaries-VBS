@@ -1,6 +1,7 @@
+import { sendBrevo } from "./brevo.js";
 import { resendPool } from "./resendTransport.js";
 import { Resend } from "resend";
-import { env } from "../config/env.js";
+import { env, brevoSender } from "../config/env.js";
 import { HttpError } from "../utils/httpError.js";
 
 let resendClient = null;
@@ -25,7 +26,7 @@ function devFallbackDelivery({ to, subject, link, reason }) {
   const delivery = {
     skipped: true,
     devFallback: true,
-    provider: "resend",
+    provider: env.emailProvider,
     reason,
     to,
     subject,
@@ -39,22 +40,28 @@ function providerError(responseError) {
   const status = providerStatus >= 500 ? 502 : 400;
   const message = responseError.message || "The email provider rejected the message.";
   return new HttpError(status, `Email provider rejected the message: ${message}`, {
-    provider: "resend",
+    provider: env.emailProvider,
     code: responseError.name || responseError.code || null,
     providerStatus: responseError.statusCode == null && responseError.status == null ? null : providerStatus,
   });
 }
 
-async function sendEmail({ to, subject, html, text, devLink = null, jobId }) {
-  const client = getClient();
-  if (!client) {
-    return { skipped: true, reason: "RESEND_API_KEY is not configured" };
+export function emailConfigured(config = env) {
+  return Boolean(config.emailProvider === "resend" ? config.resendApiKey && config.emailFrom :
+    config.brevoApiKey && brevoSender(config.emailFrom || ""));
+}
+
+export async function sendEmail({ to, subject, html, text, devLink = null, jobId }) {
+  const brevo = env.emailProvider === "brevo";
+  const client = brevo ? null : getClient();
+  if (!emailConfigured() || (brevo ? env.nodeEnv === "test" : !client)) {
+    return { skipped: true, reason: "Email provider disabled or unconfigured" };
   }
   let response;
   try {
-    response = await client.emails.send({
+    response = brevo ? await sendBrevo({ to, subject, html, text, jobId }) : await client.emails.send({
       from: env.emailFrom,
-      to,
+      to: [to],
       subject,
       html,
       text,
@@ -80,8 +87,8 @@ async function sendEmail({ to, subject, html, text, devLink = null, jobId }) {
     if (fallback) return fallback;
     throw error;
   }
-  if (jobId && !response?.data?.id) throw new Error("Missing email receipt");
-  return { skipped: false, provider: "resend", response };
+  if (jobId && !response?.data?.id && !response?.data?.duplicate) throw new Error("Missing email receipt");
+  return { skipped: false, provider: env.emailProvider, response };
 }
 
 export async function sendVerificationEmail({ to, jobId, token, firstName = "" }) {

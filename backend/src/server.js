@@ -1,3 +1,4 @@
+import { startAuthMetrics } from "./middleware/authMetrics.js";
 import { startLimitCleanup } from "./middleware/rateLimit.js";
 import { startAuthEmailWorker } from "./services/authEmailQueue.js";
 import { query } from "./db/pool.js";
@@ -7,6 +8,7 @@ import { env } from "./config/env.js";
 import { startNotificationRuntime } from "./services/notificationRuntimeService.js";
 
 app.listen(env.port, () => {
+  startAuthMetrics();
   startLimitCleanup();
   startAuthEmailWorker(query);
   drainClosings();

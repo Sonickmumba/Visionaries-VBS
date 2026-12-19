@@ -43,6 +43,7 @@ try {
     if (typeof sql==="string" && /FROM users WHERE email\s*=/i.test(sql)) reads++;
     return original(sql,...args);
   };
+  const { authMetrics } = await import("../src/middleware/authMetrics.js");
   const delay = monitorEventLoopDelay({resolution:5});
   const pause = () => new Promise(resolve=>setTimeout(resolve,20));
   for (let pass=1;pass<=3;pass++) {
@@ -55,6 +56,7 @@ try {
           assert(!body.user.password_hash && body.csrfToken);
         });
     }));
+    authMetrics.drain();
     reads=0;
     delay.reset();
     delay.enable();
@@ -65,7 +67,10 @@ try {
     await pause();
     delay.disable();
     assert.equal(reads,size,"Expected one account lookup per sign-in");
-    console.log("Login benchmark", JSON.stringify({pass,size,ms,reads,maxLoopDelayMs:Math.round(delay.max/1e6)}));
+    const login = authMetrics.drain().find(row => row.route === "login");
+    assert.equal(login.completed, size);
+    assert.equal(login.active, 0);
+    console.log("Login benchmark", JSON.stringify({pass,size,ms,reads,peak:login.peak,maxLoopDelayMs:Math.round(delay.max/1e6)}));
   }
   assert.equal((await query("SELECT FROM audit_logs WHERE action='LOGIN' AND actor_user_id IS NOT NULL")).rowCount,3*size);
 } finally {

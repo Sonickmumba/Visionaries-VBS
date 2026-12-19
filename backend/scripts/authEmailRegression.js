@@ -36,10 +36,15 @@ try {
   const { createAuthEmailToken } = await import("../src/services/emailVerificationService.js");
   const calls = [];
   let status = 200;
+  const { resendPool } = await import("../src/services/resendTransport.js");
   globalThis.fetch = async (url, options) => {
     assert.equal(url,"https://api.resend.com/emails");
+    assert.equal(options.dispatcher, resendPool);
+    assert.equal(options.redirect, "error");
+    assert(options.signal instanceof AbortSignal);
     const body = JSON.parse(options.body);
     calls.push({ key: options.headers.get("Idempotency-Key"), text: body.text });
+    if (status === 0) throw new TypeError("Simulated DNS timeout");
     return Response.json(status===200 ? {id:randomUUID()} : {statusCode:status,name:"test_error",message:"test"},{status});
   };
   let csrf = (await actor.get(auth+"csrf")).body.csrfToken;
@@ -105,7 +110,7 @@ try {
   await drain(query);
   assert.equal(calls.length,5);
   await post("auth/forgot-password",{email:"admin@example.com"}).expect(200);
-  status=400;
+  status=403;
   await drain(query);
   assert.equal((await query("SELECT FROM auth_email_jobs WHERE outcome='failed' AND payload IS NULL")).rowCount,1);
   assert.equal((await query("SELECT FROM auth_email_jobs WHERE outcome='cancelled'")).rowCount,1);
@@ -122,6 +127,15 @@ try {
   await query("UPDATE auth_email_jobs SET expires_at=now()-interval '1 minute' WHERE outcome IS NULL");
   await drain(query);
   assert.equal((await query("SELECT FROM auth_email_jobs WHERE outcome='cancelled'")).rowCount,2);
+  await database.withTransaction(enqueueReset);
+  status = 0;
+  await drain(query);
+  const retryKey = calls.at(-1).key;
+  assert.equal((await query("UPDATE auth_email_jobs SET ready_at=now() WHERE outcome IS NULL AND attempts=1")).rowCount,1);
+  status = 200;
+  await drain(query);
+  assert.equal(calls.at(-1).key, retryKey);
+  assert.equal((await query("SELECT FROM auth_email_jobs WHERE id=$1 AND outcome='accepted' AND attempts=2 AND payload IS NULL",[retryKey])).rowCount,1);
   await database.withTransaction(async client => {
     for (let i=0;i<1000;i++) await enqueueReset(client);
   });

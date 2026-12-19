@@ -63,7 +63,12 @@ async function deliver(job, send) {
   } catch (error) {
     const status = error.details?.providerStatus;
     const transient = !status || [408,409,429].includes(status) || status>=500;
-    return transient && job.attempts<6 ? null : "failed";
+    const retry = transient && job.attempts < 6;
+    const reason = status === 403 ? "sender_or_permission" :
+      !status || error.details?.code === "application_error" ? "transport_or_provider" : "provider";
+    console.warn(JSON.stringify({ event: "auth_email_delivery_error", kind: job.kind,
+      attempt: job.attempts, reason, status: status || null, retry }));
+    return retry ? null : "failed";
   }
 }
 
@@ -73,7 +78,10 @@ export async function dispatchAuthEmail(query, send = (kind, message) => provide
   const results = await Promise.all(rows.map(async job => {
     let outcome;
     try { outcome = await deliver(job, send); }
-    catch { outcome = "failed"; }
+    catch {
+      console.error("Authentication email job processing failed", job.kind);
+      outcome = "failed";
+    }
     return { id:job.id, lease:job.lease, outcome };
   }));
   await query(`WITH finished AS (

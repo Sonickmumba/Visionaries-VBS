@@ -1,3 +1,4 @@
+import { resendPool } from "./resendTransport.js";
 import { Resend } from "resend";
 import { env } from "../config/env.js";
 import { HttpError } from "../utils/httpError.js";
@@ -40,7 +41,7 @@ function providerError(responseError) {
   return new HttpError(status, `Email provider rejected the message: ${message}`, {
     provider: "resend",
     code: responseError.name || responseError.code || null,
-    providerStatus,
+    providerStatus: responseError.statusCode == null && responseError.status == null ? null : providerStatus,
   });
 }
 
@@ -57,7 +58,7 @@ async function sendEmail({ to, subject, html, text, devLink = null, jobId }) {
       subject,
       html,
       text,
-    }, { idempotencyKey: jobId, signal: AbortSignal.timeout(10000) });
+    }, { dispatcher: resendPool, redirect: "error", idempotencyKey: jobId, signal: AbortSignal.timeout(10000) });
   } catch (error) {
     const fallback = !jobId && devFallbackDelivery({
       to,

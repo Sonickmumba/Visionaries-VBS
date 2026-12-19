@@ -1,7 +1,6 @@
-import { randomUUID } from "node:crypto";
 import { closeSessionStreams } from "../../services/notificationService.js";
 import express from "express";
-import bcrypt from "bcryptjs";
+import { passwords } from "../../auth/passwords.js";
 import { promisify } from "node:util";
 import { passport } from "../../auth/passport.js";
 import { z } from "zod";
@@ -77,11 +76,7 @@ async function auditLoginAttempt({ req, user = null, success, reason }) {
 async function loginWithRegeneratedSession(req, user) {
   // Passport regenerates the session before serializing the user.
   await promisify(req.login.bind(req))(user);
-  req.session.authenticatedAt = Date.now();
-  req.session.streamKey = randomUUID();
-  const token = ensureCsrfToken(req);
-  await promisify(req.session.save.bind(req.session))();
-  return token;
+  return req.session.csrfToken;
 }
 
 authRouter.use((_req, res, next) => {
@@ -93,44 +88,32 @@ authRouter.get("/csrf", (req, res) => {
   res.json({ csrfToken: ensureCsrfToken(req) });
 });
 
-authRouter.post("/login", authRateLimit, validate(loginSchema), async (req, res, next) => {
-  try {
-    const existing = await query(
-      `SELECT id,email,is_active,email_verified_at,membership_state,
-              CASE WHEN membership_state='PENDING' THEN password_hash END AS pending_hash
-       FROM users WHERE email=$1`, [req.body.email.toLowerCase()]
-    );
-    const user = existing.rows[0];
-    if (user?.membership_state === "PENDING" && await bcrypt.compare(req.body.password, user.pending_hash)) {
-      const reason = user.email_verified_at ? "Your membership is awaiting administrator approval." : "Please verify your email before signing in.";
-      await auditLoginAttempt({ req, user, success: false, reason });
-      throw unauthorized(reason);
-    }
-    if (user?.is_active && !user.email_verified_at) {
-      await auditLoginAttempt({ req, user, success: false, reason: "Email not verified" });
-      throw unauthorized("Please verify your email before signing in.");
-    }
-  } catch (error) {
-    return next(error);
-  }
-
-  passport.authenticate("local", async (error, user) => {
+authRouter.post("/login", authRateLimit, validate(loginSchema), (req, res, next) => {
+  passport.authenticate("local", async (error, user, info) => {
     try {
       if (error) throw error;
       if (!user) {
-        await auditLoginAttempt({ req, user: null, success: false, reason: "Invalid login attempt" });
-        throw unauthorized("Invalid email or password");
+        await auditLoginAttempt({ req, user: info?.id ? { id: info.id } : null, success: false,
+          reason: info?.reason || "Invalid login attempt" });
+        throw unauthorized(info?.reason || "Invalid email or password");
       }
 
       if (shouldRequireAdminMfa(user)) {
         await limitMfaIssue(req, res, user.id);
-        await beginAdminMfa(req, user);
+        await beginAdminMfa(req, user, info.version);
         await auditLoginAttempt({ req, user, success: false, reason: "Admin MFA challenge issued" });
         return res.json({ mfaRequired: true, message: "Check your admin email for a verification code." });
       }
 
+      // Check that access did not change while password verification was queued.
+      const updated = await query(
+        `UPDATE users SET last_login_at = now()
+         WHERE id = $1 AND updated_at = $2::timestamptz AND is_active AND email_verified_at IS NOT NULL
+           AND role = $3 AND membership_state = 'APPROVED'`,
+        [user.id, info.version, user.role]
+      );
+      if (!updated.rowCount) throw unauthorized("Account changed. Please sign in again.");
       const csrfToken = await loginWithRegeneratedSession(req, user);
-      await query("UPDATE users SET last_login_at = now() WHERE id = $1", [user.id]);
       await auditLoginAttempt({ req, user, success: true, reason: "Successful login" });
       res.json({ user, csrfToken, sessionRemainingMs: env.sessionMaxAgeMs });
     } catch (innerError) {
@@ -143,15 +126,17 @@ authRouter.post("/mfa/verify", authRateLimit, validate(mfaVerifySchema), async (
   try {
     const userId = assertAdminMfaCode(req, req.body.code);
     const result = await query(
-      "SELECT id, email, role, is_active, email_verified_at FROM users WHERE id = $1 AND is_active = TRUE",
-      [userId]
+      `UPDATE users SET last_login_at = now()
+       WHERE id = $1 AND is_active AND role='ADMIN' AND email_verified_at IS NOT NULL
+         AND updated_at = $2::timestamptz
+       RETURNING id, email, role, is_active, email_verified_at`,
+      [userId, req.session.pendingAdminMfa.version]
     );
     const user = result.rows[0];
     if (!user?.email_verified_at || user.role !== "ADMIN") throw unauthorized("Invalid admin verification code.");
 
     clearAdminMfa(req);
     const csrfToken = await loginWithRegeneratedSession(req, user);
-    await query("UPDATE users SET last_login_at = now() WHERE id = $1", [user.id]);
     await auditLoginAttempt({ req, user, success: true, reason: "Successful admin MFA login" });
     res.json({ user, csrfToken, sessionRemainingMs: env.sessionMaxAgeMs });
   } catch (error) {
@@ -162,7 +147,7 @@ authRouter.post("/mfa/verify", authRateLimit, validate(mfaVerifySchema), async (
 authRouter.post("/signup", authRateLimit, validate(signupSchema), async (req, res, next) => {
   try {
     validatePasswordPolicy(req.body.password);
-    const passwordHash = await bcrypt.hash(req.body.password, 10);
+    const passwordHash = await passwords.hash(req.body.password, 10);
     const result = await withTransaction(async (client) => {
       const existing = await client.query("SELECT id FROM users WHERE email = $1", [req.body.email.toLowerCase()]);
       if (existing.rows.length) throw badRequest("Email is already registered");
@@ -242,7 +227,7 @@ authRouter.post("/verify-email", authRateLimit, validate(verifyEmailSchema), asy
 authRouter.post("/accept-invite", authRateLimit, validate(acceptInvitationSchema), async (req, res, next) => {
   try {
     validatePasswordPolicy(req.body.password);
-    const passwordHash = await bcrypt.hash(req.body.password, 10);
+    const passwordHash = await passwords.hash(req.body.password, 10);
     const user = await withTransaction(async (client) => {
       const accepted = await acceptInvitationToken(client, { token: req.body.token, passwordHash });
       await audit(client, {
@@ -325,7 +310,7 @@ authRouter.post("/reset-password", authRateLimit, validate(z.object({
 }).strict()), async (req, res, next) => {
   try {
     validatePasswordPolicy(req.body.password);
-    const hash = await bcrypt.hash(req.body.password, 12);
+    const hash = await passwords.hash(req.body.password, 12);
     await withTransaction(client => resetPasswordWithToken(client, req.body.token, hash));
     res.json({ message: "Your password has been reset. Sign in with your new password." });
   } catch (error) {

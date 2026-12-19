@@ -13,10 +13,11 @@ export function shouldRequireAdminMfa(user) {
   return env.adminMfaRequired && user?.role === "ADMIN";
 }
 
-export async function beginAdminMfa(req, user) {
+export async function beginAdminMfa(req, user, version) {
   const code = String(crypto.randomInt(100000, 999999));
   req.session.pendingAdminMfa = {
     challengeId: crypto.randomUUID(),
+    version,
     userId: user.id,
     codeHash: hashCode(code),
     expiresAt: Date.now() + env.adminMfaTtlMinutes * 60 * 1000,

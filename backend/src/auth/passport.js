@@ -1,4 +1,6 @@
-import bcrypt from "bcryptjs";
+import { randomUUID } from "node:crypto";
+import { passwords } from "./passwords.js";
+import { ensureCsrfToken } from "../middleware/csrf.js";
 import passport from "passport";
 import { Strategy as LocalStrategy } from "passport-local";
 import { query } from "../db/pool.js";
@@ -18,21 +20,31 @@ passport.use(new LocalStrategy(
   { usernameField: "email", passwordField: "password" },
   async (email, password, done) => {
     try {
-      const { rows } = await query("SELECT * FROM users WHERE email = $1", [String(email || "").toLowerCase()]);
-      const user = rows[0];
-      if (!user || !user.is_active || !user.email_verified_at) return done(null, false);
+      const { rows: [user] } = await query(
+        `SELECT id, email, role, is_active, email_verified_at, membership_state, password_hash,
+                updated_at::text AS version FROM users WHERE email = $1`,
+        [email.toLowerCase()]
+      );
+      if (!user || (!user.is_active && user.membership_state !== "PENDING")) return done(null, false);
+      if (!await passwords.compare(password, user.password_hash)) return done(null, false);
 
-      const ok = await bcrypt.compare(password, user.password_hash);
-      if (!ok) return done(null, false);
-
-      return done(null, publicUser(user));
+      if (user.membership_state === "PENDING" || !user.email_verified_at) {
+        const reason = user.email_verified_at ? "Your membership is awaiting administrator approval."
+          : "Please verify your email before signing in.";
+        return done(null, false, { reason, id: user.id });
+      }
+      return done(null, publicUser(user), { version: user.version });
     } catch (error) {
       return done(error);
     }
   }
 ));
 
-passport.serializeUser((user, done) => {
+// Set session metadata after rotation and before Passport's single session save.
+passport.serializeUser((req, user, done) => {
+  req.session.authenticatedAt = Date.now();
+  req.session.streamKey = randomUUID();
+  ensureCsrfToken(req);
   done(null, user.id);
 });
 

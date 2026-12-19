@@ -1,6 +1,5 @@
 import { access } from "./access.js";
 import express from "express";
-import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
 import { z } from "zod";
 import { query, withTransaction } from "../../db/pool.js";
@@ -115,7 +114,7 @@ membersRouter.post("/", requireRole("ADMIN"), validate(memberSchema), async (req
           if (linkedMember.rows[0]) throw badRequest("Email is already linked to another member");
           userId = existingUser.rows[0].id;
         } else {
-          const passwordHash = await bcrypt.hash(crypto.randomBytes(32).toString("base64url"), 10);
+          const passwordHash = crypto.randomBytes(32).toString("hex");
           const user = await client.query(
             `INSERT INTO users (email, password_hash, role, is_active, invited_by, invited_at)
              VALUES ($1,$2,'MEMBER',FALSE,$3,now())

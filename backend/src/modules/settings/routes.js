@@ -1,6 +1,5 @@
 import { revokeStreams } from "../../services/notificationService.js";
 import express from "express";
-import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
 import { z } from "zod";
 import { query, withTransaction } from "../../db/pool.js";
@@ -90,7 +89,7 @@ settingsRouter.post("/users", validate(z.object({
     const user = await withTransaction(async (client) => {
       const existing = await client.query("SELECT id FROM users WHERE email = $1", [req.body.email.toLowerCase()]);
       if (existing.rows[0]) throw conflict("Email is already registered");
-      const hash = await bcrypt.hash(crypto.randomBytes(32).toString("base64url"), 10);
+      const hash = crypto.randomBytes(32).toString("hex");
       const { rows } = await client.query(
         `INSERT INTO users (email, password_hash, role, is_active, invited_by, invited_at)
          VALUES ($1,$2,$3,FALSE,$4,now())

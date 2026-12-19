@@ -4,6 +4,8 @@ try {
   const { rows: [summary] } = await pool.query(`WITH recent AS (
     SELECT action, after_data FROM audit_logs WHERE created_at >= now() - interval '15 minutes'
   ) SELECT
+    EXISTS (SELECT FROM auth_email_jobs WHERE outcome='failed' AND finished_at>=now()-interval '1 hour') AS auth_email_failed,
+    EXISTS (SELECT FROM auth_email_jobs WHERE outcome IS NULL AND created_at<now()-interval '2 minutes') AS auth_email_overdue,
     EXISTS (SELECT FROM notification_deliveries WHERE outcome IN ('failed','uncertain')
       AND bucket>=now()-interval '1 hour') AS channel_failure,
     EXISTS (SELECT FROM notification_batches WHERE bucket<now()-interval '15 minutes') AS summary_overdue,

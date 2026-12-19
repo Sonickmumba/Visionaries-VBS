@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import dotenv from "dotenv";
 
 dotenv.config();
@@ -33,6 +34,8 @@ export const env = {
   vapidPrivate: process.env.VAPID_PRIVATE_KEY || "",
   vapidSubject: process.env.VAPID_SUBJECT || "",
   deliveryWorker: process.env.NOTIFICATION_DELIVERY_WORKER !== "false",
+  authEmailKey: process.env.AUTH_EMAIL_KEY || (process.env.NODE_ENV === "test" ? randomBytes(32).toString("hex") : ""),
+  authEmailWorker: process.env.AUTH_EMAIL_WORKER !== "false",
   resendApiKey: process.env.RESEND_API_KEY || "",
   emailFrom: process.env.EMAIL_FROM || "Visionaries Village Banking <onboarding@resend.dev>",
   emailDevFallback: process.env.EMAIL_DEV_FALLBACK === "true",
@@ -66,6 +69,7 @@ export function validateProductionEnv(config = env, rawEnv = process.env) {
   if (!rawEnv.SESSION_SECRET || config.sessionSecret === DEFAULT_SESSION_SECRET || config.sessionSecret.length < 32) {
     errors.push("SESSION_SECRET must be set to at least 32 characters in production.");
   }
+  if (!/^[0-9a-f]{64}$/i.test(config.authEmailKey || "")) errors.push("AUTH_EMAIL_KEY must contain 32 random bytes in hex.");
   if (config.emailDevFallback) errors.push("EMAIL_DEV_FALLBACK must be disabled in production.");
   if (!config.resendApiKey) errors.push("RESEND_API_KEY is required in production for verification and invitation emails.");
   if (!config.emailFrom || config.emailFrom.includes("@resend.dev")) {

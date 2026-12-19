@@ -57,7 +57,7 @@ describe("security hardening", () => {
     expect(() => validateProductionEnv({
       nodeEnv: "production",
       frontendOrigin: "https://app.example.com",
-      sessionSecret: "a".repeat(40),
+      sessionSecret: "a".repeat(40), authEmailKey: "b".repeat(64),
       authRateLimitMax: 20, authRateLimitWindowMs: 900000,
       adminMfaRequired: true, adminMfaTtlMinutes: 10, sessionMaxAgeMs: 28800000,
       emailDevFallback: false,

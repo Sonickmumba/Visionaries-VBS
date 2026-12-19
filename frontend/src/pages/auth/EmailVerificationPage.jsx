@@ -48,7 +48,7 @@ export function EmailVerificationPage({ token = "", email = "", onBackToLogin, a
     try {
       const response = await resendVerificationEmail({ email: resendEmail, authApi });
       setStatus("sent");
-      setMessage(response.message || "If the account needs verification, a new email has been sent.");
+      setMessage(response.message || "If the account needs verification, a new email will be sent.");
       setDelivery(response.delivery || null);
     } catch (error) {
       setStatus("error");

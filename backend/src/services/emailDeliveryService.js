@@ -30,8 +30,6 @@ function devFallbackDelivery({ to, subject, link, reason }) {
     subject,
     link,
   };
-  console.warn(`[email:dev-fallback] ${subject} for ${to}: ${link}`);
-  console.warn(`[email:dev-fallback] Reason: ${reason}`);
   return delivery;
 }
 
@@ -46,7 +44,7 @@ function providerError(responseError) {
   });
 }
 
-async function sendEmail({ to, subject, html, text, devLink = null }) {
+async function sendEmail({ to, subject, html, text, devLink = null, jobId }) {
   const client = getClient();
   if (!client) {
     return { skipped: true, reason: "RESEND_API_KEY is not configured" };
@@ -59,9 +57,9 @@ async function sendEmail({ to, subject, html, text, devLink = null }) {
       subject,
       html,
       text,
-    });
+    }, { idempotencyKey: jobId, signal: AbortSignal.timeout(10000) });
   } catch (error) {
-    const fallback = devFallbackDelivery({
+    const fallback = !jobId && devFallbackDelivery({
       to,
       subject,
       link: devLink,
@@ -72,7 +70,7 @@ async function sendEmail({ to, subject, html, text, devLink = null }) {
   }
   if (response?.error) {
     const error = providerError(response.error);
-    const fallback = devFallbackDelivery({
+    const fallback = !jobId && devFallbackDelivery({
       to,
       subject,
       link: devLink,
@@ -81,12 +79,14 @@ async function sendEmail({ to, subject, html, text, devLink = null }) {
     if (fallback) return fallback;
     throw error;
   }
+  if (jobId && !response?.data?.id) throw new Error("Missing email receipt");
   return { skipped: false, provider: "resend", response };
 }
 
-export async function sendVerificationEmail({ to, token, firstName = "" }) {
+export async function sendVerificationEmail({ to, jobId, token, firstName = "" }) {
   const link = verificationLink(token);
   return sendEmail({
+    jobId,
     to,
     subject: "Verify your Visionaries Village Banking email",
     text: `Hello${firstName ? ` ${firstName}` : ""}, verify your email here: ${link}`,
@@ -94,7 +94,7 @@ export async function sendVerificationEmail({ to, token, firstName = "" }) {
     html: `
       <div style="font-family:Inter,Arial,sans-serif;line-height:1.5;color:#172033">
         <h2>Verify your email</h2>
-        <p>Hello${firstName ? ` ${firstName}` : ""}, confirm this email address to activate your Visionaries Village Banking account.</p>
+        <p>Hello, confirm your email address to submit your membership for administrator approval.</p>
         <p><a href="${link}" style="display:inline-block;background:#007a3d;color:#fff;padding:12px 16px;border-radius:6px;text-decoration:none">Verify Email</a></p>
         <p>This link expires soon. If you did not create this account, you can ignore this email.</p>
       </div>
@@ -102,9 +102,10 @@ export async function sendVerificationEmail({ to, token, firstName = "" }) {
   });
 }
 
-export async function sendInvitationEmail({ to, token, role }) {
+export async function sendInvitationEmail({ to, jobId, token, role }) {
   const link = invitationLink(token);
   return sendEmail({
+    jobId,
     to,
     subject: "You are invited to Visionaries Village Banking",
     text: `You have been invited as ${role}. Accept the invitation and set your password here: ${link}`,
@@ -120,8 +121,9 @@ export async function sendInvitationEmail({ to, token, role }) {
   });
 }
 
-export async function sendAdminMfaEmail({ to, code }) {
+export async function sendAdminMfaEmail({ to, jobId, code }) {
   return sendEmail({
+    jobId,
     to,
     subject: "Visionaries Village Banking admin sign-in code",
     text: `Your admin sign-in code is ${code}. It expires soon. If you did not request it, contact the system owner immediately.`,
@@ -136,9 +138,10 @@ export async function sendAdminMfaEmail({ to, code }) {
   });
 }
 
-export async function sendPasswordResetEmail({ to, token }) {
+export async function sendPasswordResetEmail({ to, jobId, token }) {
   const link = `${env.frontendOrigin}/?resetToken=${encodeURIComponent(token)}`;
   return sendEmail({
+    jobId,
     to,
     subject: "Reset your Visionaries Village Banking password",
     text: `Reset your password within 30 minutes: ${link}. Ignore this email if you did not request it.`,

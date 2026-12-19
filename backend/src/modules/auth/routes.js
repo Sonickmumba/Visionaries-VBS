@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { closeSessionStreams } from "../../services/notificationService.js";
-import { sendPasswordResetEmail } from "../../services/emailDeliveryService.js";
 import express from "express";
 import bcrypt from "bcryptjs";
 import { promisify } from "node:util";
@@ -138,7 +137,7 @@ authRouter.post("/login", authRateLimit, validate(loginSchema), async (req, res,
       if (shouldRequireAdminMfa(user)) {
         await beginAdminMfa(req, user);
         await auditLoginAttempt({ req, user, success: false, reason: "Admin MFA challenge issued" });
-        return res.json({ mfaRequired: true, message: "Enter the verification code sent to your admin email." });
+        return res.json({ mfaRequired: true, message: "Check your admin email for a verification code." });
       }
 
       const csrfToken = await loginWithRegeneratedSession(req, user);
@@ -212,7 +211,7 @@ authRouter.post("/signup", authRateLimit, validate(signupSchema), async (req, re
 
 authRouter.post("/resend-verification", authRateLimit, validate(resendVerificationSchema), async (req, res, next) => {
   try {
-    const verification = await withTransaction(async (client) => {
+    await withTransaction(async (client) => {
       const user = (await client.query(
         "SELECT id, email, role, is_active, email_verified_at FROM users WHERE email = $1 AND membership_state='PENDING'",
         [req.body.email.toLowerCase()]
@@ -223,8 +222,7 @@ authRouter.post("/resend-verification", authRateLimit, validate(resendVerificati
       return null;
     });
     res.json({
-      message: "If the account needs verification, a new email has been sent.",
-      delivery: verification?.delivery?.devFallback ? verification.delivery : undefined,
+      message: "If the account needs verification, a new email will be sent.",
     });
   } catch (error) {
     next(error);
@@ -316,23 +314,17 @@ authRouter.post("/forgot-password", authRateLimit, validate(z.object({
   email: z.string().email(),
 })), async (req, res, next) => {
   try {
-    const reset = await withTransaction(async client => {
+    await withTransaction(async client => {
       const { rows: [user] } = await client.query(
         "SELECT id, email FROM users WHERE email = $1 AND is_active AND email_verified_at IS NOT NULL FOR UPDATE",
         [req.body.email.toLowerCase()]
       );
       if (!user) return null;
-      const token = await createAuthEmailToken(client, {
-        userId: user.id, tokenType: "PASSWORD_RESET", ttlHours: 0.5, req,
+      await createAuthEmailToken(client, {
+        userId: user.id, tokenType: "PASSWORD_RESET", ttlHours: 0.5, req, message:{to:user.email},
       });
-      return { to: user.email, token };
     });
     res.json({ message: "If the email exists, a reset link will be sent." });
-    if (reset) {
-      sendPasswordResetEmail(reset).then(delivery => {
-        if (delivery.skipped) console.warn("Password reset email delivery skipped");
-      }).catch(() => console.error("Password reset email delivery failed"));
-    }
   } catch (error) {
     next(error);
   }

@@ -221,8 +221,8 @@ export function SignupPage({ onSignup, onBackToLogin, onBackToWelcome, authApi =
             variant="signup"
           >
             <section className="grid gap-4">
-              <Alert tone="success" title="Verification email sent">
-                We sent a verification link to {success.email || "your email"}. Verify your email, then wait for administrator approval before signing in.
+              <Alert tone="success" title="Verification email queued">
+                We’ll send a verification link to {success.email || "your email"}. Verify your email, then wait for administrator approval before signing in.
               </Alert>
               <DevEmailLink delivery={success.delivery} />
               <Button type="button" variant="secondary" onClick={onBackToLogin}>Back to Login</Button>
@@ -243,8 +243,8 @@ export function SignupPage({ onSignup, onBackToLogin, onBackToWelcome, authApi =
                   <p className="mt-2 text-sm leading-6 text-charcoal/70">Verify your email before signing in.</p>
                 </div>
               </div>
-              <Alert tone="success" title="Verification email sent">
-                We sent a verification link to {success.email || "your email"}. Verify your email, then wait for administrator approval before signing in.
+              <Alert tone="success" title="Verification email queued">
+                We’ll send a verification link to {success.email || "your email"}. Verify your email, then wait for administrator approval before signing in.
               </Alert>
               <DevEmailLink delivery={success.delivery} />
               <Button type="button" variant="secondary" onClick={onBackToLogin}>Back to Login</Button>

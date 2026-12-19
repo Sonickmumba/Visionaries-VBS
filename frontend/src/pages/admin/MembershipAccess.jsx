@@ -24,7 +24,7 @@ export function MemberInvitation({ member, api }) {
   }
   return <form className="mb-4 grid gap-2 rounded-app border border-mist p-4" onSubmit={send}>
     {result ? <>
-      <p>{result.skipped ? "Email delivery was skipped. Check email configuration before resending." : "Invitation sent."}</p>
+      <p>{result.skipped ? "Email delivery was skipped. Check email configuration before resending." : "Invitation queued for delivery."}</p>
       <DevEmailLink delivery={result} />
     </> : <>
       <label>Member login email

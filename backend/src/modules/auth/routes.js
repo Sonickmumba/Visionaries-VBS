@@ -9,7 +9,7 @@ import { env } from "../../config/env.js";
 import { query, withTransaction } from "../../db/pool.js";
 import { requireAuth } from "../../middleware/auth.js";
 import { ensureCsrfToken } from "../../middleware/csrf.js";
-import { createRateLimiter } from "../../middleware/rateLimit.js";
+import { authRateLimit, limitMfaIssue } from "../../middleware/rateLimit.js";
 import { validate } from "../../middleware/validate.js";
 import { audit } from "../../services/auditService.js";
 import { assertAdminMfaCode, beginAdminMfa, clearAdminMfa, shouldRequireAdminMfa } from "../../services/adminMfaService.js";
@@ -24,18 +24,6 @@ import { validatePasswordPolicy } from "../../services/passwordPolicy.js";
 import { badRequest, unauthorized } from "../../utils/httpError.js";
 
 export const authRouter = express.Router();
-
-const authRateLimit = createRateLimiter({
-  windowMs: env.authRateLimitWindowMs,
-  max: env.authRateLimitMax,
-  keyGenerator(req) {
-    const client = req.ip || req.socket?.remoteAddress || "unknown";
-    const account = req.path === "/mfa/verify" ? req.session?.pendingAdminMfa?.userId
-      : req.path === "/reset-password" ? "reset" : req.body?.email;
-    return `${client}:${String(account || "").toLowerCase()}`;
-  },
-  prefix: "auth",
-});
 
 const loginSchema = z.object({
   email: z.string().email(),
@@ -135,6 +123,7 @@ authRouter.post("/login", authRateLimit, validate(loginSchema), async (req, res,
       }
 
       if (shouldRequireAdminMfa(user)) {
+        await limitMfaIssue(req, res, user.id);
         await beginAdminMfa(req, user);
         await auditLoginAttempt({ req, user, success: false, reason: "Admin MFA challenge issued" });
         return res.json({ mfaRequired: true, message: "Check your admin email for a verification code." });

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { validateProductionEnv } from "../src/config/env.js";
 import { csrfProtection, ensureCsrfToken } from "../src/middleware/csrf.js";
-import { createMemoryRateLimiter } from "../src/middleware/rateLimit.js";
+import { checkLimits, networkRules, identityRules } from "../src/middleware/rateLimit.js";
 import { sanitizeValue } from "../src/middleware/sanitizeInput.js";
 import { validatePasswordPolicy } from "../src/services/passwordPolicy.js";
 
@@ -12,21 +12,23 @@ describe("security hardening", () => {
     expect(() => validatePasswordPolicy("Longbutnonumber!")).toThrow("one number");
   });
 
-  it("rate limits repeated requests", () => {
-    const limiter = createMemoryRateLimiter({
-      windowMs: 60_000,
-      max: 2,
-      keyGenerator: () => "same-client",
-    });
-    const res = () => ({ setHeader: vi.fn() });
-    const next = vi.fn();
+  it("uses the shared fallback when Redis fails", async () => {
+    const rules = networkRules({ip:"127.0.0.1",path:"/login",method:"POST"});
+    const db = vi.fn().mockResolvedValue({rows:[{blocked:1,wait_ms:"1000",first_block:true}]});
+    const redis = {status:"ready",eval:vi.fn().mockRejectedValue(new Error("offline"))};
+    expect(await checkLimits(rules,redis,db)).toMatchObject({store:"postgres",wait:1000,first:true});
+    expect(db).toHaveBeenCalledOnce();
+  });
 
-    limiter({ ip: "127.0.0.1", headers: {} }, res(), next);
-    limiter({ ip: "127.0.0.1", headers: {} }, res(), next);
-    limiter({ ip: "127.0.0.1", headers: {} }, res(), next);
-
-    expect(next).toHaveBeenCalledTimes(3);
-    expect(next.mock.calls[2][0].status).toBe(429);
+  it("isolates purposes, normalizes identities and groups IPv6 networks", () => {
+    const login = (ip,email,path="/login") => ({ip,path,route:{path},method:"POST",body:{email}});
+    const a = login("2001:db8::1","Mary@Example.com");
+    const b = login("2001:db8::2"," mary@example.com ");
+    expect(networkRules(a)).toEqual(networkRules(b));
+    expect(identityRules(a)).toEqual(identityRules(b));
+    expect(JSON.stringify(identityRules(a))).not.toContain("example.com");
+    expect(identityRules(a)[0].key).not.toBe(identityRules(login(a.ip,a.body.email,"/signup"))[0].key);
+    expect(networkRules({...a,path:"/logout"})).toEqual([]);
   });
 
   it("sanitizes strings and rejects unsafe object keys", () => {

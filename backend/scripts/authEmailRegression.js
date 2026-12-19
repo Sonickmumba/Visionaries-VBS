@@ -49,6 +49,7 @@ try {
   await post("auth/signup",{email,password:"Strong#Test123",firstName:"Test",lastName:"Account"}).expect(201);
   await reset();
   await post("auth/login",{email:"admin@example.com",password:"password123"}).expect(200);
+  await post("auth/login",{email:"admin@example.com",password:"password123"}).expect(429);
   assert.equal(calls.length,0);
   const userId = (await query("SELECT id FROM users WHERE email=$1",[email])).rows[0].id;
   await assert.rejects(database.withTransaction(async client => {
@@ -81,7 +82,7 @@ try {
   await post("auth/verify-email",{token:verify}).expect(200);
   await drain(query);
   assert.equal(calls.length,5);
-  await reset();
+  await post("auth/forgot-password",{email:"admin@example.com"}).expect(200);
   status=400;
   await drain(query);
   assert.equal((await query("SELECT FROM auth_email_jobs WHERE outcome='failed' AND payload IS NULL")).rowCount,1);

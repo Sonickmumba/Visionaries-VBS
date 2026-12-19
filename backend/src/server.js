@@ -1,3 +1,4 @@
+import { startLimitCleanup } from "./middleware/rateLimit.js";
 import { startAuthEmailWorker } from "./services/authEmailQueue.js";
 import { query } from "./db/pool.js";
 import { drainClosings } from "./services/closingJobs.js";
@@ -6,6 +7,7 @@ import { env } from "./config/env.js";
 import { startNotificationRuntime } from "./services/notificationRuntimeService.js";
 
 app.listen(env.port, () => {
+  startLimitCleanup();
   startAuthEmailWorker(query);
   drainClosings();
   setInterval(drainClosings, 15000).unref();

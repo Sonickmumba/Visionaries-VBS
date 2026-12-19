@@ -64,6 +64,7 @@ export function landingPageForRole(role) {
 export function friendlyLoginError(error) {
   const message = String(error?.message || "");
   if (!message || message === "Request failed") return "Login failed. Check your email and password, then try again.";
+  if (/verification code/i.test(message)) return message;
   if (/invalid|unauthorized|password|credential/i.test(message)) {
     return "Invalid email or password.";
   }
@@ -149,6 +150,8 @@ export function LoginPage({
         onLogin?.(session.user, landingPageForRole(session.user?.role), { rememberMe });
       } catch (err) {
         setError(friendlyLoginError(err));
+        setMfaCode("");
+        if (/expired/i.test(err.message)) setMfaRequired(false);
       } finally {
         setLoading(false);
       }
@@ -228,6 +231,8 @@ export function LoginPage({
           />
         )}
 
+        {mfaRequired && <button type="button" disabled={loading} className="text-forest font-bold"
+          onClick={() => { setMfaRequired(false); setMfaCode(""); setError(""); }}>Restart sign-in</button>}
         {!mfaRequired ? (
           <div className="flex min-h-7 justify-end">
             <button type="button" className={`border-0 bg-transparent text-[14px] font-semibold text-forest ${desktop ? "hover:underline" : "font-black"}`} onClick={navigateForgot}>Forgot password?</button>

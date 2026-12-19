@@ -12,6 +12,12 @@ import {
 } from "../pages/auth/LoginPage.jsx";
 
 describe("login screen", () => {
+  it("keeps MFA errors and rate-limit instructions actionable", () => {
+    for (const message of ["Invalid admin verification code.", "Too many requests. Try again in 60 seconds."]) {
+      expect(friendlyLoginError(new Error(message))).toBe(message);
+    }
+  });
+
   it("validates required and malformed fields", () => {
     expect(validateLoginForm({ email: "", password: "" })).toEqual({
       email: "Email is required.",

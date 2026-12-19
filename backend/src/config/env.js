@@ -5,6 +5,12 @@ dotenv.config();
 
 const DEFAULT_SESSION_SECRET = "dev-session-secret-change-me";
 
+function authLimit(name, fallback) {
+  const value = Number(process.env[name] ?? fallback);
+  if (!Number.isSafeInteger(value) || value < 1 || value > 1000000000) throw new Error("Invalid " + name);
+  return value;
+}
+
 export const env = {
   port: Number(process.env.PORT || 4000),
   databaseUrl: process.env.DATABASE_URL || "postgres://postgres:postgres@localhost:5432/village_banking",
@@ -13,8 +19,15 @@ export const env = {
   sessionMaxAgeMs: Number(process.env.SESSION_MAX_AGE_MS || 8 * 60 * 60 * 1000),
   frontendOrigin: process.env.FRONTEND_ORIGIN || "http://localhost:5173",
   requestSizeLimit: process.env.REQUEST_SIZE_LIMIT || "512kb",
-  authRateLimitWindowMs: Number(process.env.AUTH_RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000),
-  authRateLimitMax: Number(process.env.AUTH_RATE_LIMIT_MAX || 20),
+  authRateLimitWindowMs: authLimit("AUTH_RATE_LIMIT_WINDOW_MS", 900000),
+  authRateLimitMax: authLimit("AUTH_RATE_LIMIT_MAX", 20),
+  authIpMax: authLimit("AUTH_IP_MAX", 300),
+  authSignupIpMax: authLimit("AUTH_SIGNUP_IP_MAX", 60),
+  authEmailIpMax: authLimit("AUTH_EMAIL_IP_MAX", 100),
+  authGlobalMax: authLimit("AUTH_GLOBAL_PER_MINUTE", 3000),
+  authSignupMax: authLimit("AUTH_SIGNUP_PER_MINUTE", 300),
+  authEmailCooldown: authLimit("AUTH_EMAIL_COOLDOWN_SECONDS", 60),
+  authEmailDaily: authLimit("AUTH_EMAIL_DAILY_MAX", 6),
   cloudinaryCloudName: process.env.CLOUDINARY_CLOUD_NAME || "",
   cloudinaryApiKey: process.env.CLOUDINARY_API_KEY || "",
   cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET || "",

@@ -1,3 +1,4 @@
+import { PeriodWorkspace } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { Banknote, CalendarDays, ClipboardList, Download, FileBarChart, FileText, Menu, PiggyBank, Printer, Scale, Search, ShieldAlert, WalletCards } from "lucide-react";
 import { api } from "../../api/client.js";
@@ -217,6 +218,7 @@ export function MemberReportsPage({ setPage, reportsApi, initialData, initialCyc
       </div>
 
       <div className="member-reports-desktop">
+        <PeriodWorkspace page="reports" bypass={Boolean(initialCycles || initialData)}>
         <ReportsPage
           reportsApi={reportsApi}
           initialData={initialData}
@@ -227,6 +229,7 @@ export function MemberReportsPage({ setPage, reportsApi, initialData, initialCyc
           heroEyebrow="Transparency Reports"
           readOnlyNote="Read-only group reports for statements, declarations, pool, savings, loans, common interest, penalties, and cycle closing."
         />
+        </PeriodWorkspace>
       </div>
     </>
   );

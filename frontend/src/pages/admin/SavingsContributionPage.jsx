@@ -1,3 +1,4 @@
+import { PeriodSummary } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { ClipboardList, PiggyBank, Receipt, RefreshCw, Scale, Users } from "lucide-react";
 import { api } from "../../api/client.js";
@@ -321,6 +322,7 @@ export function SavingsContributionPage({
         </>
       )}
     >
+      <PeriodSummary cycle={context?.cycle} month={context?.cycleMonth} scope="No active month" />
       {message ? <Alert tone="success" title="Savings action complete">{message}</Alert> : null}
       {error ? <Alert tone="danger" title="Savings action failed">{error}</Alert> : null}
       {errors.context ? <Alert tone="danger" title="Posting unavailable">{errors.context}</Alert> : null}

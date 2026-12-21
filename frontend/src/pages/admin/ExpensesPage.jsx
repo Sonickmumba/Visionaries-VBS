@@ -1,3 +1,4 @@
+import { PeriodFields, usePeriod } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useState } from "react";
 import { Plus, RefreshCw, Tags } from "lucide-react";
 import { api } from "../../api/client.js";
@@ -38,10 +39,8 @@ export function ExpenseRow({ row, user, writable, dual, busy, open }) {
 }
 
 export function ExpensesPage({ user }) {
-  const [cycles, setCycles] = useState([]);
-  const [months, setMonths] = useState([]);
-  const [cycleId, setCycle] = useState("");
-  const [month, setMonth] = useState("");
+  const workspace = usePeriod();
+  const { cycles, cycleDetail: { months }, cycleId, cycleMonthId: month } = workspace;
   const [categories, setCategories] = useState([]);
   const [dual, setDual] = useState(true);
   const [status, setStatus] = useState("");
@@ -63,26 +62,14 @@ export function ExpensesPage({ user }) {
 
   useEffect(() => {
     let active = true;
-    Promise.all([api("/cycles"), api("/expenses/categories")]).then(([c,k]) => {
+    if (revision) workspace.refreshMonths?.();
+    api("/expenses/categories").then(k => {
       if (!active) return;
-      setCycles(c.data);
-      setCycle(id => id || c.data.find(v => v.status === "ACTIVE")?.id || c.data[0]?.id || "");
       setCategories(k.data);
       setDual(k.dualApproval);
     }).catch(e => { if (active) setError(e.message); });
     return () => { active = false; };
   }, [revision]);
-
-  useEffect(() => {
-    if (!cycleId) return;
-    let active = true;
-    api("/cycles/" + cycleId + "/months").then(({ data }) => {
-      if (!active) return;
-      setMonths(data);
-      setMonth(id => data.some(m => m.id === id) ? id : data.find(m => m.status !== "LOCKED")?.id || data[0]?.id || "");
-    }).catch(e => { if (active) setError(e.message); });
-    return () => { active = false; };
-  }, [cycleId,revision]);
 
   useEffect(() => {
     if (!month) return;
@@ -152,11 +139,7 @@ export function ExpensesPage({ user }) {
     {admin && <Button icon={Plus} disabled={!writable || busy} onClick={() => open("Record expense")}>Record expense</Button>}
   </>}>
     <section className="panel mb-4 grid gap-3 md:grid-cols-3">
-      <Select label="Cycle" value={cycleId} options={cycles.map(c => ({ value:c.id, label:c.name }))} onChange={id => {
-        setMonths([]); setMonth(""); setCycle(id); setHistory([]); setNotice("");
-      }} />
-      <Select label="Month" value={month} options={months.map(m => ({ value:m.id, label:date(m.period_start).slice(0,7) + " · " + m.status }))}
-        onChange={id => { setMonth(id); setHistory([]); setNotice(""); }} />
+      <PeriodFields period={workspace} disabled={busy} />
       <Select label="Status" placeholder="All statuses" options={statuses} value={status} onChange={v => { setStatus(v); setHistory([]); }} />
     </section>
     {notice && <Alert tone="success" title="Expenses">{notice}</Alert>}

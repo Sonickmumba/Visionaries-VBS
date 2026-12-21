@@ -1,3 +1,4 @@
+import { PeriodFields, usePeriod } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -370,10 +371,8 @@ export function DeclarationScreensPage({
   initialCycleDetail = null,
   initialQueue = null,
 }) {
-  const [cycles, setCycles] = useState(initialCycles || []);
-  const [cycleDetail, setCycleDetail] = useState(initialCycleDetail || { months: [], members: [] });
-  const [cycleId, setCycleId] = useState(initialCycles?.[0]?.id || "");
-  const [cycleMonthId, setCycleMonthId] = useState(initialCycleDetail?.months?.[0]?.id || "");
+  const workspace = usePeriod(initialCycles, initialCycleDetail, initialQueue);
+  const { cycleDetail, cycleId, cycleMonthId } = workspace;
   const [queue, setQueue] = useState(initialQueue || { cycleMonth: null, declarations: [], missed: [] });
   const [selectedId, setSelectedId] = useState("");
   const [detail, setDetail] = useState(null);
@@ -387,34 +386,6 @@ export function DeclarationScreensPage({
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-
-  async function loadCycles() {
-    setError("");
-    try {
-      const response = await declarationApi("/cycles");
-      const rows = response.data || [];
-      setCycles(rows);
-      const selected = rows.find((cycle) => cycle.status === "ACTIVE") || rows[0];
-      if (selected && !cycleId) setCycleId(selected.id);
-    } catch (err) {
-      setError(err.message || "Cycles could not load.");
-    }
-  }
-
-  async function loadCycleDetail(id = cycleId) {
-    if (!id) return;
-    setError("");
-    try {
-      const response = await declarationApi(`/cycles/${id}`);
-      setCycleDetail({ months: response.months || [], members: response.members || [] });
-      const month = (response.months || []).find((item) => item.status === "DECLARATION_PERIOD")
-        || (response.months || []).find((item) => item.status === "OPEN")
-        || response.months?.[0];
-      if (month) setCycleMonthId(month.id);
-    } catch (err) {
-      setError(err.message || "Cycle months and members could not load.");
-    }
-  }
 
   async function loadQueue(monthId = cycleMonthId) {
     if (!monthId) return;
@@ -436,14 +407,6 @@ export function DeclarationScreensPage({
       setLoading(false);
     }
   }
-
-  useEffect(() => {
-    if (initialCycles === undefined) loadCycles();
-  }, []);
-
-  useEffect(() => {
-    if (cycleId && initialCycleDetail === null) loadCycleDetail(cycleId);
-  }, [cycleId]);
 
   useEffect(() => {
     if (cycleMonthId && initialQueue === null) loadQueue(cycleMonthId);
@@ -632,20 +595,7 @@ export function DeclarationScreensPage({
 
       <section className="panel declaration-filters mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
         <div className="form-grid three grid gap-3 md:grid-cols-3">
-          <Select
-            label="Cycle"
-            value={cycleId}
-            onChange={setCycleId}
-            placeholder="Choose cycle"
-            options={cycles.map((cycle) => ({ value: cycle.id, label: `${cycle.name} - ${cycle.status}` }))}
-          />
-          <Select
-            label="Month"
-            value={cycleMonthId}
-            onChange={setCycleMonthId}
-            placeholder="Choose month"
-            options={(cycleDetail.months || []).map((month) => ({ value: month.id, label: `Month ${month.month_number} - ${String(month.status || "OPEN").replaceAll("_", " ")}` }))}
-          />
+          <PeriodFields period={workspace} disabled={Boolean(busy)} />
           <div className="queue-note grid min-h-[46px] content-center rounded-app border border-mist bg-mist px-3 text-sm font-extrabold text-charcoal">
             {queue.cycleMonth ? `${queue.cycleMonth.cycle_name} - Month ${queue.cycleMonth.month_number}` : "Select an active cycle month"}
           </div>

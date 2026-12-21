@@ -1,3 +1,4 @@
+import { PeriodSummary } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -313,6 +314,7 @@ export function AdminDashboardPage({ setPage, dashboardApi = api, initialData = 
         </>
       )}
     >
+      <PeriodSummary cycle={data?.cycle} month={data?.cycleMonth} scope="No active month" />
       {error ? <Alert tone="danger" title="Dashboard unavailable">{error}</Alert> : null}
       {loading ? <DashboardLoading /> : !data ? (
         <EmptyState

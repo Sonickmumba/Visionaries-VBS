@@ -1,3 +1,4 @@
+import { PeriodSummary } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   BadgeDollarSign,
@@ -531,6 +532,7 @@ export function LoanScreensPage({
         </>
       )}
     >
+      <PeriodSummary cycle={context?.cycle} month={context?.cycleMonth} scope="No active month" />
       <LoanHero context={context} metrics={metrics} />
 
       {message ? <Alert tone="success" title="Loan action complete">{message}</Alert> : null}

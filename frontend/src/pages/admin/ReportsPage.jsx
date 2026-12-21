@@ -1,3 +1,4 @@
+import { PeriodFields, usePeriod, PeriodSummary } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { Banknote, Download, FileBarChart, PiggyBank, Printer, RefreshCw, Scale } from "lucide-react";
 import { api } from "../../api/client.js";
@@ -573,11 +574,9 @@ export function ReportsPage({
   readOnlyNote = "",
   requestedReport = "",
 }) {
-  const [report, setReport] = useState(initialData?.report || "cycle-summary");
-  const [cycles, setCycles] = useState(initialCycles || []);
-  const [cycleDetail, setCycleDetail] = useState(initialCycleDetail || { months: [] });
-  const [cycleId, setCycleId] = useState(initialData?.cycle?.id || initialCycles?.[0]?.id || "");
-  const [cycleMonthId, setCycleMonthId] = useState(initialData?.cycleMonth?.id || "");
+  const workspace = usePeriod(initialCycles, initialCycleDetail, initialData);
+  const { cycleId, cycleMonthId, report: remembered, cycle, month } = workspace;
+  const [report, setReport] = useState(remembered?.current || initialData?.report || (REPORT_DEFINITIONS[requestedReport] ? requestedReport : "cycle-summary"));
   const [selectedMember, setSelectedMember] = useState("");
   const [page, setPage] = useState(1);
   const [data, setData] = useState(initialData);
@@ -585,29 +584,9 @@ export function ReportsPage({
   const [loading, setLoading] = useState(initialData === null);
   const [error, setError] = useState("");
 
-  async function loadCycles() {
-    try {
-      const response = await reportsApi("/cycles");
-      const rows = response.data || [];
-      setCycles(rows);
-      const selected = rows.find((cycle) => cycle.status === "ACTIVE") || rows[0];
-      if (selected && !cycleId) setCycleId(selected.id);
-    } catch (err) {
-      setError(err.message || "Cycles could not load.");
-    }
-  }
-
-  async function loadCycleDetail(id = cycleId) {
-    if (!id) return;
-    try {
-      const response = await reportsApi(`/cycles/${id}`);
-      setCycleDetail({ months: response.months || [] });
-    } catch (err) {
-      setError(err.message || "Cycle months could not load.");
-    }
-  }
-
+  const requestNumber = React.useRef(0);
   async function loadReport(nextReport = report) {
+    const request = ++requestNumber.current;
     setLoading(true);
     setError("");
     try {
@@ -617,23 +596,26 @@ export function ReportsPage({
         cycleMonthId,
         cycleMemberId: selectedMember,
       }));
+      if (request !== requestNumber.current) return;
       const payload = response.data || {};
       setPage(1);
       setData(payload);
-      if (payload.cycle?.id && !cycleId) setCycleId(payload.cycle.id);
       setSelectedRow(null);
     } catch (err) {
+      if (request !== requestNumber.current) return;
+      setData(null);
       setError(err.message || "Report could not run.");
     } finally {
-      setLoading(false);
+      if (request === requestNumber.current) setLoading(false);
     }
   }
 
   function changeReport(value) {
+    if (remembered) remembered.current = value;
     setReport(value);
     if (!REPORT_DEFINITIONS[value].supportsMember) setSelectedMember("");
     setSelectedRow(null);
-    loadReport(value).catch(() => {});
+
   }
 
   function exportCsv() {
@@ -661,23 +643,19 @@ export function ReportsPage({
   }
 
   useEffect(() => {
-    if (initialCycles === undefined) loadCycles();
-  }, []);
-
-  useEffect(() => {
-    if (cycleId && initialCycleDetail === null) loadCycleDetail(cycleId);
-  }, [cycleId]);
-
-  useEffect(() => {
     if (initialData === null) loadReport();
-  }, [cycleId, cycleMonthId, selectedMember]);
+  }, [report, cycleId, cycleMonthId, selectedMember]);
 
+  const previousRequest = React.useRef(requestedReport);
   useEffect(() => {
+    if (previousRequest.current === requestedReport) return;
+    previousRequest.current = requestedReport;
     if (!requestedReport || !REPORT_DEFINITIONS[requestedReport] || requestedReport === report) return;
+    if (remembered) remembered.current = requestedReport;
     setReport(requestedReport);
     if (!REPORT_DEFINITIONS[requestedReport].supportsMember) setSelectedMember("");
     setSelectedRow(null);
-    loadReport(requestedReport).catch(() => {});
+
   }, [requestedReport]);
 
   const rows = data?.rows || [];
@@ -722,23 +700,10 @@ export function ReportsPage({
         </aside>
 
         <div className="reports-workspace-main">
-          <section className="panel reports-filters mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
+      <PeriodSummary cycle={cycle} month={definition.supportsMonth ? month || data?.cycleMonth : null} scope={definition.supportsMonth ? "Report context month" : "Full cycle"} />
+      <section className="panel reports-filters mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
         <div className="form-grid three grid gap-3 md:grid-cols-3">
-          <Select
-            label="Cycle"
-            value={cycleId}
-            onChange={(value) => { setCycleId(value); setCycleMonthId(""); }}
-            placeholder="Active cycle"
-            options={cycles.map((cycle) => ({ value: cycle.id, label: `${cycle.name} - ${cycle.status}` }))}
-          />
-          <Select
-            label="Month"
-            value={cycleMonthId}
-            onChange={setCycleMonthId}
-            placeholder={definition.supportsMonth ? "Report context month" : "All months"}
-            disabled={!definition.supportsMonth}
-            options={(cycleDetail.months || []).map((month) => ({ value: month.id, label: `Month ${month.month_number} - ${titleCase(month.status)}` }))}
-          />
+          <PeriodFields period={workspace} report={definition} />
           <Select
             label="Member"
             value={selectedMember}

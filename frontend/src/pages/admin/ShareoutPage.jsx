@@ -1,3 +1,4 @@
+import { PeriodFields, usePeriod } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, HandCoins, PiggyBank, RefreshCw, Scale, ShieldCheck } from "lucide-react";
 import { api } from "../../api/client.js";
@@ -9,7 +10,6 @@ import {
   DataTable,
   EmptyState,
   Modal,
-  Select,
   Skeleton,
   Tabs,
   Textarea,
@@ -133,8 +133,8 @@ function MemberDetail({ member }) {
 }
 
 export function ShareoutPage({ readOnly = false, title = "Shareout", apiClient = api }) {
-  const [cycles, setCycles] = useState([]);
-  const [cycleId, setCycleId] = useState("");
+  const workspace = usePeriod();
+  const { cycles, cycleId } = workspace;
   const [tab, setTab] = useState("surplus");
   const [surplus, setSurplus] = useState(null);
   const [shareout, setShareout] = useState(null);
@@ -147,15 +147,6 @@ export function ShareoutPage({ readOnly = false, title = "Shareout", apiClient =
 
   const activeCycleId = cycleId || cycles.find((cycle) => cycle.status === "ACTIVE")?.id || cycles[0]?.id || "";
   const isMember = readOnly;
-
-  async function loadCycles() {
-    if (readOnly) return;
-    const response = await apiClient("/cycles");
-    const rows = response.data || [];
-    setCycles(rows);
-    const selected = rows.find((cycle) => cycle.status === "ACTIVE") || rows[0];
-    if (selected && !cycleId) setCycleId(selected.id);
-  }
 
   async function loadData(id = activeCycleId) {
     setLoading(true);
@@ -217,10 +208,6 @@ export function ShareoutPage({ readOnly = false, title = "Shareout", apiClient =
   }
 
   useEffect(() => {
-    loadCycles().catch((err) => setError(err.message || "Cycles could not load."));
-  }, []);
-
-  useEffect(() => {
     loadData(activeCycleId).catch(() => {});
   }, [activeCycleId]);
 
@@ -252,13 +239,7 @@ export function ShareoutPage({ readOnly = false, title = "Shareout", apiClient =
 
       {!readOnly ? (
         <section className="panel shareout-context max-w-[420px] rounded-app border border-mist bg-cream p-4 shadow-soft">
-          <Select
-            label="Cycle"
-            value={activeCycleId}
-            onChange={setCycleId}
-            placeholder="Select cycle"
-            options={cycles.map((cycle) => ({ value: cycle.id, label: `${cycle.name} - ${titleCase(cycle.status)}` }))}
-          />
+          <PeriodFields period={workspace} cycleOnly disabled={busy} />
         </section>
       ) : null}
 

@@ -23,9 +23,9 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { api } from "../api/client.js";
+import { PeriodHeader, PeriodWorkspace } from "../contexts/FinancialPeriod.jsx";
 import { BrandMark } from "../components/BrandMark.jsx";
-import { IconButton, MobileBottomNav as SharedMobileBottomNav, Select } from "../components/ui/index.jsx";
+import { IconButton, MobileBottomNav as SharedMobileBottomNav } from "../components/ui/index.jsx";
 import { useNotificationUnread } from "../contexts/NotificationUnreadContext.jsx";
 import "../styles/layouts.css";
 
@@ -74,9 +74,11 @@ function portalLabel(role) {
 }
 
 const adminNavGroups = [
-  { label: "Overview", ids: ["dashboard", "cycles", "members"] },
-  { label: "Operations", ids: ["declarations", "savings", "loans", "common-interest", "penalties", "expenses", "closing"] },
-  { label: "Governance", ids: ["ledger", "reports", "shareout", "audit", "notifications", "settings"] },
+  { label: "Overview", ids: ["dashboard", "members", "cycles"] },
+  { label: "Transactions", ids: ["declarations", "savings", "loans", "penalties", "expenses"] },
+  { label: "Financial management", ids: ["common-interest", "closing", "shareout"] },
+  { label: "Reporting", ids: ["reports", "ledger", "audit"] },
+  { label: "System", ids: ["notifications", "settings"] },
 ];
 
 const memberNavGroups = [
@@ -114,7 +116,23 @@ export function AuthLayout({ children }) {
 }
 
 function Sidebar({ nav, page, setPage, open, setOpen, user, onLogout }) {
+  const preference = "vb-sidebar-" + user.role;
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(preference));
+      return saved && typeof saved === "object" ? saved : {};
+    } catch { return {}; }
+  });
+  function toggle(label) {
+    const next = { ...collapsed, [label]: !collapsed[label] };
+    setCollapsed(next);
+    try { localStorage.setItem(preference, JSON.stringify(next)); } catch { /* session only */ }
+  }
   const groups = user.role === "MEMBER" ? memberNavGroups : adminNavGroups;
+  useEffect(() => {
+    const label = groups.find(group => group.ids.includes(page))?.label;
+    setCollapsed(previous => previous[label] ? { ...previous, [label]: false } : previous);
+  }, [groups, page]);
   const navById = new Map(nav.map((item) => [item[0], item]));
 
   return (
@@ -125,7 +143,6 @@ function Sidebar({ nav, page, setPage, open, setOpen, user, onLogout }) {
         open && "open"
       )}
       aria-label={`${user.role === "MEMBER" ? "Member" : "Admin"} navigation`}
-      aria-hidden={!open && undefined}
     >
       <div className="sidebar-head flex items-start justify-between gap-2.5">
         <div className="sidebar-brand flex min-w-0 items-center gap-2.5 px-2.5 py-2">
@@ -144,7 +161,11 @@ function Sidebar({ nav, page, setPage, open, setOpen, user, onLogout }) {
       <nav className="grid gap-4" aria-label={`${portalLabel(user.role)} sections`}>
         {groups.map((group) => (
           <section className="sidebar-nav-group grid gap-1" key={group.label} aria-label={group.label}>
-            <span className="sidebar-nav-label px-3 text-[10px] font-bold uppercase text-cream/50">{group.label}</span>
+            <button type="button" className="sidebar-toggle" aria-expanded={!collapsed[group.label]}
+              onClick={() => toggle(group.label)}>
+              {group.label}<span aria-hidden="true">{collapsed[group.label] ? "+" : "−"}</span>
+            </button>
+            {!collapsed[group.label] && <div className="grid gap-1">
             {group.ids.map((id) => navById.get(id)).filter(Boolean).map(([id, label, Icon]) => (
               <button
                 key={id}
@@ -158,6 +179,7 @@ function Sidebar({ nav, page, setPage, open, setOpen, user, onLogout }) {
                 <Icon size={17} aria-hidden="true" /> {label}
               </button>
             ))}
+            </div>}
           </section>
         ))}
       </nav>
@@ -173,7 +195,7 @@ function Sidebar({ nav, page, setPage, open, setOpen, user, onLogout }) {
 
 function PortalMobileBottomNav({ nav, page, setPage, user }) {
   const priorityIds = user.role === "MEMBER"
-    ? ["member-dashboard", "my-savings", "my-loans", "my-reports", "member-more"]
+    ? ["member-dashboard", "my-savings", "my-declaration", "my-loans", "member-more"]
     : ["dashboard", "members", "declarations", "loans", "reports"];
   const items = priorityIds
     .map((id) => nav.find(([navId]) => navId === id))
@@ -183,7 +205,7 @@ function PortalMobileBottomNav({ nav, page, setPage, user }) {
     active={page}
     items={items.map(([id, label, icon]) => ({
       id,
-      label: id === "dashboard" || id === "member-dashboard" ? "Home" : label.replace("My ", "").replace("Monthly ", ""),
+      label: id === "dashboard" || id === "member-dashboard" ? "Home" : id === "my-declaration" ? "Declare" : id === "declarations" ? "Declare" : label.replace("My ", "").replace("Monthly ", ""),
       icon,
     }))}
     onChange={setPage}
@@ -191,39 +213,8 @@ function PortalMobileBottomNav({ nav, page, setPage, user }) {
   />;
 }
 
-function Topbar({ user, page, setPage, onLogout }) {
+function Topbar({ user, page, setPage, onLogout, periodRef }) {
   const { unreadCount } = useNotificationUnread();
-  const [cycles, setCycles] = useState([]);
-  const [months, setMonths] = useState([]);
-  const [cycleId, setCycleId] = useState("");
-  const [monthId, setMonthId] = useState("");
-
-  useEffect(() => {
-    if (user.role === "MEMBER") return;
-    api("/cycles")
-      .then((response) => {
-        const list = response.data || [];
-        setCycles(list);
-        const selected = list.find((cycle) => cycle.status === "ACTIVE") || list[0];
-        setCycleId(selected?.id || "");
-      })
-      .catch(() => setCycles([]));
-  }, [user.role]);
-
-  useEffect(() => {
-    if (!cycleId || user.role === "MEMBER") return;
-    api(`/cycles/${cycleId}`)
-      .then((response) => {
-        const list = response.months || [];
-        setMonths(list);
-        const selected = list.find((month) => ["DECLARATION_PERIOD", "OPEN", "PAYOUT_PERIOD"].includes(month.status)) || list[0];
-        setMonthId(selected?.id || "");
-      })
-      .catch(() => setMonths([]));
-  }, [cycleId, user.role]);
-
-  const selectedCycle = cycles.find((cycle) => cycle.id === cycleId);
-  const selectedMonth = months.find((month) => month.id === monthId);
   const isMember = user.role === "MEMBER";
   const notificationsPage = isMember ? "my-notifications" : "notifications";
 
@@ -236,28 +227,9 @@ function Topbar({ user, page, setPage, onLogout }) {
       </div>
       <div className="top-context min-w-0 flex-1">
         {!isMember ? (
-          <div className="top-selectors grid min-w-0 grid-cols-[minmax(190px,240px)_minmax(170px,230px)_minmax(190px,1fr)] items-center gap-2.5" aria-label="Cycle and month context">
-            <Select
-              label="Cycle"
-              value={cycleId}
-              onChange={setCycleId}
-              options={cycles.map((cycle) => ({ value: cycle.id, label: cycle.name }))}
-              placeholder="Select cycle"
-            />
-            <Select
-              label="Month"
-              value={monthId}
-              onChange={setMonthId}
-              options={months.map((month) => ({
-                value: month.id,
-                label: `Month ${month.month_number} · ${String(month.status || "").replaceAll("_", " ")}`,
-              }))}
-              placeholder="Select month"
-            />
-            <span className="top-cycle-summary grid min-w-0 gap-0.5 border-l border-mist pl-3">
-              <strong className="truncate text-sm font-extrabold text-charcoal">{selectedCycle?.name || "Cycle context"}</strong>
-              <span className="truncate text-xs font-bold text-charcoal">{selectedMonth ? `Month ${selectedMonth.month_number} · ${String(selectedMonth.status || "").replaceAll("_", " ")}` : "No month selected"}</span>
-            </span>
+          <div className="period-header" aria-label="Cycle and month context">
+            <strong>{routeLabel(page)}</strong>
+            <span ref={periodRef} aria-live="polite" />
           </div>
         ) : <span className="member-topbar-context">Transparent member access</span>}
       </div>
@@ -282,6 +254,38 @@ function Topbar({ user, page, setPage, onLogout }) {
 
 export function AppLayout({ user, page, setPage, onLogout, children }) {
   const [open, setOpen] = useState(false);
+  const [target, setTarget] = useState(null);
+  useEffect(() => {
+    setOpen(false);
+    document.getElementById("main-content")?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }, [page]);
+
+  useEffect(() => {
+    if (!open) return;
+    const sidebar = document.querySelector(".app-shell .sidebar");
+    const previous = document.activeElement;
+    sidebar.querySelector(".sidebar-close")?.focus();
+    const media = window.matchMedia("(min-width: 1024px)");
+    const close = () => setOpen(false);
+    function keydown(event) {
+      if (event.key === "Escape") close();
+      if (event.key !== "Tab") return;
+      const buttons = Array.from(sidebar.querySelectorAll("button")).filter(b => b.offsetWidth && !b.disabled);
+      const first = buttons[0], last = buttons.at(-1);
+      if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
+    }
+    media.addEventListener("change", close);
+    document.addEventListener("keydown", keydown);
+    return () => {
+      media.removeEventListener("change", close);
+      document.removeEventListener("keydown", keydown);
+      if (sidebar.contains(document.activeElement)) previous?.focus();
+    };
+  }, [open]);
   const nav = user.role === "MEMBER" ? memberNav : adminNav;
 
   useEffect(() => {
@@ -295,9 +299,13 @@ export function AppLayout({ user, page, setPage, onLogout, children }) {
       <a className="skip-link fixed left-3 top-3 z-[100] -translate-y-[160%] bg-charcoal px-3 py-2.5 font-extrabold text-cream no-underline focus:translate-y-0" href="#main-content">Skip to main content</a>
       <Sidebar nav={nav} page={page} setPage={setPage} open={open} setOpen={setOpen} user={user} onLogout={onLogout} />
       <div className="main min-w-0">
-        <Topbar user={user} page={page} setPage={setPage} onLogout={onLogout} />
+        <Topbar periodRef={setTarget} user={user} page={page} setPage={setPage} onLogout={onLogout} />
         {open && <button className="overlay" aria-label="Close navigation" onClick={() => setOpen(false)}><X aria-hidden="true" /></button>}
-        <main id="main-content" className="content px-6 py-6" tabIndex="-1">{children}</main>
+        <main id="main-content" className="content px-6 py-6" tabIndex="-1">
+          <PeriodHeader.Provider value={target}>
+            <PeriodWorkspace bypass={user.role === "MEMBER"} page={page}>{children}</PeriodWorkspace>
+          </PeriodHeader.Provider>
+        </main>
         <PortalMobileBottomNav nav={nav} page={page} setPage={setPage} user={user} />
       </div>
     </div>

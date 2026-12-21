@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useMemo } from "react";
 import { EmptyState, Skeleton } from "./components/ui/index.jsx";
-import { AppLayout, routeLabel } from "./layouts/AppLayouts.jsx";
+import { AppLayout, routeLabel, memberNav, adminNav } from "./layouts/AppLayouts.jsx";
 
 function lazyNamed(loader, exportName) {
   return lazy(() => loader().then((module) => ({ default: module[exportName] })));
@@ -111,10 +111,30 @@ function screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout, us
 export function PortalApp({ user, page, setPage, navigationIntent = null, onLogout }) {
   const pageTitle = useMemo(() => routeLabel(page), [page]);
 
+  const routes = user.role === "MEMBER" ? memberNav : adminNav;
+  const session = React.useRef(null);
+  React.useEffect(() => {
+    session.current = crypto.randomUUID?.() ?? String(Date.now());
+    window.history.replaceState({ workspace: session.current, page }, "");
+    function restore(event) {
+      if (event.state?.workspace === session.current && routes.some(([id]) => id === event.state.page)) {
+        setPage(event.state.page);
+      }
+    }
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, [routes]);
+
+  function navigate(destination, intent) {
+    if (!routes.some(([id]) => id === destination)) return;
+    if (destination !== page) window.history.pushState({ workspace: session.current, page: destination }, "");
+    setPage(destination, intent);
+  }
+
   return (
-    <AppLayout user={user} page={page} setPage={setPage} onLogout={onLogout}>
+    <AppLayout user={user} page={page} setPage={navigate} onLogout={onLogout}>
       <Suspense fallback={<PageLoadingFallback />}>
-        {screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout, user)}
+        {screenForRoute(page, navigate, pageTitle, navigationIntent, onLogout, user)}
       </Suspense>
     </AppLayout>
   );

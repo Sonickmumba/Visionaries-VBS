@@ -367,3 +367,63 @@
     width: min(452px, calc(100vw - 16px));
   }
 }
+
+.app-shell .sidebar nav .sidebar-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  padding: 0 10px;
+  background: transparent;
+  border: 0;
+  color: #b9dacf;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: .03em;
+  text-align: left;
+}
+
+.app-shell .sidebar nav .sidebar-toggle:hover {
+  color: white;
+  background: #215746;
+}
+
+.app-shell .topbar .top-context {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.period-header, .period-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.period-summary {
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--ui-mist);
+  color: var(--ui-forest);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.period-summary span {
+  background: var(--ui-mint);
+  border-radius: 8px;
+  padding: 4px 8px;
+}
+
+@media (max-width: 1023px) {
+  .app-shell .sidebar:not(.open) { visibility: hidden; }
+  .app-shell .sidebar nav .sidebar-toggle { min-height: 44px; }
+}
+
+.period-summary button {
+  min-height: 36px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-emerald);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

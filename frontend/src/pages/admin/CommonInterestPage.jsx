@@ -1,3 +1,4 @@
+import { PeriodFields, usePeriod } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { BadgeDollarSign, Banknote, Calculator, Coins, RefreshCw, Scale } from "lucide-react";
 import { api } from "../../api/client.js";
@@ -265,10 +266,8 @@ export function CommonInterestPage({
   initialPreview = null,
   initialRun = null,
 }) {
-  const [cycles, setCycles] = useState(initialCycles || []);
-  const [cycleDetail, setCycleDetail] = useState(initialCycleDetail || { months: [] });
-  const [cycleId, setCycleId] = useState(initialCycles?.[0]?.id || initialPreview?.cycle?.id || "");
-  const [cycleMonthId, setCycleMonthId] = useState(initialCycleDetail?.months?.[0]?.id || initialPreview?.cycleMonth?.id || "");
+  const workspace = usePeriod(initialCycles, initialCycleDetail, initialPreview);
+  const { cycleId, cycleMonthId } = workspace;
   const [allocationMethod, setAllocationMethod] = useState("NON_BORROWERS_AND_BELOW_MINIMUM_PROPORTIONAL");
   const [preview, setPreview] = useState(initialPreview);
   const [run, setRun] = useState(initialRun);
@@ -280,42 +279,21 @@ export function CommonInterestPage({
   const [loading, setLoading] = useState(initialPreview === null);
   const [busy, setBusy] = useState("");
 
-  async function loadCycles() {
-    try {
-      const response = await commonInterestApi("/cycles");
-      const rows = response.data || [];
-      setCycles(rows);
-      const selected = rows.find((cycle) => cycle.status === "ACTIVE") || rows[0];
-      if (selected && !cycleId) setCycleId(selected.id);
-    } catch (err) {
-      setError(err.message || "Cycles could not load.");
-    }
-  }
-
-  async function loadCycleDetail(id = cycleId) {
-    if (!id) return;
-    try {
-      const response = await commonInterestApi(`/cycles/${id}`);
-      setCycleDetail({ months: response.months || [] });
-      const month = (response.months || []).find((item) => item.status === "DECLARATION_PERIOD")
-        || (response.months || []).find((item) => item.status === "OPEN")
-        || response.months?.[0];
-      if (month && !cycleMonthId) setCycleMonthId(month.id);
-    } catch (err) {
-      setError(err.message || "Cycle months could not load.");
-    }
-  }
-
   async function loadPreview(nextMethod = allocationMethod) {
     setLoading(true);
     setErrors({});
     setError("");
     try {
       const response = await commonInterestApi(previewQuery({ cycleId, cycleMonthId, allocationMethod: nextMethod }));
+      if (response.data?.cycle?.id !== cycleId || response.data?.cycleMonth?.id !== cycleMonthId) {
+        throw new Error("Preview unavailable for the selected period. Refresh before continuing.");
+      }
+      if (response.data.cycleMonth.status !== workspace.month?.status) workspace.refreshMonths?.();
       setPreview(response.data);
       setSelectedAllocation(null);
       if (response.data?.cycleMonth?.id) await loadRun(response.data.cycleMonth.id);
     } catch (err) {
+      setPreview(null);
       setError(err.message || "Common-interest preview could not load.");
     } finally {
       setLoading(false);
@@ -331,14 +309,6 @@ export function CommonInterestPage({
       setRun(null);
     }
   }
-
-  useEffect(() => {
-    if (initialCycles === undefined) loadCycles();
-  }, []);
-
-  useEffect(() => {
-    if (cycleId && initialCycleDetail === null) loadCycleDetail(cycleId);
-  }, [cycleId]);
 
   useEffect(() => {
     if (initialPreview === null) loadPreview();
@@ -399,22 +369,7 @@ export function CommonInterestPage({
 
       <section className="panel common-interest-filters mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
         <div className="form-grid three grid gap-3 md:grid-cols-3">
-          <Select
-            label="Cycle"
-            value={cycleId}
-            onChange={(value) => { setCycleId(value); setCycleMonthId(""); }}
-            placeholder="Choose cycle"
-            error={errors.cycleId}
-            options={cycles.map((cycle) => ({ value: cycle.id, label: `${cycle.name} - ${cycle.status}` }))}
-          />
-          <Select
-            label="Month"
-            value={cycleMonthId}
-            onChange={setCycleMonthId}
-            placeholder="Choose month"
-            error={errors.cycleMonthId}
-            options={(cycleDetail.months || []).map((month) => ({ value: month.id, label: `Month ${month.month_number} - ${String(month.status || "OPEN").replaceAll("_", " ")}` }))}
-          />
+          <PeriodFields period={workspace} disabled={Boolean(busy)} errors={errors} />
           <Select
             label="Allocation Method"
             value={allocationMethod}

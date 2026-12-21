@@ -1,3 +1,4 @@
+import { PeriodSummary } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -468,6 +469,7 @@ export function PenaltyScreensPage({
         </>
       )}
     >
+      <PeriodSummary cycle={context?.cycle} month={context?.cycleMonth} scope="No active month" />
       {message ? <Alert tone="success" title="Penalty action complete">{message}</Alert> : null}
       {error ? <Alert tone="danger" title="Penalty action failed">{error}</Alert> : null}
       {errors.context ? <Alert tone="danger" title="Penalty context unavailable">{errors.context}</Alert> : null}

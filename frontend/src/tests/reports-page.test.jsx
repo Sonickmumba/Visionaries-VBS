@@ -129,7 +129,7 @@ describe("reports screens", () => {
 
     expect(source).toContain("requestedReport");
     expect(source).toContain("REPORT_DEFINITIONS[requestedReport]");
-    expect(source).toContain("loadReport(requestedReport)");
+    expect(source).toContain("setReport(requestedReport)");
   });
 
   it("keeps the reports mobile responsive contract", () => {

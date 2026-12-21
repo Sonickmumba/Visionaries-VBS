@@ -1,3 +1,5 @@
+import { TransactionFeedback } from "../../components/ui/index.jsx";
+import { money } from "../../utils/money.js";
 import { PeriodSummary } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { ClipboardList, PiggyBank, Receipt, RefreshCw, Scale, Users } from "lucide-react";
@@ -18,7 +20,6 @@ import {
 import { Page } from "../../layouts/AppLayouts.jsx";
 import "../../styles/savings.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const dateOnly = (value) => value ? String(value).slice(0, 10) : "-";
 
 function memberName(member) {
@@ -249,8 +250,8 @@ export function SavingsContributionPage({
     setMessage("");
     setError("");
     try {
-      await postSavingsDeposit({ context, selectedMember, amount: savingsAmount, notes, savingsApi });
-      setMessage("Savings deposit posted.");
+      const response = await postSavingsDeposit({ context, selectedMember, amount: savingsAmount, notes, savingsApi });
+      setMessage({ title: "Savings deposit posted.", member: memberName(selectedMember), record: response?.data });
       setSavingsAmount("");
       setNotes("");
       await loadContext();
@@ -268,8 +269,8 @@ export function SavingsContributionPage({
     setMessage("");
     setError("");
     try {
-      await postOneTimeContribution({ context, selectedMember, contributionType, notes, savingsApi });
-      setMessage(`${contributionLabel(contributionType)} posted.`);
+      const response = await postOneTimeContribution({ context, selectedMember, contributionType, notes, savingsApi });
+      setMessage({ title: `${contributionLabel(contributionType)} posted.`, member: memberName(selectedMember), record: response?.data });
       setNotes("");
       await loadContext();
     } catch (err) {
@@ -323,7 +324,7 @@ export function SavingsContributionPage({
       )}
     >
       <PeriodSummary cycle={context?.cycle} month={context?.cycleMonth} scope="No active month" />
-      {message ? <Alert tone="success" title="Savings action complete">{message}</Alert> : null}
+      <TransactionFeedback message={message} />
       {error ? <Alert tone="danger" title="Savings action failed">{error}</Alert> : null}
       {errors.context ? <Alert tone="danger" title="Posting unavailable">{errors.context}</Alert> : null}
 

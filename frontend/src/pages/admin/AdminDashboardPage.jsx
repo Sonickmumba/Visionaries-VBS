@@ -1,3 +1,4 @@
+import { money } from "../../utils/money.js";
 import { PeriodSummary } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -16,7 +17,6 @@ import { Alert, Button, Card, EmptyState, Skeleton } from "../../components/ui/i
 import { Page } from "../../layouts/AppLayouts.jsx";
 import "../../styles/dashboard.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 
 function cx(...classes) {
   return classes.filter(Boolean).join(" ");

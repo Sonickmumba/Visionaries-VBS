@@ -1,3 +1,5 @@
+import { TransactionFeedback } from "../../components/ui/index.jsx";
+import { money } from "../../utils/money.js";
 import { PeriodFields, usePeriod } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useState } from "react";
 import { Plus, RefreshCw, Tags } from "lucide-react";
@@ -6,7 +8,6 @@ import { Alert, Badge, Button, CurrencyInput, DateInput, Field, Modal, Select, S
 import { Page } from "../../layouts/AppLayouts.jsx";
 
 const methods = [{ value: "BANK", label: "Bank" }, { value: "MOBILE_MONEY", label: "Mobile money" }, { value: "CASH", label: "Cash" }];
-const money = value => "K" + Number(value).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const statuses = ["DRAFT", "PENDING", "POSTED", "REJECTED", "REVERSED"];
 const date = value => value?.length === 10 ? value : new Date(value).toLocaleDateString("sv-SE", { timeZone: "Africa/Lusaka" });
 
@@ -128,7 +129,7 @@ export function ExpensesPage({ user }) {
       refresh(n => n + 1);
       setDialog("");
     } catch (e) {
-      if (e.status === 202) { setNotice(e.message); setDialog(""); }
+      if (e.status === 202) { setNotice({ title: e.message, reviewId: e.reviewId }); setDialog(""); }
       else setError(e.message);
     } finally { setBusy(false); }
   }
@@ -142,7 +143,7 @@ export function ExpensesPage({ user }) {
       <PeriodFields period={workspace} disabled={busy} />
       <Select label="Status" placeholder="All statuses" options={statuses} value={status} onChange={v => { setStatus(v); setHistory([]); }} />
     </section>
-    {notice && <Alert tone="success" title="Expenses">{notice}</Alert>}
+    <TransactionFeedback message={notice} />
     {error && !dialog && <Alert tone="danger" title="Expenses unavailable">{error}</Alert>}
     <section className="panel">
       <h2 className="text-lg font-bold">Group expenses</h2>

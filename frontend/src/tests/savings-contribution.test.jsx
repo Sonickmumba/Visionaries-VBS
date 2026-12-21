@@ -45,7 +45,7 @@ describe("savings and contribution screens", () => {
     });
 
     expect(validateSavingsDeposit({ amount: "16000", selectedMember: member })).toMatchObject({
-      amount: "Savings cap exceeded. Remaining cap is K15,000.",
+      amount: "Savings cap exceeded. Remaining cap is K15,000.00.",
     });
   });
 

@@ -1,3 +1,4 @@
+import { money, exactMoney } from "../../utils/money.js";
 import { PeriodFields, usePeriod } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -28,7 +29,6 @@ import {
 import { Page } from "../../layouts/AppLayouts.jsx";
 import "../../styles/monthly-closing.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const dateOnly = (value) => value ? String(value).slice(0, 10) : "-";
 
 export const CLOSING_ALLOCATION_METHODS = [
@@ -430,6 +430,20 @@ export function MonthlyClosingPage({
                 <DetailValue label="Allocation Method" value={CLOSING_ALLOCATION_METHODS.find((item) => item.value === allocationMethod)?.label || "-"} />
               </div>
               <OverviewStrip totals={totals} />
+              {preview.exactTotals && (
+                <details className="closing-precision">
+                  <summary>View full precision for reconciliation</summary>
+                  <p>Summary amounts are displayed to two decimal places. These are the unrounded preview totals.</p>
+                  <dl className="financial-breakdown">
+                    {Object.entries({
+                      savingsInterest: "Savings interest", accumulatedSavings: "Accumulated savings",
+                      loanInterest: "Loan interest", loanBalance: "Outstanding loans",
+                    }).map(([field, label]) => (
+                      <div key={field}><dt>{label}</dt><dd>{exactMoney(preview.exactTotals[field])}</dd></div>
+                    ))}
+                  </dl>
+                </details>
+              )}
               <div className="closing-desktop-table">
                 <DataTable
                   columns={["Declared", "Missed", "Savings Deposits", "Savings Interest", "Loan Interest", "Penalties"]}

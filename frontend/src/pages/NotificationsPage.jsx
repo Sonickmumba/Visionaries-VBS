@@ -1,3 +1,4 @@
+import { money } from "../utils/money.js";
 import { DeliveryPreferences } from "./DeliveryPreferences.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Bell, FileBarChart, RefreshCw } from "lucide-react";
@@ -7,7 +8,6 @@ import { useNotificationUnread } from "../contexts/NotificationUnreadContext.jsx
 import { Page } from "../layouts/AppLayouts.jsx";
 import "../styles/notifications.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 
 function titleCase(value) {
   return String(value || "").replaceAll("_", " ").toLowerCase().replace(/\b\w/g, (char) => char.toUpperCase());

@@ -1,3 +1,4 @@
+import { money } from "../../utils/money.js";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Archive,
@@ -29,7 +30,6 @@ import {
 import { Page } from "../../layouts/AppLayouts.jsx";
 import "../../styles/cycles.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const percent = (value) => `${(Number(value || 0) * 100).toLocaleString(undefined, { maximumFractionDigits: 2 })}%`;
 
 const DEFAULT_FORM = {

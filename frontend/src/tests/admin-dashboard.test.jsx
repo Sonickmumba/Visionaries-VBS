@@ -43,8 +43,8 @@ describe("admin dashboard", () => {
     expect(view.cards.map((card) => card.title)).toContain("Loans Outstanding");
     expect(view.financialPositionScope).toBe("up to Month 2");
     expect(view.poolCards.map((card) => card.title)).toContain("Pool Contributions");
-    expect(view.poolCards.find((card) => card.title === "Loans Issued").value).toBe("K10,000");
-    expect(view.poolCards.find((card) => card.title === "CI Pool").value).toBe("K2,250");
+    expect(view.poolCards.find((card) => card.title === "Loans Issued").value).toBe("K10,000.00");
+    expect(view.poolCards.find((card) => card.title === "CI Pool").value).toBe("K2,250.00");
     expect(view.priorities.find((item) => item.label === "Approve Loans")).toMatchObject({
       detail: "2 pending loan requests",
       urgent: true,

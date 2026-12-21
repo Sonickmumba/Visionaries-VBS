@@ -1,3 +1,4 @@
+import { money } from "../../utils/money.js";
 import React, { useEffect, useMemo, useState } from "react";
 import { Activity, Download, Lock, RefreshCw, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { api } from "../../api/client.js";
@@ -18,7 +19,6 @@ import {
 import { Page } from "../../layouts/AppLayouts.jsx";
 import "../../styles/ledger-audit.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const dateOnly = (value) => value ? String(value).slice(0, 10) : "-";
 
 export const AUDIT_ACTIONS = ["CREATE", "UPDATE", "DELETE", "APPROVE", "REJECT", "POST", "REVERSE", "OVERRIDE", "LOCK", "REOPEN", "LOGIN"];

@@ -1,3 +1,5 @@
+import { TransactionFeedback } from "../../components/ui/index.jsx";
+import { money } from "../../utils/money.js";
 import React, { useEffect, useMemo, useState } from "react";
 import { Activity, BadgeDollarSign, BookOpen, Download, RefreshCw, RotateCcw } from "lucide-react";
 import { api } from "../../api/client.js";
@@ -19,7 +21,6 @@ import { Page } from "../../layouts/AppLayouts.jsx";
 import { buildCsv } from "../../utils/exportSafety.js";
 import "../../styles/ledger-audit.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const dateOnly = (value) => value ? String(value).slice(0, 10) : "-";
 
 export const LEDGER_TRANSACTION_TYPES = [
@@ -316,7 +317,7 @@ export function LedgerPage({
       await loadLedger();
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
-      else if (err.reviewId) { setMessage(err.message); setSelected(null); }
+      else if (err.reviewId) { setMessage({ title: err.message, reviewId: err.reviewId }); setSelected(null); }
       else setError(err.message || "Ledger transaction could not be reversed.");
     } finally {
       setReversing(false);
@@ -367,7 +368,7 @@ export function LedgerPage({
         </>
       )}
     >
-      {message ? <Alert tone="success" title="Ledger action complete">{message}</Alert> : null}
+      <TransactionFeedback message={message} />
       {error ? <Alert tone="danger" title="Ledger action failed">{error}</Alert> : null}
 
       <LedgerHero metrics={metrics} />

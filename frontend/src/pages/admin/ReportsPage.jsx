@@ -1,3 +1,4 @@
+import { money } from "../../utils/money.js";
 import { PeriodFields, usePeriod, PeriodSummary } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { Banknote, Download, FileBarChart, PiggyBank, Printer, RefreshCw, Scale } from "lucide-react";
@@ -19,7 +20,6 @@ import { Page } from "../../layouts/AppLayouts.jsx";
 import { buildCsv, escapeHtml } from "../../utils/exportSafety.js";
 import "../../styles/reports.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const dateOnly = (value) => value ? String(value).slice(0, 10) : "-";
 
 function titleCase(value) {
@@ -159,16 +159,16 @@ export function formatReportValue(key, value) {
   return titleCase(value);
 }
 
-export function buildReportRows(rows, report, onSelect) {
+export function buildReportRows(rows, report, onSelect, formatAmount = money) {
   if (report === "member-statements") {
     return rows.map((row) => [
       <><strong>{memberName(row)}</strong><br /><span className="muted">{row.member_code}</span></>,
-      money(row.savings_principal),
-      money(row.savings_interest),
-      money(row.borrowed),
-      money(row.loan_interest_assessed),
-      money(row.common_interest),
-      money(Number(row.penalties || 0) - Number(row.penalties_paid || 0)),
+      formatAmount(row.savings_principal),
+      formatAmount(row.savings_interest),
+      formatAmount(row.borrowed),
+      formatAmount(row.loan_interest_assessed),
+      formatAmount(row.common_interest),
+      formatAmount(Number(row.penalties || 0) - Number(row.penalties_paid || 0)),
       <Button type="button" variant="secondary" size="sm" onClick={() => onSelect(row)}>View Details</Button>,
     ]);
   }
@@ -176,30 +176,30 @@ export function buildReportRows(rows, report, onSelect) {
     return rows.map((row) => [
       `Month ${row.month_number}`,
       <Badge text={titleCase(row.status)} />,
-      money(row.total_pool_contributions),
-      money(row.total_loans_issued),
-      money(row.unborrowed_money),
-      money(row.common_interest_pool),
-      money(row.total_penalties_assessed),
+      formatAmount(row.total_pool_contributions),
+      formatAmount(row.total_loans_issued),
+      formatAmount(row.unborrowed_money),
+      formatAmount(row.common_interest_pool),
+      formatAmount(row.total_penalties_assessed),
     ]);
   }
   if (report === "savings") {
     return rows.map((row) => [
       <><strong>{memberName(row)}</strong><br /><span className="muted">{row.member_code}</span></>,
-      money(row.principal_deposited),
-      money(row.interest_earned),
-      money(row.cap_remaining),
+      formatAmount(row.principal_deposited),
+      formatAmount(row.interest_earned),
+      formatAmount(row.cap_remaining),
       <Button type="button" variant="secondary" size="sm" onClick={() => onSelect(row)}>View Details</Button>,
     ]);
   }
   if (report === "loans") {
     return rows.map((row) => [
       <><strong>{memberName(row)}</strong><br /><span className="muted">{row.member_code}</span></>,
-      money(row.cumulative_borrowed),
-      money(row.principal_repaid),
-      money(row.interest_assessed),
-      money(row.interest_repaid),
-      money(row.borrowing_shortfall),
+      formatAmount(row.cumulative_borrowed),
+      formatAmount(row.principal_repaid),
+      formatAmount(row.interest_assessed),
+      formatAmount(row.interest_repaid),
+      formatAmount(row.borrowing_shortfall),
       <Button type="button" variant="secondary" size="sm" onClick={() => onSelect(row)}>View Details</Button>,
     ]);
   }
@@ -208,10 +208,10 @@ export function buildReportRows(rows, report, onSelect) {
       `Month ${row.month_number}`,
       <><strong>{memberName(row)}</strong><br /><span className="muted">{row.member_code}</span></>,
       <Badge text={titleCase(row.compliance_status)} />,
-      money(row.cumulative_borrowed_amount),
-      money(row.borrowing_shortfall),
-      money(row.assigned_base),
-      money(row.final_charge),
+      formatAmount(row.cumulative_borrowed_amount),
+      formatAmount(row.borrowing_shortfall),
+      formatAmount(row.assigned_base),
+      formatAmount(row.final_charge),
     ]);
   }
   if (report === "declarations") {
@@ -220,9 +220,9 @@ export function buildReportRows(rows, report, onSelect) {
       <Badge text={row.status ? titleCase(row.status) : "Missed"} />,
       row.is_within_window === null || row.is_within_window === undefined ? "-" : row.is_within_window ? "Yes" : "No",
       row.submitted_at ? new Date(row.submitted_at).toLocaleString() : "-",
-      money(row.savings_amount),
-      money(row.loan_request_amount),
-      money(Number(row.principal_repayment_amount || 0) + Number(row.loan_interest_repayment_amount || 0)),
+      formatAmount(row.savings_amount),
+      formatAmount(row.loan_request_amount),
+      formatAmount(Number(row.principal_repayment_amount || 0) + Number(row.loan_interest_repayment_amount || 0)),
     ]);
   }
   if (report === "penalties") {
@@ -230,9 +230,9 @@ export function buildReportRows(rows, report, onSelect) {
       `Month ${row.month_number}`,
       <><strong>{memberName(row)}</strong><br /><span className="muted">{row.member_code}</span></>,
       row.penalty_type,
-      money(row.amount_assessed),
-      money(row.amount_paid),
-      money(row.outstanding_amount),
+      formatAmount(row.amount_assessed),
+      formatAmount(row.amount_paid),
+      formatAmount(row.outstanding_amount),
       <Badge text={titleCase(row.status)} />,
     ]);
   }
@@ -241,8 +241,8 @@ export function buildReportRows(rows, report, onSelect) {
       `Month ${row.month_number}`,
       <><strong>{memberName(row)}</strong><br /><span className="muted">{row.member_code}</span></>,
       row.penalty_type,
-      money(row.amount_assessed),
-      money(row.converted_loan_amount),
+      formatAmount(row.amount_assessed),
+      formatAmount(row.converted_loan_amount),
       row.converted_loan_ledger_transaction_id ? String(row.converted_loan_ledger_transaction_id).slice(0, 8) : "-",
       <Badge text={titleCase(row.status)} />,
     ]);
@@ -252,46 +252,50 @@ export function buildReportRows(rows, report, onSelect) {
       `Month ${row.month_number}`,
       <Badge text={titleCase(row.month_status)} />,
       <Badge text={titleCase(row.closing_status || "Not run")} />,
-      money(row.total_savings_deposits),
-      money(row.total_savings_interest),
-      money(row.total_loans_issued),
-      money(row.total_common_interest_charged),
-      money(row.total_penalties_assessed),
+      formatAmount(row.total_savings_deposits),
+      formatAmount(row.total_savings_interest),
+      formatAmount(row.total_loans_issued),
+      formatAmount(row.total_common_interest_charged),
+      formatAmount(row.total_penalties_assessed),
     ]);
   }
   if (report === "group-surplus") {
     return rows.map((row) => [
       `Month ${row.month_number}`,
-      money(row.opening_balance),
-      money(row.social_fund_collected),
-      money(row.membership_collected),
-      money(row.penalties_collected),
-      money(row.interest_earned),
-      money(row.closing_balance),
+      formatAmount(row.opening_balance),
+      formatAmount(row.social_fund_collected),
+      formatAmount(row.membership_collected),
+      formatAmount(row.penalties_collected),
+      formatAmount(row.interest_earned),
+      formatAmount(row.closing_balance),
     ]);
   }
   if (report === "shareout") {
     return rows.map((row) => [
       <><strong>{memberName(row)}</strong><br /><span className="muted">{row.member_code}</span></>,
-      money(row.accumulated_savings),
-      money(row.group_surplus_share),
-      money(row.total_deductions),
-      money(row.net_shareout),
+      formatAmount(row.accumulated_savings),
+      formatAmount(row.group_surplus_share),
+      formatAmount(row.total_deductions),
+      formatAmount(row.net_shareout),
       <Badge text={titleCase(row.status)} tone={row.status === "POSTED" ? "green" : "blue"} />,
     ]);
   }
   return rows.map((row) => [
     `Month ${row.month_number}`,
     <Badge text={titleCase(row.status)} />,
-    money(row.total_savings_deposits),
-    money(row.total_loans_issued),
-    money(row.common_interest_pool),
-    money(row.total_penalties_assessed),
+    formatAmount(row.total_savings_deposits),
+    formatAmount(row.total_loans_issued),
+    formatAmount(row.common_interest_pool),
+    formatAmount(row.total_penalties_assessed),
   ]);
 }
 
+// Preserve the previous export convention independently of dashboard formatting.
+const exportNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+const exportAmount = value => "K" + exportNumber.format(Number(value || 0));
+
 export function rawReportRows(rows, report) {
-  return buildReportRows(rows, report, () => {}).map((row) => row.filter((_, index) => REPORT_DEFINITIONS[report].columns[index] !== "Action").map((cell) => {
+  return buildReportRows(rows, report, () => {}, exportAmount).map((row) => row.filter((_, index) => REPORT_DEFINITIONS[report].columns[index] !== "Action").map((cell) => {
     if (typeof cell === "string" || typeof cell === "number") return cell;
     if (React.isValidElement(cell)) return "";
     return String(cell ?? "");

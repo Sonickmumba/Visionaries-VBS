@@ -1,3 +1,4 @@
+import { money } from "../../utils/money.js";
 import { PeriodFields, usePeriod } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, HandCoins, PiggyBank, RefreshCw, Scale, ShieldCheck } from "lucide-react";
@@ -17,7 +18,6 @@ import {
 import { Page } from "../../layouts/AppLayouts.jsx";
 import "../../styles/shareout.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const titleCase = (value) => String(value || "-").replaceAll("_", " ").toLowerCase().replace(/\b\w/g, (char) => char.toUpperCase());
 
 function memberName(row) {

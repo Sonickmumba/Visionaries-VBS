@@ -1,3 +1,4 @@
+import { money } from "../../utils/money.js";
 import React, { useEffect, useMemo, useState } from "react";
 import { Banknote, Bell, ChevronRight, ClipboardList, FileBarChart, FileText, LogOut, Menu, PiggyBank, Settings, ShieldCheck, Sparkles, Upload } from "lucide-react";
 import { api } from "../../api/client.js";
@@ -12,7 +13,6 @@ import { Page } from "../../layouts/AppLayouts.jsx";
 import { chooseActiveMembership, memberDashboardTotals } from "./MemberDashboardPage.jsx";
 import "../../styles/member-more.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 
 function memberName(member) {
   return `${member?.first_name || ""} ${member?.last_name || ""}`.trim() || "Member";

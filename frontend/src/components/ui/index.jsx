@@ -1,6 +1,9 @@
+import { isMoneyText, money } from "../../utils/money.js";
 import React, { useEffect, useId, useRef } from "react";
 import {
   AlertCircle,
+  Info,
+  TriangleAlert,
   Bell,
   CheckCircle2,
   ChevronLeft,
@@ -190,8 +193,9 @@ export function CurrencyInput({ value, onChange, currency = "K", min = "0", step
         <div className="currency-input grid min-h-11 grid-cols-[auto_1fr] items-center overflow-hidden rounded-app border border-mist bg-paper transition focus-within:border-emerald">
           <span className="grid min-h-11 place-items-center border-r border-mist bg-mist px-3 text-charcoal" aria-hidden="true">{currency}</span>
           <input
-            className="min-h-11 border-0 bg-paper px-3 py-2 text-charcoal focus:outline-none"
+            className="min-h-11 min-w-0 border-0 bg-paper px-3 py-2 text-charcoal focus:outline-none"
             type="number"
+            inputMode="decimal"
             min={min}
             step={step}
             value={value ?? ""}
@@ -251,16 +255,17 @@ export function Card({ title, value, note, tone = "green", icon: Icon = CheckCir
 }
 
 export function DataTable({ columns, rows, empty = "No records found.", caption }) {
+  const amounts = columns.map((_, index) => rows.some(row => isMoneyText(row[index])));
   return (
     <div className="table-wrap overflow-x-auto rounded-app border border-mist" role="region" aria-label={caption || "Data table"} tabIndex="0">
       <table>
         {caption ? <caption>{caption}</caption> : null}
         <thead>
-          <tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr>
+          <tr>{columns.map((column, i) => <th scope="col" className={amounts[i] ? "amount-column" : undefined} key={column}>{column}</th>)}</tr>
         </thead>
         <tbody>
           {rows.length ? rows.map((row, index) => (
-            <tr key={index}>{row.map((cell, i) => <td key={i} data-label={columns[i]}>{cell}</td>)}</tr>
+            <tr key={index}>{row.map((cell, i) => <td key={i} data-label={columns[i]} className={amounts[i] ? "amount-column" : undefined}>{cell}</td>)}</tr>
           )) : (
             <tr><td colSpan={columns.length} className="empty">{empty}</td></tr>
           )}
@@ -397,18 +402,39 @@ export function Drawer({ open, title, children, footer, onClose, side = "right" 
 }
 
 export function Alert({ tone = "info", title, children }) {
+  const Icon = { success: CheckCircle2, warning: TriangleAlert, danger: AlertCircle }[tone] || Info;
   return (
     <div className={cn(`ui-alert ${tone}`, "flex items-start gap-2.5 rounded-mobile border p-3.5 shadow-soft", tone === "danger" ? "border-alert bg-cream text-alert" : tone === "success" ? "border-emerald bg-cream text-emerald" : tone === "warning" ? "border-gold bg-cream text-warning" : "border-mist bg-mist text-charcoal")} role={tone === "danger" ? "alert" : "status"} aria-live={tone === "danger" ? "assertive" : "polite"}>
-      <AlertCircle size={18} aria-hidden="true" />
+      <Icon size={18} aria-hidden="true" />
       <div>
         {title ? <strong>{title}</strong> : null}
-        {children ? <p>{children}</p> : null}
+        {children ? <div className="alert-content">{children}</div> : null}
       </div>
     </div>
   );
 }
 
 export const Toast = Alert;
+
+// Keep the confirmation tied to the response, even if the form is reset or reloaded.
+export function TransactionFeedback({ message }) {
+  if (!message) return null;
+  if (typeof message === "string") return <Alert tone="success" title={message} />;
+  const { title, member, record, reviewId } = message;
+  const reference = reviewId || record?.ledger_transaction_id || record?.id;
+  return (
+    <Alert tone={reviewId ? "info" : "success"} title={reviewId ? "Pending review" : title}>
+      {reviewId && <p>{title}</p>}
+      <dl className="financial-breakdown">
+        {member && <div><dt>Member</dt><dd>{member}</dd></div>}
+        {record?.amount != null && <div><dt>Amount</dt><dd>{money(record.amount)}</dd></div>}
+        {record?.principal_amount != null && <div><dt>Principal</dt><dd>{money(record.principal_amount)}</dd></div>}
+        {record?.interest_amount != null && <div><dt>Interest</dt><dd>{money(record.interest_amount)}</dd></div>}
+        {reference && <div><dt>{reviewId ? "Review reference" : "Reference"}</dt><dd>{reference}</dd></div>}
+      </dl>
+    </Alert>
+  );
+}
 
 export function Stepper({ steps = [], active = 0 }) {
   return (

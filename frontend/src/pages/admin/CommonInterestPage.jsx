@@ -1,3 +1,4 @@
+import { money } from "../../utils/money.js";
 import { PeriodFields, usePeriod } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { BadgeDollarSign, Banknote, Calculator, Coins, RefreshCw, Scale } from "lucide-react";
@@ -17,7 +18,6 @@ import {
 import { Page } from "../../layouts/AppLayouts.jsx";
 import "../../styles/common-interest.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const percent = (value) => `${(Number(value || 0) * 100).toLocaleString(undefined, { maximumFractionDigits: 2 })}%`;
 const dateOnly = (value) => value ? String(value).slice(0, 10) : "-";
 

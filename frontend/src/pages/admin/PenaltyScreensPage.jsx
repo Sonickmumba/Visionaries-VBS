@@ -1,3 +1,5 @@
+import { TransactionFeedback } from "../../components/ui/index.jsx";
+import { money } from "../../utils/money.js";
 import { PeriodSummary } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -29,7 +31,6 @@ import {
 import { Page } from "../../layouts/AppLayouts.jsx";
 import "../../styles/penalties.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const dateOnly = (value) => value ? String(value).slice(0, 10) : "-";
 
 const ASSESS_FORM = {
@@ -439,7 +440,7 @@ export function PenaltyScreensPage({
       await loadPenalties(pagination.page);
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
-      else if (err.reviewId) { setMessage(err.message); setSelected(null); }
+      else if (err.reviewId) { setMessage({ title: err.message, reviewId: err.reviewId }); setSelected(null); }
       else setError(err.message || "Penalty action failed.");
     } finally {
       setBusy("");
@@ -470,7 +471,7 @@ export function PenaltyScreensPage({
       )}
     >
       <PeriodSummary cycle={context?.cycle} month={context?.cycleMonth} scope="No active month" />
-      {message ? <Alert tone="success" title="Penalty action complete">{message}</Alert> : null}
+      <TransactionFeedback message={message} />
       {error ? <Alert tone="danger" title="Penalty action failed">{error}</Alert> : null}
       {errors.context ? <Alert tone="danger" title="Penalty context unavailable">{errors.context}</Alert> : null}
 

@@ -1,3 +1,4 @@
+import { money } from "../../utils/money.js";
 import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Banknote, ClipboardList, FileText, Gauge, PiggyBank, Receipt, RefreshCw } from "lucide-react";
 import { api } from "../../api/client.js";
@@ -19,7 +20,6 @@ import { Page } from "../../layouts/AppLayouts.jsx";
 import { chooseActiveMembership, memberDashboardTotals } from "./MemberDashboardPage.jsx";
 import "../../styles/member-penalties.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const dateOnly = (value) => value ? String(value).slice(0, 10) : "-";
 const titleCase = (value) => String(value || "-").replaceAll("_", " ").toLowerCase().replace(/\b\w/g, (char) => char.toUpperCase());
 

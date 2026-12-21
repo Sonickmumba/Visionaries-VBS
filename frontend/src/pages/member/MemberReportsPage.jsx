@@ -1,3 +1,4 @@
+import { money } from "../../utils/money.js";
 import { PeriodWorkspace } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { Banknote, CalendarDays, ClipboardList, Download, FileBarChart, FileText, Menu, PiggyBank, Printer, Scale, Search, ShieldAlert, WalletCards } from "lucide-react";
@@ -8,7 +9,6 @@ import { buildCsv, escapeHtml } from "../../utils/exportSafety.js";
 import { chooseActiveMembership, memberDashboardTotals } from "./MemberDashboardPage.jsx";
 import "../../styles/member-reports.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const dateOnly = (value) => value ? String(value).slice(0, 10) : "-";
 const titleCase = (value) => String(value || "-").replaceAll("_", " ").toLowerCase().replace(/\b\w/g, (char) => char.toUpperCase());
 

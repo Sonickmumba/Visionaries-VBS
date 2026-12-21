@@ -1,3 +1,5 @@
+import { TransactionFeedback } from "../../components/ui/index.jsx";
+import { money } from "../../utils/money.js";
 import { PeriodSummary } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -29,7 +31,6 @@ import {
 import { Page } from "../../layouts/AppLayouts.jsx";
 import "../../styles/loans.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const dateOnly = (value) => value ? String(value).slice(0, 10) : "-";
 
 const REQUEST_FORM = {
@@ -426,9 +427,9 @@ export function LoanScreensPage({
     setMessage("");
     setError("");
     try {
-      await postLoanRepayment({ form: repaymentForm, context, loansApi });
+      const response = await postLoanRepayment({ form: repaymentForm, context, loansApi });
       setModal("");
-      setMessage("Loan repayment posted.");
+      setMessage({ title: "Loan repayment posted.", member: memberName(context.members?.find(row => row.cycle_member_id === repaymentForm.cycleMemberId)), record: response?.data });
       await loadRequests();
       if (repaymentForm.cycleMemberId) await loadMemberLedger(repaymentForm.cycleMemberId);
     } catch (err) {
@@ -481,12 +482,12 @@ export function LoanScreensPage({
     setMessage("");
     setError("");
     try {
-      await disburseLoanRequest({ request: selected, loansApi });
-      setMessage("Loan disbursed and posted to ledger.");
+      const response = await disburseLoanRequest({ request: selected, loansApi });
+      setMessage({ title: "Loan disbursed and posted to ledger.", member: memberName(selected), record: response?.data });
       await loadRequests();
       await loadMemberLedger(selected.cycle_member_id);
     } catch (err) {
-      if (err.reviewId) { setMessage(err.message); setSelected(null); }
+      if (err.reviewId) { setMessage({ title: err.message, reviewId: err.reviewId }); setSelected(null); }
       else setError(err.message || "Loan could not be disbursed.");
     } finally {
       setBusy("");
@@ -535,7 +536,7 @@ export function LoanScreensPage({
       <PeriodSummary cycle={context?.cycle} month={context?.cycleMonth} scope="No active month" />
       <LoanHero context={context} metrics={metrics} />
 
-      {message ? <Alert tone="success" title="Loan action complete">{message}</Alert> : null}
+      <TransactionFeedback message={message} />
       {error ? <Alert tone="danger" title="Loan action failed">{error}</Alert> : null}
       {errors.context ? <Alert tone="danger" title="Loan context unavailable">{errors.context}</Alert> : null}
 

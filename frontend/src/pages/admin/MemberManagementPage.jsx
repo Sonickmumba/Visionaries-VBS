@@ -1,3 +1,4 @@
+import { money } from "../../utils/money.js";
 import { MemberInvitation, MembershipApplications } from "./MembershipAccess.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -34,7 +35,6 @@ import { Page } from "../../layouts/AppLayouts.jsx";
 import { DevEmailLink } from "../auth/DevEmailLink.jsx";
 import "../../styles/members.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const dateOnly = (value) => value ? String(value).slice(0, 10) : "-";
 
 const DEFAULT_FORM = {

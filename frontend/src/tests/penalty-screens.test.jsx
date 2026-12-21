@@ -93,7 +93,7 @@ describe("penalty screens", () => {
 
   it("validates penalty payments against outstanding balance", () => {
     expect(validatePenaltyPayment({ penalty, amount: "150" })).toMatchObject({
-      paymentAmount: "Payment exceeds outstanding balance of K100.",
+      paymentAmount: "Payment exceeds outstanding balance of K100.00.",
     });
   });
 

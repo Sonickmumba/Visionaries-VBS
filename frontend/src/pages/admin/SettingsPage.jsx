@@ -1,3 +1,4 @@
+import { money } from "../../utils/money.js";
 import { Approvals } from "./Approvals.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CalendarDays, Lock, LogOut, RefreshCw, Save, UserPlus, Users } from "lucide-react";
@@ -20,7 +21,6 @@ import { Page } from "../../layouts/AppLayouts.jsx";
 import { DevEmailLink } from "../auth/DevEmailLink.jsx";
 import "../../styles/settings.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const percentValue = (value) => String(Number(value || 0) * 100);
 const decimalRate = (value) => Number(value || 0) / 100;
 const dateOnly = (value) => value ? String(value).slice(0, 10) : "-";

@@ -1,3 +1,4 @@
+import { money } from "../../utils/money.js";
 import { PeriodFields, usePeriod } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -33,7 +34,6 @@ import {
 import { Page } from "../../layouts/AppLayouts.jsx";
 import "../../styles/declarations.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const dateOnly = (value) => value ? String(value).slice(0, 10) : "-";
 const dateTime = (value) => value ? String(value).slice(0, 19).replace("T", " ") : "-";
 const proofTypeLabels = {

@@ -140,13 +140,14 @@ describe("monthly closing screens", () => {
       <MonthlyClosingPage
         initialCycles={[cycle]}
         initialCycleDetail={{ months: [month] }}
-        initialPreview={preview}
+        initialPreview={{ ...preview, exactTotals: { accumulatedSavings: "1168019.6375" } }}
         initialResult={result}
       />
     );
 
     expect(html).toContain("Monthly Closing");
     expect(html).toContain("Month 1 closing preview");
+    expect(html).toContain("K1,168,019.6375");
     expect(html).toContain("Refresh Preview");
     expect(html).toContain("Run Closing");
     expect(html).toContain("Lock month after approval");

@@ -13,6 +13,7 @@ import {
   MobileMetricCard,
   MobileScreenShell,
   MobileStepper,
+  Modal,
   MobileStickyActionBar,
   MobileUploadCard,
   Select,
@@ -322,6 +323,70 @@ function MobileProofUploadField({ type, existing, proofFiles, setProofFiles, err
   );
 }
 
+const borrowingFields = new Set(["loanRequestAmount", "loanTopUpAmount"]);
+const paymentFields = amountFields.filter(([key]) => !borrowingFields.has(key));
+
+function SelectedProof({ file }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    if (proofFileError(file)) return;
+    const link = URL.createObjectURL(file);
+    setUrl(link);
+    return () => URL.revokeObjectURL(link);
+  }, [file]);
+  return <span>{file.name} · Selected {url && <a href={url} target="_blank" rel="noopener noreferrer">View</a>}</span>;
+}
+
+function DeclarationReview({ form, month, membership, files, attachments, problems, onEdit, onSubmit, onDraft }) {
+  const requests = amountFields.filter(([key]) => borrowingFields.has(key) && Number(form[key]) > 0);
+  const proofs = new Set([...requiredProofTypes(form), ...Object.keys(files).filter(type => files[type])]);
+  const total = paymentFields.reduce((sum, [key]) => sum + Number(form[key] || 0), 0);
+  const issues = Object.values(problems);
+  const row = ([key, label]) => (
+    <div key={key}><dt>{label}</dt><dd>{money(form[key] || 0)}</dd></div>
+  );
+  return (
+    <Modal open title="Review your declaration" size="declaration-review" onClose={onEdit}
+      footer={<>
+        <Button type="button" variant="secondary" onClick={onEdit}>Edit</Button>
+        <Button type="button" variant="secondary" onClick={onDraft}>Save draft</Button>
+        <Button type="button" disabled={issues.length > 0} onClick={onSubmit}>Confirm and submit</Button>
+      </>}>
+      <p>{membership.cycle_name} · {monthLabel(month)}</p>
+      <MobileStepper steps={["Details", "Proof", "Review"]} active={2} label="Declaration review" />
+      {issues.length > 0 && <Alert tone="danger" title="Edit before submitting">
+        {issues.map(issue => <p key={issue}>{issue}</p>)}
+      </Alert>}
+      <section>
+        <h3>Payment breakdown</h3>
+        <dl className="financial-breakdown">
+          {paymentFields.map(row)}
+          <div className="review-total"><dt>Total payment</dt><dd>{money(total)}</dd></div>
+        </dl>
+      </section>
+      {requests.length > 0 && <section className="review-borrowing">
+        <h3>Borrowing</h3>
+        <dl className="financial-breakdown">{requests.map(row)}</dl>
+        <p>Separate from your payment. Subject to administrator approval.</p>
+      </section>}
+      {proofs.size > 0 && <section>
+        <h3>Proof of payment</h3>
+        {[...proofs].map(type => {
+          const existing = attachments.find(item => item.attachment_type === type);
+          return <div key={type} className="review-proof">
+            <strong>{proofTypeLabels[type]}</strong>
+            {files[type] ? <SelectedProof file={files[type]} /> : existing ? (
+              <span>{existing.original_filename} · Uploaded</span>
+            ) : <span>Missing</span>}
+          </div>;
+        })}
+      </section>}
+      {form.notes && <section><h3>Notes</h3><p>{form.notes}</p></section>}
+      <p>Confirm to send this declaration to the administrator for review.</p>
+    </Modal>
+  );
+}
+
 export function MemberDeclarationPage({
   setPage,
   memberApi = api,
@@ -334,6 +399,7 @@ export function MemberDeclarationPage({
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(initialData === null);
+  const [reviewing, setReviewing] = useState(false);
   const [saving, setSaving] = useState("");
   const [proofFiles, setProofFiles] = useState({});
   const [proofAttachments, setProofAttachments] = useState([]);
@@ -379,6 +445,7 @@ export function MemberDeclarationPage({
   }, []);
 
   useEffect(() => {
+    setReviewing(false);
     setForm(formFromDeclaration(currentDeclaration));
     setProofFiles({});
     setErrors({});
@@ -389,6 +456,7 @@ export function MemberDeclarationPage({
     let active = true;
     async function loadProofs() {
       if (!currentDeclaration?.id) {
+        setProofLoading(false);
         setProofAttachments([]);
         return;
       }
@@ -417,23 +485,35 @@ export function MemberDeclarationPage({
     };
   }
 
+  function validationProblems(saveAsDraft) {
+    const proofErrors = validateMemberDeclarationForm(form, { saveAsDraft, activeMembership, selectedMonth });
+    Object.entries(proofFiles).forEach(([type, file]) => {
+      const error = proofFileError(file);
+      if (error) proofErrors[type] = error;
+    });
+    if (!saveAsDraft) {
+      requiredProofTypes(form).forEach((type) => {
+        const hasExisting = proofAttachments.some((attachment) => attachment.attachment_type === type);
+        if (!proofFiles[type] && !hasExisting) proofErrors[type] = `${proofTypeLabels[type]} is required.`;
+      });
+    }
+    return proofErrors;
+  }
+
+  function review() {
+    setErrors(validationProblems(false));
+    setReviewing(true);
+  }
+
   async function save(saveAsDraft) {
+    if (saving || (!saveAsDraft && !reviewing)) return;
+    setReviewing(false);
     setSaving(saveAsDraft ? "draft" : "submit");
     setError("");
     setMessage("");
     setErrors({});
     try {
-      const proofErrors = {};
-      Object.entries(proofFiles).forEach(([type, file]) => {
-        const error = proofFileError(file);
-        if (error) proofErrors[type] = error;
-      });
-      if (!saveAsDraft) {
-        requiredProofTypes(form).forEach((type) => {
-          const hasExisting = proofAttachments.some((attachment) => attachment.attachment_type === type);
-          if (!proofFiles[type] && !hasExisting) proofErrors[type] = `${proofTypeLabels[type]} is required.`;
-        });
-      }
+      const proofErrors = validationProblems(saveAsDraft);
       if (Object.keys(proofErrors).length) {
         setErrors(proofErrors);
         return;
@@ -489,13 +569,18 @@ export function MemberDeclarationPage({
       title="My Declaration"
       actions={(
         <>
-          <Button type="button" icon={Send} onClick={() => save(false)} disabled={loading || !activeMembership || closedDeclaration} loading={saving === "submit"}>Submit Declaration</Button>
-          <Button type="button" variant="secondary" icon={FileText} onClick={() => save(true)} disabled={loading || !activeMembership || closedDeclaration} loading={saving === "draft"}>Save Draft</Button>
-          <Button type="button" variant="secondary" icon={RotateCcw} onClick={clearForm} disabled={loading || closedDeclaration}>Clear</Button>
-          <Button type="button" variant="secondary" icon={RefreshCw} onClick={load} loading={loading}>Refresh</Button>
+          <Button type="button" icon={Send} onClick={review} disabled={loading || Boolean(saving) || proofLoading || !activeMembership || closedDeclaration} loading={saving === "submit"}>Review declaration</Button>
+          <Button type="button" variant="secondary" icon={FileText} onClick={() => save(true)} disabled={loading || Boolean(saving) || proofLoading || !activeMembership || closedDeclaration} loading={saving === "draft"}>Save Draft</Button>
+          <Button type="button" variant="secondary" icon={RotateCcw} onClick={clearForm} disabled={loading || Boolean(saving) || closedDeclaration}>Clear</Button>
+          <Button type="button" variant="secondary" icon={RefreshCw} onClick={load} disabled={Boolean(saving)} loading={loading}>Refresh</Button>
         </>
       )}
     >
+      {reviewing && activeMembership && !closedDeclaration && (
+        <DeclarationReview form={form} month={selectedMonth} membership={activeMembership}
+          files={proofFiles} attachments={proofAttachments} problems={errors}
+          onEdit={() => setReviewing(false)} onDraft={() => save(true)} onSubmit={() => save(false)} />
+      )}
       {error ? <Alert tone="danger" title="Declaration failed">{error}</Alert> : null}
       {errors.activity ? <Alert tone="danger" title="Declaration needs activity">{errors.activity}</Alert> : null}
       {message ? <Alert tone="success" title="Declaration saved">{message}</Alert> : null}
@@ -618,12 +703,12 @@ export function MemberDeclarationPage({
               </section>
 
               <MobileStickyActionBar
-                primaryLabel="Submit Declaration"
+                primaryLabel="Review declaration"
                 secondaryLabel="Save Draft"
-                onPrimary={() => save(false)}
+                onPrimary={review}
                 onSecondary={() => save(true)}
-                primaryDisabled={loading || !activeMembership || closedDeclaration}
-                secondaryDisabled={loading || !activeMembership || closedDeclaration}
+                primaryDisabled={loading || Boolean(saving) || proofLoading || !activeMembership || closedDeclaration}
+                secondaryDisabled={loading || Boolean(saving) || proofLoading || !activeMembership || closedDeclaration}
                 loading={saving === "submit"}
               />
             </MobileScreenShell>

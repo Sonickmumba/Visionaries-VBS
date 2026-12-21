@@ -154,7 +154,7 @@ describe("member declaration screen", () => {
     const html = renderToStaticMarkup(<MemberDeclarationPage initialData={initialData} setPage={() => {}} />);
 
     expect(html).toContain("My Declaration");
-    expect(html).toContain("Submit Declaration");
+    expect(html).toContain("Review declaration");
     expect(html).toContain("Save Draft");
     expect(html).toContain("member-declaration-mobile");
     expect(html).toContain("Monthly Declaration");

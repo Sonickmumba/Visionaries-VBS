@@ -1896,3 +1896,39 @@ button,
   }
   .personal-savings > strong { font-size: 28px; }
 }
+
+.ui-modal.declaration-review {
+  width: min(100%, 540px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--ui-forest);
+}
+.declaration-review .ui-modal-body {
+  display: grid;
+  gap: 14px;
+  min-height: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: #f5f9f7;
+}
+.declaration-review :is(h3, p) { margin: 0; }
+.declaration-review h3 { font-size: 16px; }
+.declaration-review p { font-size: 14px; white-space: pre-wrap; }
+.declaration-review .ui-modal-body > section {
+  background: white;
+  border: 1px solid #dce8e2;
+  padding: 16px;
+  border-radius: 14px;
+  min-width: 0;
+}
+.declaration-review .ui-modal-body > .review-borrowing { background: #e3f5ed; }
+.declaration-review .review-total { font-weight: 700; align-items: center; }
+.declaration-review .review-total dd { font-size: 20px; }
+.declaration-review .review-proof { display: grid; gap: 4px; margin-top: 10px; font-size: 14px; }
+.declaration-review a { text-decoration: underline; color: #086044; }
+.declaration-review footer { flex-wrap: wrap; }
+@media (max-width: 520px) {
+  .declaration-review footer { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 10px; }
+  .declaration-review footer > :last-child { grid-column: 1 / -1; }
+}

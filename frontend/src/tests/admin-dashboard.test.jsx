@@ -38,7 +38,9 @@ describe("admin dashboard", () => {
     expect(view.cycleName).toBe("2026 Main Cycle");
     expect(view.monthLabel).toBe("Month 3");
     expect(view.monthStatus).toBe("DECLARATION PERIOD");
-    expect(view.heroStats.map((item) => item.label)).toEqual(["Savings", "Loans", "Pending"]);
+    expect(view.heroStats.map((item) => item.label)).toEqual(["Unborrowed Money", "Total Accumulated Savings", "Loans Outstanding"]);
+    expect(view.heroStats.map(item => item.value)).toEqual(["K15,000.00", "K17,250.00", "K4,000.00"]);
+    expect(view.heroStats[0].scope).toBe("up to Month 2");
     expect(view.quickActions.map((item) => item.label)).toEqual(["Review Declarations", "Approve Loans", "Run Monthly Closing", "View Reports"]);
     expect(view.cards.map((card) => card.title)).toContain("Loans Outstanding");
     expect(view.financialPositionScope).toBe("up to Month 2");

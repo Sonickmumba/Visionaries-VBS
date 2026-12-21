@@ -126,7 +126,7 @@ describe("member dashboard", () => {
     expect(html).toContain("Submit Declaration");
     expect(html).toContain("View Statement");
     expect(html).toContain("member-mobile-dashboard");
-    expect(html).toContain("Good Morning");
+    expect(html).toContain("Welcome back,");
     expect(html).toContain("Quick Actions");
     expect(html).toContain("Declare");
     expect(html).toContain("aria-label=\"Member financial summary\"");

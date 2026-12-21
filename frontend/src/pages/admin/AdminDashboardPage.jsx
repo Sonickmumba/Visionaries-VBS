@@ -45,9 +45,9 @@ export function dashboardViewModel(data) {
     financialPosition,
     financialPositionScope,
     heroStats: [
-      { label: "Savings", value: money(totals.savings), icon: PiggyBank },
-      { label: "Loans", value: money(totals.loans), icon: Banknote },
-      { label: "Pending", value: awaitingReview + pendingLoans, icon: ClipboardList },
+      { label: "Unborrowed Money", value: money(financialPosition.unborrowed_money), icon: Scale, page: "ledger", link: "View ledger", scope: financialPositionScope },
+      { label: "Total Accumulated Savings", value: money(financialPosition.total_accumulated_savings), icon: PiggyBank, page: "savings", link: "View savings", scope: financialPositionScope },
+      { label: "Loans Outstanding", value: money(totals.loans), icon: Banknote, page: "loans", link: "View loans", scope: "Cycle balance" },
     ],
     quickActions: [
       { label: "Review Declarations", detail: `${awaitingReview} awaiting`, page: "declarations", icon: ClipboardList, tone: "green" },
@@ -238,24 +238,20 @@ function PriorityPanel({ priorities, setPage }) {
 
 function DashboardHero({ view, setPage }) {
   return (
-    <section className="admin-dashboard-hero admin-context-band mb-4 grid overflow-hidden rounded-app bg-gradient-to-br from-forest via-emerald to-forest p-4 text-cream shadow-soft md:grid-cols-[minmax(180px,0.9fr)_minmax(360px,1.5fr)_auto] md:items-center" aria-label="Admin dashboard summary">
-      <div className="admin-hero-copy grid gap-0.5">
-        <span className="text-[10px] font-bold uppercase text-gold">Current operating period</span>
-        <h2 className="m-0 text-xl font-bold leading-tight text-cream">{view.cycleName}</h2>
-        <p className="m-0 text-xs font-medium text-cream/85">{view.monthLabel}</p>
+    <section className="admin-context-band" aria-label="Admin dashboard summary">
+      <div className="dashboard-period" aria-label="Current operating period">
+        <strong>{view.cycleName} · {view.monthLabel}</strong>
+        <span aria-label="Month status">{view.monthStatus}</span>
       </div>
-      <div className="admin-hero-stats grid grid-cols-3 divide-x divide-cream/20">
-        {view.heroStats.map(({ label, value, icon: Icon }) => (
-          <button key={label} type="button" className="grid min-h-[54px] grid-cols-[auto_minmax(0,1fr)] content-center items-center gap-x-2 border-0 bg-transparent px-3 text-left text-cream transition hover:bg-white/10" onClick={() => setPage?.(label === "Savings" ? "savings" : label === "Loans" ? "loans" : "declarations")}>
-            <Icon size={17} className="row-span-2 text-gold" aria-hidden="true" />
-            <span className="text-[10px] font-semibold uppercase text-cream/75">{label}</span>
-            <strong className="break-words text-sm font-bold leading-tight text-cream">{value}</strong>
+      <div className="dashboard-balances">
+        {view.heroStats.map(({ label, value, icon: Icon, page, link, scope }) => (
+          <button key={page} type="button" onClick={() => setPage?.(page)}>
+            <span>{label}<Icon size={18} aria-hidden="true" /></span>
+            <strong>{value}</strong>
+            <small>{scope}</small>
+            <b>{link} →</b>
           </button>
         ))}
-      </div>
-      <div className="admin-hero-status grid min-w-[142px] justify-items-end gap-1" aria-label="Month status">
-        <span className="text-[10px] font-semibold uppercase text-cream/70">Month status</span>
-        <strong className="rounded-full border border-cream/20 bg-white/10 px-3 py-1 text-xs font-bold capitalize text-cream">{view.monthStatus}</strong>
       </div>
     </section>
   );
@@ -326,9 +322,13 @@ export function AdminDashboardPage({ setPage, dashboardApi = api, initialData = 
         <>
           <DashboardHero view={view} setPage={setPage} />
           <QuickActions actions={view.quickActions} setPage={setPage} />
+          <div className="grid two gap-4 lg:grid-cols-2">
+            <PriorityPanel priorities={view.priorities} setPage={setPage} />
+            <ProgressPanel setPage={setPage} />
+          </div>
 
           <div className="metrics dashboard-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4" aria-label="Key cycle metrics">
-            {view.cards.filter((card) => ["Savings Collected", "Loans Outstanding", "Declarations Approved", "Unpaid Penalties"].includes(card.title)).map((card) => (
+            {view.cards.filter((card) => ["Savings Collected", "Declarations Approved", "Unpaid Penalties"].includes(card.title)).map((card) => (
               <button className="dashboard-card block border-0 bg-transparent p-0 text-left" type="button" key={card.title} onClick={() => setPage?.(card.page)}>
                 <Card {...card} />
               </button>
@@ -341,14 +341,10 @@ export function AdminDashboardPage({ setPage, dashboardApi = api, initialData = 
               <Button type="button" size="sm" variant="secondary" onClick={() => setPage?.("common-interest")}>Open Common Interest</Button>
             </div>
             <div className="metrics dashboard-pool-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-5">
-              {view.poolCards.map((card) => <Card key={card.title} {...card} />)}
+              {view.poolCards.filter(card => !view.heroStats.some(stat => stat.label === card.title)).map((card) => <Card key={card.title} {...card} />)}
             </div>
           </section>
 
-          <div className="grid two grid gap-4 lg:grid-cols-2">
-            <ProgressPanel setPage={setPage} />
-            <PriorityPanel priorities={view.priorities} setPage={setPage} />
-          </div>
         </>
       )}
     </Page>

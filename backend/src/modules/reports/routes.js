@@ -238,7 +238,37 @@ reportsRouter.get("/dashboard", requireRole("ADMIN", "AUDITOR"), async (req, res
        WHERE lt.cycle_id = $1 AND lt.is_reversal = FALSE`,
       [cycleId]
     );
-    const pendingLoans = await query("SELECT COUNT(*)::int AS count FROM loan_requests WHERE cycle_id = $1 AND status = 'PENDING'", [cycleId]);
+    // Limit each transaction type using idx_ledger_transactions_cycle_type_posted
+    // before merging the latest five. Join names only for the displayed rows.
+    const overview = await query(
+      `WITH recent AS (
+         SELECT tx.*
+         FROM unnest(enum_range(NULL::ledger_transaction_type)) AS kinds(kind)
+         CROSS JOIN LATERAL (
+           SELECT id, transaction_type, transaction_date, amount, posted_at, cycle_member_id, is_reversal
+           FROM ledger_transactions
+           WHERE cycle_id = $1 AND transaction_type = kinds.kind
+           ORDER BY posted_at DESC, id DESC LIMIT 5
+         ) tx
+         ORDER BY tx.posted_at DESC, tx.id DESC LIMIT 5
+       )
+       SELECT (SELECT COUNT(*)::int FROM loan_requests WHERE cycle_id = $1 AND status = 'PENDING') AS count,
+         (SELECT json_agg(json_build_object(
+            'month', cm.month_number, 'amount', s.total_accumulated_savings::text
+          ) ORDER BY cm.month_number)
+          FROM cycle_month_summaries s JOIN cycle_months cm ON cm.id = s.cycle_month_id
+          WHERE cm.cycle_id = $1 AND s.cycle_id = $1) AS savings_history,
+         (SELECT json_agg(json_build_object(
+            'member', concat_ws(' ', m.first_name, m.last_name), 'type', r.transaction_type,
+            'date', r.transaction_date, 'amount', r.amount::text,
+            'status', CASE WHEN r.is_reversal THEN 'Reversal' WHEN rev.id IS NOT NULL THEN 'Reversed' ELSE 'Posted' END
+          ) ORDER BY r.posted_at DESC, r.id DESC)
+          FROM recent r
+          LEFT JOIN cycle_members cm ON cm.id = r.cycle_member_id AND cm.cycle_id = $1
+          LEFT JOIN members m ON m.id = cm.member_id
+          LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id = r.id) AS recent_activity`,
+      [cycleId]
+    );
     const declarationStats = await query(
       `SELECT
         COUNT(*)::int AS total,
@@ -259,7 +289,9 @@ reportsRouter.get("/dashboard", requireRole("ADMIN", "AUDITOR"), async (req, res
         cycleMonth: cycleMonth.rows[0] || null,
         totals: totals.rows[0],
         financialPosition,
-        pendingLoans: pendingLoans.rows[0].count,
+        pendingLoans: overview.rows[0].count,
+        savingsHistory: overview.rows[0].savings_history || [],
+        recentActivity: overview.rows[0].recent_activity || [],
         declarationStats: declarationStats.rows[0],
       },
     });
@@ -273,6 +305,12 @@ reportsRouter.get("/member-statement/:cycleMemberId", requireCycleMemberAccessFr
     const member = await query(
       `SELECT cm.id AS cycle_member_id, cm.status AS cycle_member_status,
         c.id AS cycle_id, c.name AS cycle_name, c.savings_cap, c.minimum_borrowing_amount,
+        (SELECT json_build_object('month', mo.month_number, 'status', d.status)
+         FROM cycle_months mo
+         LEFT JOIN declarations d ON d.cycle_month_id = mo.id AND d.cycle_member_id = cm.id
+         WHERE mo.cycle_id = cm.cycle_id
+         ORDER BY CASE mo.status WHEN 'DECLARATION_PERIOD' THEN 1 WHEN 'OPEN' THEN 2
+                  WHEN 'PAYOUT_PERIOD' THEN 3 ELSE 4 END, mo.month_number LIMIT 1) AS declaration_context,
         m.member_code, m.first_name, m.last_name
        FROM cycle_members cm
        JOIN cycles c ON c.id = cm.cycle_id

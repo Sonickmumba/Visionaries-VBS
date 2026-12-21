@@ -26,6 +26,7 @@ const portal = {
   },
   activeMembership: membership,
   statement: {
+    member: { declaration_context: { month: 4, status: "DRAFT" } },
     totals: {
       savings_principal: "15000",
       savings_interest: "2250",
@@ -126,7 +127,11 @@ describe("member dashboard", () => {
     expect(html).toContain("Submit Declaration");
     expect(html).toContain("View Statement");
     expect(html).toContain("member-mobile-dashboard");
-    expect(html).toContain("Welcome back,");
+    expect(html).toContain("Hello, Mary Phiri");
+    expect(html).toContain("Month 4 declaration");
+    expect(html).toContain("Continue declaration");
+    expect(html).toContain("Group finances");
+    expect(html).toContain("Member activity");
     expect(html).toContain("Quick Actions");
     expect(html).toContain("Declare");
     expect(html).toContain("aria-label=\"Member financial summary\"");

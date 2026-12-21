@@ -85,6 +85,10 @@
 .signin-page .signin-submit:hover:enabled { background: #095b44; }
 .signin-register { text-align: center; font-size: 15px; }
 .signin-register button { display: inline-flex; margin-left: 4px; }
+/* Keep the artwork's upper and lower gold edges visible on wide screens. */
+@media (min-width: 801px) and (min-aspect-ratio: 4/3) {
+  .signin-visual { background-size: 100% 100%; }
+}
 @media (min-width: 801px) and (max-height: 720px) {
   .signin-intro { margin-top: 36px; }
   .signin-intro strong { font-size: 32px; }

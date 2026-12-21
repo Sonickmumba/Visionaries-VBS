@@ -156,7 +156,7 @@ function SavingsSummary({ totals, hidden, setHidden }) {
   );
 }
 
-function MemberMobileHero({ portal, totals, activeMembership, setPage }) {
+function MemberMobileHero({ portal, setPage }) {
   const name = memberName(portal?.me?.member);
   return (
     <section className="member-mobile-hero grid min-h-[246px] content-start gap-5 rounded-b-[34px] bg-gradient-to-br from-forest to-emerald px-[18px] pb-[84px] pt-[18px] text-cream shadow-lift" aria-label="Member dashboard summary">
@@ -165,32 +165,24 @@ function MemberMobileHero({ portal, totals, activeMembership, setPage }) {
           <Menu size={18} aria-hidden="true" />
         </button>
         <div>
-          <span>Welcome back,</span>
-          <h2>{name}</h2>
+          <span>Visionaries</span>
+          <h2>Hello, {name}</h2>
         </div>
         <button type="button" className="member-mobile-bell inline-grid h-[38px] w-[38px] place-items-center rounded-app border border-cream/20 bg-white/10 text-cream" onClick={() => setPage?.("my-notifications")} aria-label="Notifications">
           <Bell size={18} aria-hidden="true" />
         </button>
-      </div>
-      <div className="member-mobile-community-card grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-mobile border border-cream/20 bg-white/10 p-3 backdrop-blur" aria-label="Cycle identity">
-        <div className="member-mobile-community-pin grid h-[34px] w-[34px] place-items-center rounded-full bg-white/10 text-cream" aria-hidden="true">
-          <PiggyBank size={16} />
-        </div>
-        <div>
-          <strong>Visionaries Savings Group</strong>
-          <small>{activeMembership?.cycle_name || "Current cycle"}</small>
-        </div>
-        <Badge text={`${activeMembership?.current_month_label || totals.groupPoolScope}`} tone="green" />
       </div>
     </section>
   );
 }
 
 function MemberDashboardMobile({ savingsSummary, portal, totals, transactions, penalties, activeMembership, setPage, loading, load }) {
+  const declaration = portal?.statement?.member?.declaration_context;
+  const position = portal?.statement?.financialPosition;
   return (
     <div className="member-mobile-dashboard">
       <MobileScreenShell>
-        <MemberMobileHero portal={portal} totals={totals} activeMembership={activeMembership} setPage={setPage} />
+        <MemberMobileHero portal={portal} setPage={setPage} />
 
         {savingsSummary}
         <dl className="personal-obligations" aria-label="Member financial summary">
@@ -198,10 +190,25 @@ function MemberDashboardMobile({ savingsSummary, portal, totals, transactions, p
           <div><dt>Penalty Due</dt><dd>{money(totals.penaltyDue)}</dd></div>
         </dl>
         <section className="member-next-action">
-          <strong>{nextRequiredAction(totals)}</strong>
-          <Button type="button" onClick={() => setPage?.("my-declaration")}>Open declaration</Button>
+          <div className="flex items-center justify-between gap-2">
+            <strong>{declaration?.month ? `Month ${declaration.month} declaration` : "Monthly declaration"}</strong>
+            {declaration?.status && <Badge text={titleCase(declaration.status)} tone={statusTone(declaration.status)} />}
+          </div>
+          <small>{activeMembership.cycle_name} · {nextRequiredAction(totals)}</small>
+          <Button type="button" onClick={() => setPage?.("my-declaration")}>
+            {declaration?.status === "DRAFT" ? "Continue declaration" : "Open declaration"}
+          </Button>
         </section>
 
+        <section className="mobile-group-finances">
+          <div><h2>Group finances</h2><button type="button" onClick={() => setPage?.("my-reports")}>Reports →</button></div>
+          <small>{totals.groupPoolScope}</small>
+          <dl className="financial-breakdown">
+            <div><dt>Group savings</dt><dd>{money(position?.total_accumulated_savings)}</dd></div>
+            <div><dt>Loans issued</dt><dd>{money(position?.loans_issued)}</dd></div>
+            <div><dt>Member activity</dt><dd><button type="button" onClick={() => setPage?.("my-notifications")}>View all →</button></dd></div>
+          </dl>
+        </section>
         <MobileDisclosure
           title={`Group Pool Snapshot ${totals.groupPoolScope}`}
           badge={<Badge text="Latest Calculated" tone="blue" />}

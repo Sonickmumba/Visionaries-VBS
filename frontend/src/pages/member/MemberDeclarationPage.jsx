@@ -346,19 +346,19 @@ function DeclarationReview({ form, month, membership, files, attachments, proble
     <div key={key}><dt>{label}</dt><dd>{money(form[key] || 0)}</dd></div>
   );
   return (
-    <Modal open title="Review your declaration" size="declaration-review" onClose={onEdit}
+    <Modal open title="Monthly declaration" size="declaration-review" onClose={onEdit}
       footer={<>
-        <Button type="button" variant="secondary" onClick={onEdit}>Edit</Button>
-        <Button type="button" variant="secondary" onClick={onDraft}>Save draft</Button>
         <Button type="button" disabled={issues.length > 0} onClick={onSubmit}>Confirm and submit</Button>
+        <Button type="button" variant="secondary" onClick={onDraft}>Save draft</Button>
       </>}>
       <p>{membership.cycle_name} · {monthLabel(month)}</p>
       <MobileStepper steps={["Details", "Proof", "Review"]} active={2} label="Declaration review" />
+      <h2>Review your payment</h2>
       {issues.length > 0 && <Alert tone="danger" title="Edit before submitting">
         {issues.map(issue => <p key={issue}>{issue}</p>)}
       </Alert>}
       <section>
-        <h3>Payment breakdown</h3>
+        <div className="review-edit"><h3>Payment breakdown</h3><button type="button" onClick={onEdit}>Edit</button></div>
         <dl className="financial-breakdown">
           {paymentFields.map(row)}
           <div className="review-total"><dt>Total payment</dt><dd>{money(total)}</dd></div>

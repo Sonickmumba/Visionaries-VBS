@@ -13,7 +13,7 @@ import {
   Send,
 } from "lucide-react";
 import { api } from "../../api/client.js";
-import { Alert, Button, Card, EmptyState, Skeleton } from "../../components/ui/index.jsx";
+import { Alert, Badge, Button, Card, DataTable, EmptyState, Skeleton } from "../../components/ui/index.jsx";
 import { Page } from "../../layouts/AppLayouts.jsx";
 import "../../styles/dashboard.css";
 
@@ -142,6 +142,12 @@ export function dashboardViewModel(data) {
     ],
     priorities: [
       {
+        label: "Missing declarations",
+        detail: `${declarations.current_month_missed ?? 0} marked missed this month`,
+        page: "declarations",
+        urgent: declarations.current_month_missed > 0,
+      },
+      {
         label: "Review Declarations",
         detail: `${awaitingReview} waiting for approval`,
         page: "declarations",
@@ -217,11 +223,52 @@ function ProgressPanel({ setPage }) {
   );
 }
 
+function SavingsGrowth({ history = [] }) {
+  const points = history.filter(point => point.amount != null && Number.isFinite(Number(point.amount)));
+  const peak = Math.max(1, ...points.map(point => Number(point.amount)));
+  return (
+    <section className="panel dashboard-panel savings-growth">
+      <h2>Savings growth</h2>
+      <p>Accumulated savings by month</p>
+      {points.length ? (
+        <div className="growth-scroll" role="region" aria-label="Monthly savings summaries" tabIndex={0}>
+          <ol>
+            {points.map(({ month, amount }) => (
+              <li key={month}>
+                <strong>{money(amount)}</strong>
+                <div aria-hidden="true"><span style={{ height: Math.max(0, Number(amount) / peak * 100) + "%" }} /></div>
+                Month {month}
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : <p>Waiting for the first monthly summary.</p>}
+    </section>
+  );
+}
+
+function RecentActivity({ activity = [], setPage }) {
+  return (
+    <section className="panel dashboard-panel recent-ledger">
+      <div className="panel-head">
+        <h2>Recent activity</h2>
+        <Button type="button" variant="secondary" onClick={() => setPage?.("ledger")}>View ledger →</Button>
+      </div>
+      <DataTable columns={["Member", "Transaction", "Date", "Status", "Amount"]}
+        rows={activity.map(item => [
+          item.member || "Group", item.type.toLowerCase().replaceAll("_", " "), item.date,
+          <Badge text={item.status} tone={item.status === "Posted" ? "green" : "amber"} />,
+          money(item.amount),
+        ])} empty="No ledger activity for this cycle." />
+    </section>
+  );
+}
+
 function PriorityPanel({ priorities, setPage }) {
   return (
     <section className="panel dashboard-panel rounded-app border border-mist bg-cream p-4 shadow-soft">
       <div className="panel-head mb-3 flex items-center justify-between gap-3">
-        <h2 className="text-lg font-extrabold text-charcoal">Priority Queue</h2>
+        <h2 className="text-lg font-extrabold text-charcoal">Needs attention</h2>
         <Button type="button" size="sm" variant="secondary" onClick={() => setPage?.("reports")}>View Reports</Button>
       </div>
       <div className="dashboard-priorities grid gap-2.5">
@@ -321,11 +368,13 @@ export function AdminDashboardPage({ setPage, dashboardApi = api, initialData = 
       ) : (
         <>
           <DashboardHero view={view} setPage={setPage} />
-          <QuickActions actions={view.quickActions} setPage={setPage} />
-          <div className="grid two gap-4 lg:grid-cols-2">
+          <div className="dashboard-insights">
+            <SavingsGrowth history={data.savingsHistory} />
             <PriorityPanel priorities={view.priorities} setPage={setPage} />
-            <ProgressPanel setPage={setPage} />
           </div>
+          <RecentActivity activity={data.recentActivity} setPage={setPage} />
+          <QuickActions actions={view.quickActions} setPage={setPage} />
+          <ProgressPanel setPage={setPage} />
 
           <div className="metrics dashboard-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4" aria-label="Key cycle metrics">
             {view.cards.filter((card) => ["Savings Collected", "Declarations Approved", "Unpaid Penalties"].includes(card.title)).map((card) => (

@@ -1932,3 +1932,101 @@ button,
   .declaration-review footer { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 10px; }
   .declaration-review footer > :last-child { grid-column: 1 / -1; }
 }
+
+/* Dashboard summaries and ledger activity */
+.dashboard-insights {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr);
+  gap: 16px;
+}
+.dashboard-insights > section, .recent-ledger { min-width: 0; padding: 20px; }
+.dashboard-insights h2, .recent-ledger h2, .mobile-group-finances h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ui-forest);
+}
+.savings-growth p { margin: 4px 0 16px; color: #49665c; font-size: 14px; }
+.growth-scroll { overflow-x: auto; }
+.growth-scroll ol {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(112px, 1fr);
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.growth-scroll li {
+  text-align: center;
+  font-size: 13px;
+  color: var(--ui-forest);
+  font-variant-numeric: tabular-nums;
+}
+.growth-scroll li strong { display: block; overflow-wrap: anywhere; }
+.growth-scroll li div {
+  height: 160px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  background: repeating-linear-gradient(to top, #e3ebe7 0 1px, transparent 1px 25%);
+  margin-block: 8px;
+}
+.growth-scroll li span { width: 65%; max-width: 96px; background: #91cdb7; border-radius: 6px 6px 0 0; }
+.growth-scroll li:last-child span { background: #107457; }
+.dashboard-insights .dashboard-priorities button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 10px;
+}
+.dashboard-insights .dashboard-priorities button strong { margin: 0; }
+.recent-ledger td:nth-child(2) { text-transform: capitalize; }
+@media (max-width: 1000px) {
+  .dashboard-insights { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 767px) {
+  .app-shell .member-mobile-dashboard .member-mobile-hero {
+    background: transparent;
+    color: var(--ui-forest);
+    box-shadow: none;
+    padding-bottom: 4px;
+  }
+  .member-mobile-dashboard .member-mobile-hero-head :is(h2, span, button) {
+    color: var(--ui-forest);
+  }
+  .member-mobile-dashboard .member-mobile-hero-head { grid-template-columns: 44px minmax(0, 1fr) 44px; }
+  .member-mobile-dashboard .member-mobile-hero-head > div { grid-column: 2; grid-row: 1; }
+  .member-mobile-dashboard .member-mobile-hero-head button {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: #def1e9;
+  }
+  .mobile-group-finances { margin-top: 20px; color: var(--ui-forest); }
+  .mobile-group-finances > div { display: flex; align-items: center; justify-content: space-between; }
+  .mobile-group-finances dl { background: white; border: 1px solid #dce8e2; border-radius: 14px; padding: 0 14px; }
+  .mobile-group-finances dl > div { align-items: center; min-height: 48px; }
+  .mobile-group-finances dl > div:first-child { border: 0; }
+  .mobile-group-finances button { color: #08684b; font-weight: 600; min-height: 44px; }
+  .member-declaration-page .ui-overlay:has(.declaration-review) { padding: 0; }
+  .member-declaration-page .ui-modal.declaration-review {
+    width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    border: 0;
+  }
+  .declaration-review .ui-modal-body { flex: 1; align-content: start; }
+  .declaration-review .mobile-stepper li { border-top: 4px solid #107457; padding-top: 8px; }
+  .member-declaration-page .declaration-review footer {
+    display: grid;
+    grid-template-columns: 1fr;
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+  }
+}
+.declaration-review .ui-modal-body h2 { margin: 0; font-size: 22px; font-weight: 700; }
+.review-edit { display: flex; align-items: center; justify-content: space-between; }
+.review-edit button { color: #08684b; font-weight: 700; min-height: 44px; min-width: 44px; }

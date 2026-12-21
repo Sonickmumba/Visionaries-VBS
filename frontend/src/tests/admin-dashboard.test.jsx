@@ -23,6 +23,8 @@ const dashboardData = {
     total_accumulated_savings: "17250",
   },
   pendingLoans: 2,
+  savingsHistory: [{ month: 1, amount: "0" }, { month: 2, amount: "17250.12" }],
+  recentActivity: [{ member: "Test Member", type: "LOAN_TOP_UP", date: "2026-07-01", status: "Reversed", amount: "1200" }],
   declarationStats: {
     approved: 8,
     awaiting_review: 3,
@@ -67,7 +69,12 @@ describe("admin dashboard", () => {
     expect(html).toContain("Run Monthly Closing");
     expect(html).toContain("View Reports");
     expect(html).toContain("2026 Main Cycle");
-    expect(html).toContain("Priority Queue");
+    expect(html).toContain("Needs attention");
+    expect(html).toContain("Savings growth");
+    expect(html).toContain("K17,250.12");
+    expect(html).toContain("Test Member");
+    expect(html).toContain("Reversed");
+    expect(html).toContain("K1,200.00");
     expect(html).toContain("Monthly Closing Progress");
     expect(html).toContain("Cycle Financial Position up to Month 2");
     expect(html).toContain("Pool Contributions");

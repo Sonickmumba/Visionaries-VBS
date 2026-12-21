@@ -23,16 +23,16 @@ function cn(...classes) {
 }
 
 const buttonToneClasses = {
-  primary: "bg-emerald text-cream border-emerald hover:bg-forest",
+  primary: "bg-emerald text-paper border-emerald hover:bg-forest",
   secondary: "bg-cream text-charcoal border-mist hover:border-emerald",
-  danger: "bg-alert text-cream border-alert hover:bg-alert",
+  danger: "bg-alert text-paper border-alert hover:bg-alert",
   ghost: "bg-transparent text-inherit border-transparent shadow-none",
 };
 
 const badgeToneClasses = {
   green: "bg-emerald/10 text-emerald",
   blue: "bg-info/10 text-info",
-  amber: "bg-gold/15 text-forest",
+  amber: "bg-gold/15 text-warning",
   red: "bg-alert/10 text-alert",
   gray: "bg-mist text-charcoal",
   purple: "bg-violet/10 text-violet",
@@ -42,14 +42,14 @@ const cardToneClasses = {
   green: "border-l-emerald text-emerald",
   blue: "border-l-info text-info",
   teal: "border-l-teal text-teal",
-  amber: "border-l-gold text-gold",
+  amber: "border-l-gold text-warning",
   red: "border-l-alert text-alert",
 };
 
 const mobileToneClasses = {
   green: "text-emerald",
   blue: "text-info",
-  amber: "text-gold",
+  amber: "text-warning",
   purple: "text-violet",
   red: "text-alert",
 };
@@ -398,7 +398,7 @@ export function Drawer({ open, title, children, footer, onClose, side = "right" 
 
 export function Alert({ tone = "info", title, children }) {
   return (
-    <div className={cn(`ui-alert ${tone}`, "flex items-start gap-2.5 rounded-mobile border p-3.5 shadow-soft", tone === "danger" ? "border-alert bg-cream text-alert" : tone === "success" ? "border-emerald bg-cream text-emerald" : tone === "warning" ? "border-gold bg-cream text-gold" : "border-mist bg-mist text-charcoal")} role={tone === "danger" ? "alert" : "status"} aria-live={tone === "danger" ? "assertive" : "polite"}>
+    <div className={cn(`ui-alert ${tone}`, "flex items-start gap-2.5 rounded-mobile border p-3.5 shadow-soft", tone === "danger" ? "border-alert bg-cream text-alert" : tone === "success" ? "border-emerald bg-cream text-emerald" : tone === "warning" ? "border-gold bg-cream text-warning" : "border-mist bg-mist text-charcoal")} role={tone === "danger" ? "alert" : "status"} aria-live={tone === "danger" ? "assertive" : "polite"}>
       <AlertCircle size={18} aria-hidden="true" />
       <div>
         {title ? <strong>{title}</strong> : null}
@@ -570,7 +570,7 @@ export function MobileBottomNav({ items = [], active, onChange, label = "Primary
 
 export function MobileHeroCard({ label, value, note, actionLabel, onAction, tone = "green", children }) {
   return (
-    <section className={cn(`mobile-hero-card ${tone}`, "flex min-h-[118px] items-end justify-between gap-3.5 overflow-hidden rounded-mobile border border-mist bg-gradient-to-br from-forest to-emerald p-4 text-cream shadow-soft")} aria-label={`${label}: ${value}${note ? `. ${note}` : ""}`}>
+    <section className={cn(`mobile-hero-card ${tone}`, "flex min-h-[118px] items-end justify-between gap-3.5 overflow-hidden rounded-mobile border border-mist p-4 text-paper shadow-soft")} aria-label={`${label}: ${value}${note ? `. ${note}` : ""}`}>
       <div>
         <span>{label}</span>
         <strong>{value}</strong>

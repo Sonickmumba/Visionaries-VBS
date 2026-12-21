@@ -76,10 +76,10 @@ describe("frontend redesign contracts", () => {
     expect(plan).toContain("FND-002 | Portal shells");
     expect(plan).toContain("| Complete |");
     expect(css).toContain("--ui-control: 44px");
-    expect(css).toContain("--ui-radius-lg: 10px");
-    expect(css).toContain("font-family: Poppins");
+    expect(css).toContain("border-radius: var(--ui-radius-lg)");
+    expect(css).toContain("font-family: var(--ui-brand-font)");
     expect(css).toContain("font-variant-numeric: tabular-nums");
-    expect(tailwind).toContain('mobile: "10px"');
+    expect(tailwind).toContain('mobile: "12px"');
   });
 
   it("keeps every account-access workflow on the shared responsive auth composition", () => {

@@ -274,7 +274,7 @@
 
 /* Premium mobile auth redesign */
 .auth-shell {
-  font-family: Poppins, Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--ui-font);
   min-height: 100svh;
   display: grid;
   place-items: center;

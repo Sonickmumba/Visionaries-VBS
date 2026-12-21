@@ -1,14 +1,47 @@
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+}
+
 @tailwind base;
+
+/* Shared by legacy styles, utility classes and lazy-loaded workspaces. */
+:root {
+  --ui-font: theme("fontFamily.sans");
+  --ui-brand-font: theme("fontFamily.brand");
+  --ui-forest: theme("colors.forest");
+  --ui-emerald: theme("colors.emerald");
+  --ui-gold: theme("colors.gold");
+  --ui-cream: theme("colors.cream");
+  --ui-paper: theme("colors.paper");
+  --ui-mist: theme("colors.mist");
+  --ui-charcoal: theme("colors.charcoal");
+  --ui-alert: theme("colors.alert");
+  --ui-info: theme("colors.info");
+  --ui-violet: theme("colors.violet");
+  --ui-teal: theme("colors.teal");
+  --ui-muted: theme("colors.muted");
+  --ui-mint: theme("colors.mint");
+  --ui-warning: theme("colors.warning");
+  --ui-highlight: theme("colors.highlight");
+  --ui-radius-lg: theme("borderRadius.app");
+  --ui-shadow: theme("boxShadow.soft");
+  --ui-shadow-raised: theme("boxShadow.lift");
+}
+
 @tailwind components;
 @tailwind utilities;
 
 @layer components {
   .tw-app-card {
-    @apply rounded-app border border-mist bg-cream shadow-soft;
+    @apply rounded-app border border-mist bg-paper shadow-soft;
   }
 
   .tw-mobile-panel {
-    @apply rounded-mobile border border-mist bg-cream shadow-soft;
+    @apply rounded-mobile border border-mist bg-paper shadow-soft;
   }
 
   .tw-primary-action {

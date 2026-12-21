@@ -1,22 +1,11 @@
 :root {
-  --ui-forest: #0d3b2e;
   --ui-forest-deep: #062f24;
-  --ui-emerald: #127a5a;
-  --ui-gold: #d9a227;
-  --ui-cream: #f7f4ee;
-  --ui-paper: #ffffff;
-  --ui-mist: #e6e8eb;
-  --ui-charcoal: #1f2933;
-  --ui-muted: #68727d;
-  --ui-alert: #e25d5d;
-  --ui-info: #2f6fb0;
-  --ui-violet: #6d5bd0;
-  --ui-success: #127a5a;
-  --ui-warning: #d9a227;
+  --ui-success: var(--ui-emerald);
+  --ui-hero: repeating-radial-gradient(circle at 105% 119%, transparent 0 11px,
+    rgb(144 205 181 / 14%) 11px 12px) right bottom / 42% 100% no-repeat var(--ui-forest);
   --ui-radius-xs: 6px;
   --ui-radius: 8px;
-  --ui-radius-lg: 10px;
-  --ui-radius-dialog: 12px;
+  --ui-radius-dialog: 16px;
   --ui-space-1: 4px;
   --ui-space-2: 8px;
   --ui-space-3: 12px;
@@ -27,8 +16,6 @@
   --ui-control: 44px;
   --ui-control-lg: 52px;
   --ui-content-max: 1540px;
-  --ui-shadow: 0 5px 18px rgba(31, 41, 51, 0.055);
-  --ui-shadow-raised: 0 16px 38px rgba(31, 41, 51, 0.12);
 }
 
 html {
@@ -41,13 +28,18 @@ body {
   overflow-x: hidden;
   color: var(--ui-charcoal);
   background: var(--ui-cream);
-  font-family: Poppins, Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--ui-font);
   font-size: 14px;
   font-weight: 400;
   line-height: 1.5;
   letter-spacing: 0;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+}
+
+.brand-wordmark strong,
+.app-shell .sidebar-brand-copy strong {
+  font-family: var(--ui-brand-font);
 }
 
 button,
@@ -92,14 +84,14 @@ button,
 
 .app-shell {
   gap: 0;
-  background: #f4f6f5;
+  background: var(--ui-cream);
 }
 
 .app-shell .sidebar {
   display: flex;
   width: 252px;
   flex-direction: column;
-  background: linear-gradient(180deg, var(--ui-forest-deep), var(--ui-forest));
+  background: var(--ui-forest);
   scrollbar-color: rgba(255, 255, 255, 0.26) transparent;
 }
 
@@ -133,7 +125,7 @@ button,
 
 .app-shell .sidebar-brand-copy small {
   color: rgba(255, 255, 255, 0.65);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -141,7 +133,7 @@ button,
   margin-top: 8px;
   background: rgba(255, 255, 255, 0.065);
   color: rgba(255, 255, 255, 0.82);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -169,8 +161,14 @@ button,
 
 .app-shell .sidebar nav button:hover,
 .app-shell .sidebar nav button.active {
-  background: rgba(18, 122, 90, 0.85);
+  background: #22604c;
   color: #fff;
+}
+
+.app-shell .sidebar nav button.active svg,
+.app-shell .sidebar button:focus-visible {
+  outline-color: var(--ui-highlight);
+  color: var(--ui-highlight);
 }
 
 .app-shell .sidebar-footer {
@@ -218,7 +216,7 @@ button,
 
 .app-shell .top-title-block .top-eyebrow {
   color: var(--ui-emerald);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   text-transform: uppercase;
 }
@@ -230,7 +228,7 @@ button,
 
 .app-shell .top-title-block > span:last-child {
   color: var(--ui-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -239,7 +237,7 @@ button,
 }
 
 .app-shell .top-selectors .field-label {
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .app-shell .top-selectors select {
@@ -275,7 +273,7 @@ button,
   border-radius: 50%;
   background: var(--ui-forest);
   color: #fff;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
 }
 
@@ -296,7 +294,7 @@ button,
 
 .app-shell .top-account-copy small {
   color: var(--ui-muted);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -328,7 +326,7 @@ button,
 
 .app-shell .page-head h1 {
   margin-right: auto;
-  font-size: clamp(21px, 2vw, 25px);
+  font-size: clamp(21px, 2vw, 26px);
   font-weight: 700;
   letter-spacing: 0;
 }
@@ -345,7 +343,7 @@ button,
 }
 
 .app-shell .panel {
-  border-radius: var(--ui-radius);
+  border-radius: var(--ui-radius-lg);
   background: var(--ui-paper);
   box-shadow: var(--ui-shadow);
 }
@@ -371,19 +369,10 @@ button,
   align-content: center;
   column-gap: 10px;
   border-left-width: 1px;
-  border-radius: var(--ui-radius);
+  border-radius: var(--ui-radius-lg);
   background: var(--ui-paper);
   padding: 16px;
   box-shadow: var(--ui-shadow);
-}
-
-.app-shell .metric::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 4px;
-  border-radius: var(--ui-radius) 0 0 var(--ui-radius);
-  background: currentColor;
 }
 
 .app-shell .metric > svg {
@@ -411,7 +400,7 @@ button,
 .app-shell .metric > strong {
   margin-top: 4px;
   color: var(--ui-charcoal);
-  font-size: 21px;
+  font-size: clamp(21px, 1.8vw, 26px);
   font-weight: 700;
   line-height: 1.18;
   overflow-wrap: anywhere;
@@ -420,7 +409,7 @@ button,
 .app-shell .metric > small {
   margin-top: 5px;
   color: var(--ui-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -428,8 +417,8 @@ button,
 .app-shell .icon-btn {
   min-height: var(--ui-control);
   border-radius: var(--ui-radius);
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .app-shell .btn.primary {
@@ -459,11 +448,11 @@ button,
 .app-shell .icon-btn:focus-visible,
 .app-shell .tabs button:focus-visible,
 .app-shell .mobile-bottom-nav button:focus-visible {
-  outline-color: var(--ui-gold);
+  outline-color: var(--ui-emerald);
 }
 
 .app-shell .badge.green {
-  background: rgba(18, 122, 90, 0.1);
+  background: var(--ui-mint);
   color: var(--ui-emerald);
 }
 
@@ -473,13 +462,13 @@ button,
 }
 
 .app-shell .badge.amber {
-  background: rgba(217, 162, 39, 0.16);
-  color: var(--ui-forest);
+  background: #fff2d5;
+  color: var(--ui-warning);
 }
 
 .app-shell .badge.red {
   background: rgba(226, 93, 93, 0.11);
-  color: #b83f3f;
+  color: var(--ui-alert);
 }
 
 .app-shell .badge.gray {
@@ -493,8 +482,8 @@ button,
 }
 
 .app-shell .field-label {
-  color: #46515b;
-  font-size: 11px;
+  color: var(--ui-charcoal);
+  font-size: 13px;
   font-weight: 600;
   text-transform: none;
 }
@@ -504,7 +493,7 @@ button,
 .app-shell .field textarea,
 .app-shell .currency-input {
   min-height: var(--ui-control);
-  border-color: #cfd5d9;
+  border-color: #82968e;
   border-radius: var(--ui-radius);
   background: #fff;
   color: var(--ui-charcoal);
@@ -517,6 +506,10 @@ button,
 .app-shell .currency-input:focus-within {
   border-color: var(--ui-emerald);
   box-shadow: 0 0 0 3px rgba(18, 122, 90, 0.1);
+}
+
+.app-shell .field.has-error :is(input, select, textarea, .currency-input) {
+  border-color: var(--ui-alert);
 }
 
 .app-shell .tabs {
@@ -560,14 +553,15 @@ button,
   border-bottom: 1px solid var(--ui-mist);
   background: #f5f7f6;
   color: #56616b;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
 }
 
 .app-shell td {
   color: var(--ui-charcoal);
-  font-size: 12px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
   font-weight: 500;
 }
 
@@ -586,7 +580,7 @@ button,
   justify-content: center;
   border-radius: 999px;
   padding: 4px 9px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1.2;
   white-space: nowrap;
@@ -595,7 +589,7 @@ button,
 .app-shell .form-grid,
 .app-shell .filters,
 .app-shell [class*="-filters"] {
-  gap: 12px;
+  gap: var(--ui-space-3);
   align-items: end;
 }
 
@@ -814,7 +808,7 @@ button,
 .app-shell .button-row.compact .btn {
   min-height: 34px;
   padding: 6px 10px;
-  font-size: 11px;
+  font-size: 12px;
   white-space: nowrap;
 }
 
@@ -1010,7 +1004,7 @@ button,
   .member-more-hero,
   .notifications-hero
 ) {
-  background: linear-gradient(145deg, var(--ui-forest-deep), var(--ui-emerald));
+  background: var(--ui-hero);
 }
 
 .member-shell :is(
@@ -1064,7 +1058,7 @@ button,
 .member-shell .member-mobile-text-link,
 .member-shell .member-report-section-head button {
   color: var(--ui-emerald);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
 }
 
@@ -1090,7 +1084,7 @@ button,
   min-width: 0;
   min-height: 52px;
   padding: 7px 5px;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.25;
 }
 
@@ -1124,7 +1118,7 @@ button,
   .workspace-nav-label {
     padding: 2px 7px;
     color: var(--ui-muted);
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 700;
     text-transform: uppercase;
   }
@@ -1299,7 +1293,7 @@ button,
 
   .app-shell .mobile-topbar-title span {
     color: rgba(255, 255, 255, 0.66);
-    font-size: 9px;
+    font-size: 12px;
     font-weight: 600;
     text-transform: uppercase;
   }
@@ -1390,7 +1384,7 @@ button,
   }
 
   .app-shell .panel {
-    padding: 13px;
+    padding: var(--ui-space-4);
   }
 
   .admin-shell .content > section:is(
@@ -1555,15 +1549,14 @@ button,
 
   .app-shell .mobile-bottom-nav .mobile-nav-label {
     max-width: 100%;
-    overflow: hidden;
-    font-size: 10px;
+    overflow-wrap: anywhere;
+    font-size: 12px;
     font-weight: 600;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
   }
 
   .app-shell .mobile-bottom-nav button.active {
-    background: transparent;
+    background: var(--ui-mint);
     color: var(--ui-emerald);
     box-shadow: inset 0 3px 0 var(--ui-gold);
   }
@@ -1574,7 +1567,7 @@ button,
   .member-shell .member-reports-summary-panel,
   .member-shell .member-report-preview,
   .member-shell .member-report-center {
-    padding: 13px;
+    padding: var(--ui-space-4);
   }
 
   .member-shell .member-more-menu {
@@ -1645,9 +1638,7 @@ button,
     font-size: 14px;
   }
 
-  .app-shell .mobile-bottom-nav .mobile-nav-label {
-    font-size: 9px;
-  }
+
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1658,5 +1649,23 @@ button,
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+  }
+}
+
+
+@media (max-width: 767px) {
+  .app-shell .field :is(input, select, textarea),
+  .app-shell .currency-input input {
+    font-size: 16px;
+  }
+
+  .app-shell .btn:not(.btn-sm) {
+    min-height: 48px;
+  }
+}
+
+@media (pointer: coarse) {
+  .app-shell :is(.btn.btn-sm, .icon-btn) {
+    min-height: var(--ui-control);
   }
 }

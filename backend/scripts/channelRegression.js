@@ -32,7 +32,7 @@ try {
   const { query, withTransaction } = database;
   const { processOutboxBatch } = await import("../src/services/notificationOutbox.js");
   const { dispatchPage, expandBatch } = await import("../src/services/channelDelivery.js");
-  Object.assign(env, { resendApiKey:"test", vapidPrivate:"test", vapidPublic:"test", vapidSubject:"test" });
+  Object.assign(env, { emailProvider:"resend", resendApiKey:"test", vapidPrivate:"test", vapidPublic:"test", vapidSubject:"test" });
   const login = async email => {
     const actor = request.agent(app);
     await actor.post("/api/auth/login").send({email,password:"password123"}).expect(200);

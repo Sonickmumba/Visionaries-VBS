@@ -3,6 +3,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import {
   archiveExpiredNotifications,
   clearNotificationsForTests,
+  closeSessionStreams,
   listNotifications,
   markNotificationsRead,
   publishPersistentNotification,
@@ -15,6 +16,26 @@ import {
 describe("notification service", () => {
   beforeEach(() => {
     clearNotificationsForTests();
+  });
+
+  it("ends only the signed-out session's streams and expires the others at their deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const closed = [];
+      for (const streamKey of ["phone","desktop"]) {
+        const req = Object.assign(new EventEmitter(), {
+          user: {id:"same"}, query:{replay:"0"}, session:{streamKey, authenticatedAt:Date.now()},
+        });
+        await streamNotifications(req, {setHeader(){}, write(){}, end:()=>closed.push(streamKey)});
+      }
+      await closeSessionStreams("same","phone");
+      expect(closed).toEqual(["phone"]);
+      vi.advanceTimersByTime(86400001);
+      expect(closed).toEqual(["phone","desktop"]);
+    } finally {
+      clearNotificationsForTests();
+      vi.useRealTimers();
+    }
   });
 
   it("publishes bounded real-time transparency events", () => {

@@ -1,3 +1,5 @@
+import { authMetrics } from "./middleware/authMetrics.js";
+import { authIngress } from "./middleware/rateLimit.js";
 import { reviewsRouter } from "./modules/reviews/routes.js";
 import express from "express";
 import compression from "compression";
@@ -58,9 +60,10 @@ app.use(cors({
   },
   credentials: true,
 }));
+app.use(requestId);
+app.use("/api/auth", authMetrics.observe, authIngress);
 app.use(express.json({ limit: env.requestSizeLimit }));
 app.use(sanitizeInput);
-app.use(requestId);
 app.use(morgan(env.nodeEnv === "production" ? ":method :status :response-time ms :res[x-request-id]" : "dev"));
 app.use(sessionMiddleware());
 app.use((req, res, next) => {

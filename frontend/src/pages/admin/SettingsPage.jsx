@@ -365,7 +365,7 @@ export function SettingsPage({
     setError("");
     try {
       const response = await inviteSettingsUser({ form: userForm, settingsApi });
-      setMessage("Invitation sent successfully.");
+      setMessage("Invitation queued for delivery.");
       setDevDelivery(response?.data?.invitationDelivery || null);
       setUserForm({ email: "", role: "MEMBER" });
       await loadSettings();

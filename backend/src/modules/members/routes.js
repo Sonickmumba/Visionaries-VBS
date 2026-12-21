@@ -1,5 +1,5 @@
+import { access } from "./access.js";
 import express from "express";
-import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
 import { z } from "zod";
 import { query, withTransaction } from "../../db/pool.js";
@@ -11,7 +11,7 @@ import { badRequest, forbidden, notFound } from "../../utils/httpError.js";
 import { getPagination, paginationMeta } from "../../utils/pagination.js";
 
 export const membersRouter = express.Router();
-membersRouter.use(requireAuth);
+membersRouter.use(requireAuth, access);
 
 const memberSchema = z.object({
   firstName: z.string().min(1),
@@ -107,13 +107,14 @@ membersRouter.post("/", requireRole("ADMIN"), validate(memberSchema), async (req
       let userId = null;
       let invitationDelivery = null;
       if (req.body.email) {
-        const existingUser = await client.query("SELECT id FROM users WHERE email = $1", [req.body.email.toLowerCase()]);
+        const existingUser = await client.query("SELECT id,role,membership_state FROM users WHERE email = $1 FOR UPDATE", [req.body.email.toLowerCase()]);
         if (existingUser.rows[0]) {
+          if (existingUser.rows[0].membership_state !== "APPROVED" || existingUser.rows[0].role !== "MEMBER") throw badRequest("Review this account in membership applications or settings");
           const linkedMember = await client.query("SELECT id FROM members WHERE user_id = $1", [existingUser.rows[0].id]);
           if (linkedMember.rows[0]) throw badRequest("Email is already linked to another member");
           userId = existingUser.rows[0].id;
         } else {
-          const passwordHash = await bcrypt.hash(crypto.randomBytes(32).toString("base64url"), 10);
+          const passwordHash = crypto.randomBytes(32).toString("hex");
           const user = await client.query(
             `INSERT INTO users (email, password_hash, role, is_active, invited_by, invited_at)
              VALUES ($1,$2,'MEMBER',FALSE,$3,now())
@@ -146,7 +147,7 @@ membersRouter.post("/", requireRole("ADMIN"), validate(memberSchema), async (req
 
 membersRouter.get("/:memberId", async (req, res, next) => {
   try {
-    const member = await query("SELECT m.*, u.email FROM members m LEFT JOIN users u ON u.id = m.user_id WHERE m.id = $1", [req.params.memberId]);
+    const member = await query("SELECT m.*, u.email, u.invited_at, u.email_verified_at FROM members m LEFT JOIN users u ON u.id = m.user_id WHERE m.id = $1", [req.params.memberId]);
     if (!member.rows[0]) throw notFound("Member not found");
     if (!["ADMIN", "AUDITOR"].includes(req.user.role) && String(member.rows[0].user_id) !== String(req.user.id)) {
       throw forbidden("You can only access your own member profile");
@@ -204,26 +205,6 @@ membersRouter.patch("/:memberId", requireRole("ADMIN"), validate(memberSchema.pa
        WHERE id = $1 RETURNING *`,
       [req.params.memberId, req.body.firstName, req.body.lastName, req.body.phone, req.body.memberCode, req.body.nationalId, req.body.address]
     );
-    if (!rows[0]) throw notFound("Member not found");
-    res.json({ data: rows[0] });
-  } catch (error) {
-    next(error);
-  }
-});
-
-membersRouter.post("/:memberId/activate", requireRole("ADMIN"), async (req, res, next) => {
-  try {
-    const { rows } = await query("UPDATE members SET is_active = TRUE, updated_at = now() WHERE id = $1 RETURNING *", [req.params.memberId]);
-    if (!rows[0]) throw notFound("Member not found");
-    res.json({ data: rows[0] });
-  } catch (error) {
-    next(error);
-  }
-});
-
-membersRouter.post("/:memberId/deactivate", requireRole("ADMIN"), async (req, res, next) => {
-  try {
-    const { rows } = await query("UPDATE members SET is_active = FALSE, updated_at = now() WHERE id = $1 RETURNING *", [req.params.memberId]);
     if (!rows[0]) throw notFound("Member not found");
     res.json({ data: rows[0] });
   } catch (error) {

@@ -1,8 +1,24 @@
+import { randomBytes } from "node:crypto";
 import dotenv from "dotenv";
 
 dotenv.config();
+const emailProvider = (process.env.EMAIL_PROVIDER || "brevo").trim().toLowerCase();
+if (!["brevo", "resend"].includes(emailProvider)) throw new Error("EMAIL_PROVIDER must be brevo or resend");
 
 const DEFAULT_SESSION_SECRET = "dev-session-secret-change-me";
+
+export function brevoSender(value) {
+  const match = /^([^<>\r\n]+?)\s*<([^<>\s]+)>$/.exec(value.trim());
+  const email = match ? match[2] : value.trim();
+  if (!/^[^@<>\s]+@[^@<>\s]+\.[^@<>\s]+$/.test(email) || /@resend\.dev$/i.test(email)) return null;
+  return match ? { name: match[1].trim(), email } : { email };
+}
+
+function authLimit(name, fallback) {
+  const value = Number(process.env[name] ?? fallback);
+  if (!Number.isSafeInteger(value) || value < 1 || value > 1000000000) throw new Error("Invalid " + name);
+  return value;
+}
 
 export const env = {
   port: Number(process.env.PORT || 4000),
@@ -12,8 +28,15 @@ export const env = {
   sessionMaxAgeMs: Number(process.env.SESSION_MAX_AGE_MS || 8 * 60 * 60 * 1000),
   frontendOrigin: process.env.FRONTEND_ORIGIN || "http://localhost:5173",
   requestSizeLimit: process.env.REQUEST_SIZE_LIMIT || "512kb",
-  authRateLimitWindowMs: Number(process.env.AUTH_RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000),
-  authRateLimitMax: Number(process.env.AUTH_RATE_LIMIT_MAX || 20),
+  authRateLimitWindowMs: authLimit("AUTH_RATE_LIMIT_WINDOW_MS", 900000),
+  authRateLimitMax: authLimit("AUTH_RATE_LIMIT_MAX", 20),
+  authIpMax: authLimit("AUTH_IP_MAX", 300),
+  authSignupIpMax: authLimit("AUTH_SIGNUP_IP_MAX", 60),
+  authEmailIpMax: authLimit("AUTH_EMAIL_IP_MAX", 100),
+  authGlobalMax: authLimit("AUTH_GLOBAL_PER_MINUTE", 3000),
+  authSignupMax: authLimit("AUTH_SIGNUP_PER_MINUTE", 300),
+  authEmailCooldown: authLimit("AUTH_EMAIL_COOLDOWN_SECONDS", 60),
+  authEmailDaily: authLimit("AUTH_EMAIL_DAILY_MAX", 6),
   cloudinaryCloudName: process.env.CLOUDINARY_CLOUD_NAME || "",
   cloudinaryApiKey: process.env.CLOUDINARY_API_KEY || "",
   cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET || "",
@@ -33,6 +56,10 @@ export const env = {
   vapidPrivate: process.env.VAPID_PRIVATE_KEY || "",
   vapidSubject: process.env.VAPID_SUBJECT || "",
   deliveryWorker: process.env.NOTIFICATION_DELIVERY_WORKER !== "false",
+  authEmailKey: process.env.AUTH_EMAIL_KEY || (process.env.NODE_ENV === "test" ? randomBytes(32).toString("hex") : ""),
+  authEmailWorker: process.env.AUTH_EMAIL_WORKER !== "false",
+  emailProvider,
+  brevoApiKey: process.env.BREVO_API_KEY?.trim() || "",
   resendApiKey: process.env.RESEND_API_KEY || "",
   emailFrom: process.env.EMAIL_FROM || "Visionaries Village Banking <onboarding@resend.dev>",
   emailDevFallback: process.env.EMAIL_DEV_FALLBACK === "true",
@@ -66,13 +93,12 @@ export function validateProductionEnv(config = env, rawEnv = process.env) {
   if (!rawEnv.SESSION_SECRET || config.sessionSecret === DEFAULT_SESSION_SECRET || config.sessionSecret.length < 32) {
     errors.push("SESSION_SECRET must be set to at least 32 characters in production.");
   }
+  if (!/^[0-9a-f]{64}$/i.test(config.authEmailKey || "")) errors.push("AUTH_EMAIL_KEY must contain 32 random bytes in hex.");
   if (config.emailDevFallback) errors.push("EMAIL_DEV_FALLBACK must be disabled in production.");
-  if (!config.resendApiKey) errors.push("RESEND_API_KEY is required in production for verification and invitation emails.");
-  if (!config.emailFrom || config.emailFrom.includes("@resend.dev")) {
+  if (!(config.emailProvider === "resend" ? config.resendApiKey : config.brevoApiKey))
+    errors.push("Missing API key for the selected email provider.");
+  if (!config.emailFrom || config.emailFrom.includes("@resend.dev") || (config.emailProvider === "brevo" && !brevoSender(config.emailFrom))) {
     errors.push("EMAIL_FROM must use a verified production sender domain.");
-  }
-  if (config.adminMfaRequired && !config.resendApiKey) {
-    errors.push("RESEND_API_KEY is required when ADMIN_MFA_REQUIRED is enabled.");
   }
   if (!config.cloudinaryCloudName || !config.cloudinaryApiKey || !config.cloudinaryApiSecret) {
     errors.push("Cloudinary credentials are required in production for payment proof verification.");

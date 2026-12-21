@@ -75,5 +75,7 @@ describe("password recovery screens", () => {
     expect(reset).toContain("Show new password");
     expect(reset).toContain("Show confirm password");
     expect(resetFromLink).not.toContain("Back to welcome");
+    expect(resetFromLink).not.toContain("token-1");
+    expect(resetFromLink).not.toContain("Reset token");
   });
 });

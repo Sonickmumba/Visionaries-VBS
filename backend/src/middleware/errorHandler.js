@@ -5,6 +5,10 @@ export function notFoundHandler(req, res, next) {
 }
 
 export function errorHandler(error, req, res, next) {
+  if (error.code === "PASSWORD_BUSY") {
+    res.set("Retry-After", "5");
+    return res.status(503).json({ error: "Sign-in service busy. Please try again in 5 seconds.", requestId: req.requestId });
+  }
   if (error.code === "VB001") return res.status(409).json({ error: "This month is locked." });
   if (error.code === "VB002") return res.status(409).json({ error: "Repayment exceeds the outstanding loan balance." });
   if (["one_disbursement_per_request", "one_reversal_per_transaction"].includes(error.constraint)) {

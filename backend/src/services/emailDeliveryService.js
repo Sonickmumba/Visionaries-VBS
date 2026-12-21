@@ -1,5 +1,7 @@
+import { sendBrevo } from "./brevo.js";
+import { resendPool } from "./resendTransport.js";
 import { Resend } from "resend";
-import { env } from "../config/env.js";
+import { env, brevoSender } from "../config/env.js";
 import { HttpError } from "../utils/httpError.js";
 
 let resendClient = null;
@@ -24,14 +26,12 @@ function devFallbackDelivery({ to, subject, link, reason }) {
   const delivery = {
     skipped: true,
     devFallback: true,
-    provider: "resend",
+    provider: env.emailProvider,
     reason,
     to,
     subject,
     link,
   };
-  console.warn(`[email:dev-fallback] ${subject} for ${to}: ${link}`);
-  console.warn(`[email:dev-fallback] Reason: ${reason}`);
   return delivery;
 }
 
@@ -40,28 +40,34 @@ function providerError(responseError) {
   const status = providerStatus >= 500 ? 502 : 400;
   const message = responseError.message || "The email provider rejected the message.";
   return new HttpError(status, `Email provider rejected the message: ${message}`, {
-    provider: "resend",
+    provider: env.emailProvider,
     code: responseError.name || responseError.code || null,
-    providerStatus,
+    providerStatus: responseError.statusCode == null && responseError.status == null ? null : providerStatus,
   });
 }
 
-async function sendEmail({ to, subject, html, text, devLink = null }) {
-  const client = getClient();
-  if (!client) {
-    return { skipped: true, reason: "RESEND_API_KEY is not configured" };
+export function emailConfigured(config = env) {
+  return Boolean(config.emailProvider === "resend" ? config.resendApiKey && config.emailFrom :
+    config.brevoApiKey && brevoSender(config.emailFrom || ""));
+}
+
+export async function sendEmail({ to, subject, html, text, devLink = null, jobId }) {
+  const brevo = env.emailProvider === "brevo";
+  const client = brevo ? null : getClient();
+  if (!emailConfigured() || (brevo ? env.nodeEnv === "test" : !client)) {
+    return { skipped: true, reason: "Email provider disabled or unconfigured" };
   }
   let response;
   try {
-    response = await client.emails.send({
+    response = brevo ? await sendBrevo({ to, subject, html, text, jobId }) : await client.emails.send({
       from: env.emailFrom,
-      to,
+      to: [to],
       subject,
       html,
       text,
-    });
+    }, { dispatcher: resendPool, redirect: "error", idempotencyKey: jobId, signal: AbortSignal.timeout(10000) });
   } catch (error) {
-    const fallback = devFallbackDelivery({
+    const fallback = !jobId && devFallbackDelivery({
       to,
       subject,
       link: devLink,
@@ -72,7 +78,7 @@ async function sendEmail({ to, subject, html, text, devLink = null }) {
   }
   if (response?.error) {
     const error = providerError(response.error);
-    const fallback = devFallbackDelivery({
+    const fallback = !jobId && devFallbackDelivery({
       to,
       subject,
       link: devLink,
@@ -81,12 +87,14 @@ async function sendEmail({ to, subject, html, text, devLink = null }) {
     if (fallback) return fallback;
     throw error;
   }
-  return { skipped: false, provider: "resend", response };
+  if (jobId && !response?.data?.id && !response?.data?.duplicate) throw new Error("Missing email receipt");
+  return { skipped: false, provider: env.emailProvider, response };
 }
 
-export async function sendVerificationEmail({ to, token, firstName = "" }) {
+export async function sendVerificationEmail({ to, jobId, token, firstName = "" }) {
   const link = verificationLink(token);
   return sendEmail({
+    jobId,
     to,
     subject: "Verify your Visionaries Village Banking email",
     text: `Hello${firstName ? ` ${firstName}` : ""}, verify your email here: ${link}`,
@@ -94,7 +102,7 @@ export async function sendVerificationEmail({ to, token, firstName = "" }) {
     html: `
       <div style="font-family:Inter,Arial,sans-serif;line-height:1.5;color:#172033">
         <h2>Verify your email</h2>
-        <p>Hello${firstName ? ` ${firstName}` : ""}, confirm this email address to activate your Visionaries Village Banking account.</p>
+        <p>Hello, confirm your email address to submit your membership for administrator approval.</p>
         <p><a href="${link}" style="display:inline-block;background:#007a3d;color:#fff;padding:12px 16px;border-radius:6px;text-decoration:none">Verify Email</a></p>
         <p>This link expires soon. If you did not create this account, you can ignore this email.</p>
       </div>
@@ -102,9 +110,10 @@ export async function sendVerificationEmail({ to, token, firstName = "" }) {
   });
 }
 
-export async function sendInvitationEmail({ to, token, role }) {
+export async function sendInvitationEmail({ to, jobId, token, role }) {
   const link = invitationLink(token);
   return sendEmail({
+    jobId,
     to,
     subject: "You are invited to Visionaries Village Banking",
     text: `You have been invited as ${role}. Accept the invitation and set your password here: ${link}`,
@@ -120,8 +129,9 @@ export async function sendInvitationEmail({ to, token, role }) {
   });
 }
 
-export async function sendAdminMfaEmail({ to, code }) {
+export async function sendAdminMfaEmail({ to, jobId, code }) {
   return sendEmail({
+    jobId,
     to,
     subject: "Visionaries Village Banking admin sign-in code",
     text: `Your admin sign-in code is ${code}. It expires soon. If you did not request it, contact the system owner immediately.`,
@@ -136,9 +146,10 @@ export async function sendAdminMfaEmail({ to, code }) {
   });
 }
 
-export async function sendPasswordResetEmail({ to, token }) {
+export async function sendPasswordResetEmail({ to, jobId, token }) {
   const link = `${env.frontendOrigin}/?resetToken=${encodeURIComponent(token)}`;
   return sendEmail({
+    jobId,
     to,
     subject: "Reset your Visionaries Village Banking password",
     text: `Reset your password within 30 minutes: ${link}. Ignore this email if you did not request it.`,

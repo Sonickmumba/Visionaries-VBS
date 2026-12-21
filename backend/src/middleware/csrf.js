@@ -26,7 +26,9 @@ export function csrfProtection(req, res, next) {
       reason: "Invalid or missing CSRF token",
       metadata: { hasExpectedToken: Boolean(expected), hasSuppliedToken: Boolean(supplied) },
     });
-    return next(forbidden("Invalid or missing CSRF token."));
+    const error = forbidden("Invalid or missing CSRF token.");
+    error.details = { code: "CSRF_REJECTED", authenticated: Boolean(req.user) };
+    return next(error);
   }
   return next();
 }

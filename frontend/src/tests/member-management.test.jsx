@@ -1,3 +1,4 @@
+import { MemberInvitation } from "../pages/admin/MembershipAccess.jsx";
 import React from "react";
 import fs from "node:fs";
 import path from "node:path";
@@ -109,6 +110,14 @@ describe("member management", () => {
     });
   });
 
+  it("offers invitations only for active unlinked profiles or outstanding invitations", () => {
+    const render = details => renderToStaticMarkup(<MemberInvitation member={{is_active:true,...details}} />);
+    expect(render({})).toContain("Invite to existing profile");
+    expect(render({is_active:false})).toBe("");
+    expect(render({user_id:"user",invited_at:"2026-07-01",email:"test@example.com"})).toContain("Resend invitation");
+    expect(render({user_id:"user",email_verified_at:"2026-07-01"})).toBe("");
+  });
+
   it("renders the member list, filters, actions, and metrics", () => {
     const html = renderToStaticMarkup(
       <MemberManagementPage
@@ -118,6 +127,7 @@ describe("member management", () => {
     );
 
     expect(html).toContain("Members");
+    expect(html).toContain("Membership applications");
     expect(html).toContain("Member cards");
     expect(html).toContain("Create Member");
     expect(html).toContain("Enroll Member");

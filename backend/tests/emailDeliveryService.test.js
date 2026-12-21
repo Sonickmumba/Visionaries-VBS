@@ -23,6 +23,7 @@ describe("email delivery service", () => {
     process.env.RESEND_ENABLE_TEST_DELIVERY = "true";
     env.emailDevFallback = false;
     env.nodeEnv = "production";
+    env.emailProvider = "resend";
     env.resendApiKey = "test-key";
     env.emailFrom = "Visionaries Village Banking <onboarding@your-domain.com>";
     resendMocks.send.mockResolvedValueOnce({
@@ -55,6 +56,7 @@ describe("email delivery service", () => {
     process.env.RESEND_ENABLE_TEST_DELIVERY = "true";
     env.nodeEnv = "development";
     env.emailDevFallback = true;
+    env.emailProvider = "resend";
     env.resendApiKey = "test-key";
     env.emailFrom = "Visionaries Village Banking <onboarding@resend.dev>";
     resendMocks.send.mockResolvedValueOnce({

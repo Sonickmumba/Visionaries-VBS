@@ -1,6 +1,6 @@
-import { sendPasswordResetEmail } from "../../services/emailDeliveryService.js";
+import { closeSessionStreams } from "../../services/notificationService.js";
 import express from "express";
-import bcrypt from "bcryptjs";
+import { passwords } from "../../auth/passwords.js";
 import { promisify } from "node:util";
 import { passport } from "../../auth/passport.js";
 import { z } from "zod";
@@ -8,7 +8,7 @@ import { env } from "../../config/env.js";
 import { query, withTransaction } from "../../db/pool.js";
 import { requireAuth } from "../../middleware/auth.js";
 import { ensureCsrfToken } from "../../middleware/csrf.js";
-import { createRateLimiter } from "../../middleware/rateLimit.js";
+import { authRateLimit, limitMfaIssue } from "../../middleware/rateLimit.js";
 import { validate } from "../../middleware/validate.js";
 import { audit } from "../../services/auditService.js";
 import { assertAdminMfaCode, beginAdminMfa, clearAdminMfa, shouldRequireAdminMfa } from "../../services/adminMfaService.js";
@@ -23,18 +23,6 @@ import { validatePasswordPolicy } from "../../services/passwordPolicy.js";
 import { badRequest, unauthorized } from "../../utils/httpError.js";
 
 export const authRouter = express.Router();
-
-const authRateLimit = createRateLimiter({
-  windowMs: env.authRateLimitWindowMs,
-  max: env.authRateLimitMax,
-  keyGenerator(req) {
-    const client = req.ip || req.socket?.remoteAddress || "unknown";
-    const account = req.path === "/mfa/verify" ? req.session?.pendingAdminMfa?.userId
-      : req.path === "/reset-password" ? "reset" : req.body?.email;
-    return `${client}:${String(account || "").toLowerCase()}`;
-  },
-  prefix: "auth",
-});
 
 const loginSchema = z.object({
   email: z.string().email(),
@@ -86,69 +74,98 @@ async function auditLoginAttempt({ req, user = null, success, reason }) {
 }
 
 async function loginWithRegeneratedSession(req, user) {
-  if (req.session?.regenerate) {
-    await promisify(req.session.regenerate.bind(req.session))();
-  }
+  // Passport regenerates the session before serializing the user.
   await promisify(req.login.bind(req))(user);
-  req.session.authenticatedAt = Date.now();
-  return ensureCsrfToken(req);
+  return req.session.csrfToken;
 }
+
+authRouter.use((_req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
 
 authRouter.get("/csrf", (req, res) => {
   res.json({ csrfToken: ensureCsrfToken(req) });
 });
 
-authRouter.post("/login", authRateLimit, validate(loginSchema), async (req, res, next) => {
-  try {
-    const existing = await query("SELECT id, email, is_active, email_verified_at FROM users WHERE email = $1", [req.body.email.toLowerCase()]);
-    const user = existing.rows[0];
-    if (user?.is_active && !user.email_verified_at) {
-      await auditLoginAttempt({ req, user, success: false, reason: "Email not verified" });
-      throw unauthorized("Please verify your email before signing in.");
-    }
-  } catch (error) {
-    return next(error);
-  }
+function challengeStatus(req) {
+  return {
+    mfaRequired: true,
+    expiresIn: Math.max(0, Math.ceil((req.session.pendingAdminMfa.expiresAt - Date.now()) / 1000)),
+    resendAfter: env.authEmailCooldown,
+    message: "Check your admin email for a verification code.",
+  };
+}
 
-  passport.authenticate("local", async (error, user) => {
+authRouter.post("/login", authRateLimit, validate(loginSchema), (req, res, next) => {
+  passport.authenticate("local", async (error, user, info) => {
     try {
       if (error) throw error;
       if (!user) {
-        await auditLoginAttempt({ req, user: null, success: false, reason: "Invalid login attempt" });
-        throw unauthorized("Invalid email or password");
+        await auditLoginAttempt({ req, user: info?.id ? { id: info.id } : null, success: false,
+          reason: info?.reason || "Invalid login attempt" });
+        throw unauthorized(info?.reason || "Invalid email or password");
       }
 
       if (shouldRequireAdminMfa(user)) {
-        await beginAdminMfa(req, user);
+        await limitMfaIssue(req, res, user.id);
+        await beginAdminMfa(req, user, info.version);
         await auditLoginAttempt({ req, user, success: false, reason: "Admin MFA challenge issued" });
-        return res.json({ mfaRequired: true, message: "Enter the verification code sent to your admin email." });
+        return res.json(challengeStatus(req));
       }
 
+      // Check that access did not change while password verification was queued.
+      const updated = await query(
+        `UPDATE users SET last_login_at = now()
+         WHERE id = $1 AND updated_at = $2::timestamptz AND is_active AND email_verified_at IS NOT NULL
+           AND role = $3 AND membership_state = 'APPROVED'`,
+        [user.id, info.version, user.role]
+      );
+      if (!updated.rowCount) throw unauthorized("Account changed. Please sign in again.");
       const csrfToken = await loginWithRegeneratedSession(req, user);
-      await query("UPDATE users SET last_login_at = now() WHERE id = $1", [user.id]);
       await auditLoginAttempt({ req, user, success: true, reason: "Successful login" });
-      res.json({ user, csrfToken });
+      res.json({ user, csrfToken, sessionRemainingMs: env.sessionMaxAgeMs });
     } catch (innerError) {
       next(innerError);
     }
   })(req, res, next);
 });
 
+authRouter.post("/mfa/resend", async (req, res, next) => {
+  try {
+    const prior = req.session.pendingAdminMfa;
+    if (!prior || prior.expiresAt <= Date.now() || prior.failures >= 5) {
+      throw unauthorized("Verification code expired. Restart sign-in.");
+    }
+    await limitMfaIssue(req, res, prior.userId);
+    const { rows: [user] } = await query(
+      `SELECT id,email,role FROM users WHERE id=$1 AND role='ADMIN' AND is_active
+       AND email_verified_at IS NOT NULL AND updated_at=$2::timestamptz`,
+      [prior.userId, prior.version]
+    );
+    if (!user || !shouldRequireAdminMfa(user)) throw unauthorized("Verification code expired. Restart sign-in.");
+    await beginAdminMfa(req, user, prior.version, prior);
+    res.json(challengeStatus(req));
+  } catch (error) { next(error); }
+});
+
 authRouter.post("/mfa/verify", authRateLimit, validate(mfaVerifySchema), async (req, res, next) => {
   try {
     const userId = assertAdminMfaCode(req, req.body.code);
     const result = await query(
-      "SELECT id, email, role, is_active, email_verified_at FROM users WHERE id = $1 AND is_active = TRUE",
-      [userId]
+      `UPDATE users SET last_login_at = now()
+       WHERE id = $1 AND is_active AND role='ADMIN' AND email_verified_at IS NOT NULL
+         AND updated_at = $2::timestamptz
+       RETURNING id, email, role, is_active, email_verified_at`,
+      [userId, req.session.pendingAdminMfa.version]
     );
     const user = result.rows[0];
     if (!user?.email_verified_at || user.role !== "ADMIN") throw unauthorized("Invalid admin verification code.");
 
     clearAdminMfa(req);
     const csrfToken = await loginWithRegeneratedSession(req, user);
-    await query("UPDATE users SET last_login_at = now() WHERE id = $1", [user.id]);
     await auditLoginAttempt({ req, user, success: true, reason: "Successful admin MFA login" });
-    res.json({ user, csrfToken });
+    res.json({ user, csrfToken, sessionRemainingMs: env.sessionMaxAgeMs });
   } catch (error) {
     next(error);
   }
@@ -157,22 +174,19 @@ authRouter.post("/mfa/verify", authRateLimit, validate(mfaVerifySchema), async (
 authRouter.post("/signup", authRateLimit, validate(signupSchema), async (req, res, next) => {
   try {
     validatePasswordPolicy(req.body.password);
-    const passwordHash = await bcrypt.hash(req.body.password, 10);
+    const passwordHash = await passwords.hash(req.body.password, 10);
     const result = await withTransaction(async (client) => {
       const existing = await client.query("SELECT id FROM users WHERE email = $1", [req.body.email.toLowerCase()]);
       if (existing.rows.length) throw badRequest("Email is already registered");
       const userResult = await client.query(
-        `INSERT INTO users (email, password_hash, role, is_active)
-         VALUES ($1,$2,'MEMBER',FALSE)
+        `INSERT INTO users (email, password_hash, role, is_active, membership_state, application_profile)
+         VALUES ($1,$2,'MEMBER',FALSE,'PENDING',$3)
          RETURNING id, email, role, is_active, email_verified_at`,
-        [req.body.email.toLowerCase(), passwordHash]
+        [req.body.email.toLowerCase(), passwordHash, {
+          firstName: req.body.firstName, lastName: req.body.lastName, phone: req.body.phone || null,
+        }]
       );
       const user = userResult.rows[0];
-      await client.query(
-        `INSERT INTO members (user_id, first_name, last_name, phone)
-         VALUES ($1,$2,$3,$4)`,
-        [user.id, req.body.firstName, req.body.lastName, req.body.phone || null]
-      );
       const verification = await sendSignupVerification(client, { user, firstName: req.body.firstName, req });
       await audit(client, {
         actorUserId: user.id,
@@ -186,7 +200,7 @@ authRouter.post("/signup", authRateLimit, validate(signupSchema), async (req, re
       return { user, verification };
     });
     res.status(201).json({
-      message: "Account created. Please verify your email before signing in.",
+      message: "Verify your email to submit your membership for administrator approval.",
       emailVerificationRequired: true,
       email: result.user.email,
       delivery: result.verification.delivery,
@@ -198,9 +212,9 @@ authRouter.post("/signup", authRateLimit, validate(signupSchema), async (req, re
 
 authRouter.post("/resend-verification", authRateLimit, validate(resendVerificationSchema), async (req, res, next) => {
   try {
-    const verification = await withTransaction(async (client) => {
+    await withTransaction(async (client) => {
       const user = (await client.query(
-        "SELECT id, email, role, is_active, email_verified_at FROM users WHERE email = $1",
+        "SELECT id, email, role, is_active, email_verified_at FROM users WHERE email = $1 AND membership_state='PENDING'",
         [req.body.email.toLowerCase()]
       )).rows[0];
       if (user && !user.email_verified_at) {
@@ -209,8 +223,8 @@ authRouter.post("/resend-verification", authRateLimit, validate(resendVerificati
       return null;
     });
     res.json({
-      message: "If the account needs verification, a new email has been sent.",
-      delivery: verification?.delivery?.devFallback ? verification.delivery : undefined,
+      resendAfter: env.authEmailCooldown,
+      message: "If the account needs verification, a new email will be sent.",
     });
   } catch (error) {
     next(error);
@@ -232,7 +246,7 @@ authRouter.post("/verify-email", authRateLimit, validate(verifyEmailSchema), asy
       });
       return verified;
     });
-    res.json({ message: "Email verified. You can now log in.", user });
+    res.json({ message: "Email verified. Your membership is awaiting administrator approval.", user });
   } catch (error) {
     next(error);
   }
@@ -241,7 +255,7 @@ authRouter.post("/verify-email", authRateLimit, validate(verifyEmailSchema), asy
 authRouter.post("/accept-invite", authRateLimit, validate(acceptInvitationSchema), async (req, res, next) => {
   try {
     validatePasswordPolicy(req.body.password);
-    const passwordHash = await bcrypt.hash(req.body.password, 10);
+    const passwordHash = await passwords.hash(req.body.password, 10);
     const user = await withTransaction(async (client) => {
       const accepted = await acceptInvitationToken(client, { token: req.body.token, passwordHash });
       await audit(client, {
@@ -257,20 +271,19 @@ authRouter.post("/accept-invite", authRateLimit, validate(acceptInvitationSchema
     });
     if (shouldRequireAdminMfa(user)) return res.json({ signInRequired: true });
     const csrfToken = await loginWithRegeneratedSession(req, user);
-    res.json({ message: "Invitation accepted.", user, csrfToken });
+    res.json({ message: "Invitation accepted.", user, csrfToken, sessionRemainingMs: env.sessionMaxAgeMs });
   } catch (error) {
     next(error);
   }
 });
 
 authRouter.post("/logout", requireAuth, async (req, res, next) => {
-  req.logout((logoutError) => {
-    if (logoutError) return next(logoutError);
-    req.session.destroy((destroyError) => {
-      if (destroyError) return next(destroyError);
-      res.clearCookie(env.sessionCookieName);
-      return res.json({ message: "Logged out" });
-    });
+  const streamKey = req.session.streamKey;
+  req.session.destroy(error => {
+    if (error) return next(error);
+    void closeSessionStreams(req.user.id, streamKey);
+    res.clearCookie(env.sessionCookieName);
+    res.json({ message: "Logged out" });
   });
 });
 
@@ -289,7 +302,11 @@ authRouter.get("/me", requireAuth, async (req, res, next) => {
           [currentMember.id]
         )
       : { rows: [] };
-    res.json({ user: req.user, member: currentMember, cycleMemberships: cycleMemberships.rows });
+    res.json({
+      user: req.user, member: currentMember, cycleMemberships: cycleMemberships.rows,
+      csrfToken: ensureCsrfToken(req),
+      sessionRemainingMs: Math.max(0, req.session.authenticatedAt + env.sessionMaxAgeMs - Date.now()),
+    });
   } catch (error) {
     next(error);
   }
@@ -299,23 +316,17 @@ authRouter.post("/forgot-password", authRateLimit, validate(z.object({
   email: z.string().email(),
 })), async (req, res, next) => {
   try {
-    const reset = await withTransaction(async client => {
+    await withTransaction(async client => {
       const { rows: [user] } = await client.query(
         "SELECT id, email FROM users WHERE email = $1 AND is_active AND email_verified_at IS NOT NULL FOR UPDATE",
         [req.body.email.toLowerCase()]
       );
       if (!user) return null;
-      const token = await createAuthEmailToken(client, {
-        userId: user.id, tokenType: "PASSWORD_RESET", ttlHours: 0.5, req,
+      await createAuthEmailToken(client, {
+        userId: user.id, tokenType: "PASSWORD_RESET", ttlHours: 0.5, req, message:{to:user.email},
       });
-      return { to: user.email, token };
     });
-    res.json({ message: "If the email exists, a reset link will be sent." });
-    if (reset) {
-      sendPasswordResetEmail(reset).then(delivery => {
-        if (delivery.skipped) console.warn("Password reset email delivery skipped");
-      }).catch(() => console.error("Password reset email delivery failed"));
-    }
+    res.json({ resendAfter: env.authEmailCooldown, message: "If the email exists, a reset link will be sent." });
   } catch (error) {
     next(error);
   }
@@ -327,7 +338,7 @@ authRouter.post("/reset-password", authRateLimit, validate(z.object({
 }).strict()), async (req, res, next) => {
   try {
     validatePasswordPolicy(req.body.password);
-    const hash = await bcrypt.hash(req.body.password, 12);
+    const hash = await passwords.hash(req.body.password, 12);
     await withTransaction(client => resetPasswordWithToken(client, req.body.token, hash));
     res.json({ message: "Your password has been reset. Sign in with your new password." });
   } catch (error) {

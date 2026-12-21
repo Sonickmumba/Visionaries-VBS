@@ -236,7 +236,7 @@ describe("QA-001 end-to-end admin workflow", () => {
     mocks.clientQuery
       .mockResolvedValueOnce(okRows([]))
       .mockResolvedValueOnce(okRows([{ id: ids.user, email: "mary@example.com", role: "MEMBER", is_active: false, email_verified_at: null }]))
-      .mockResolvedValueOnce(okRows([]))
+      .mockResolvedValueOnce(okRows([{id:"token",expires_at:new Date()}]))
       .mockResolvedValueOnce(okRows([]))
       .mockResolvedValueOnce(okRows([member]));
     const createMember = await inject({

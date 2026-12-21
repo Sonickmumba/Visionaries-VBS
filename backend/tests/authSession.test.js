@@ -114,8 +114,7 @@ describe("passport session authentication", () => {
 
     mocks.query
       .mockResolvedValueOnce(rows([user]))
-      .mockResolvedValueOnce(rows([user]))
-      .mockResolvedValueOnce(rows([]))
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 })
       .mockResolvedValueOnce(rows([]))
       .mockResolvedValueOnce(rows([{ id: user.id, email: user.email, role: user.role, is_active: true, email_verified_at: user.email_verified_at }]))
       .mockResolvedValueOnce(rows([]))
@@ -128,6 +127,8 @@ describe("passport session authentication", () => {
     });
 
     expect(login.status).toBe(200);
+    expect(mocks.query.mock.calls.filter(([sql]) => sql.includes("FROM users WHERE email"))).toHaveLength(1);
+    expect(login.body.user).not.toHaveProperty("password_hash");
     expect(login.body).toMatchObject({
       user: {
         id: user.id,
@@ -164,6 +165,19 @@ describe("passport session authentication", () => {
       headers: { cookie: cookieHeader(logout) },
     });
     expect(afterLogout.status).toBe(401);
+  });
+
+  it("does not issue a session when access changes during password verification", async () => {
+    const user = {
+      id: "00000000-0000-4000-8000-000000000002", role: "MEMBER", email: "test@example.com",
+      membership_state: "APPROVED", is_active: true, email_verified_at: new Date().toISOString(),
+      version: new Date().toISOString(), password_hash: await bcrypt.hash("Password123!", 4),
+    };
+    mocks.query.mockResolvedValueOnce(rows([user])).mockResolvedValueOnce({rowCount:0, rows:[]});
+    const result = await inject({method:"POST",url:"/api/auth/login",body:{email:user.email,password:"Password123!"}});
+    expect(result.status).toBe(401);
+    expect(result.headers["set-cookie"]).toBeUndefined();
+    expect(mocks.query.mock.calls[1][1]).toEqual([user.id,user.version,user.role]);
   });
 
   it("rejects invalid credentials without setting a session cookie", async () => {

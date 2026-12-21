@@ -256,7 +256,7 @@ describe("API integration smoke tests", () => {
           email_verification_sent_at: null,
         }],
       })
-      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{id:"token",expires_at:new Date()}] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] });
 
@@ -273,6 +273,8 @@ describe("API integration smoke tests", () => {
     expect(response.body.data.email).toBe("new.member@example.com");
     expect(mocks.clientQuery.mock.calls[1][0]).toContain("INSERT INTO users");
     expect(mocks.clientQuery.mock.calls[2][0]).toContain("INSERT INTO auth_email_tokens");
+    expect(mocks.clientQuery.mock.calls[3][0]).toContain("INSERT INTO auth_email_jobs");
+    expect(response.body.data.invitationDelivery).toEqual({queued:true});
     expect(mocks.clientQuery.mock.calls[4][0]).toContain("INSERT INTO audit_logs");
   });
 

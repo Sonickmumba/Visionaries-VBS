@@ -8,8 +8,10 @@ describe("Tailwind foundation", () => {
     const config = fs.readFileSync(path.join(process.cwd(), "tailwind.config.cjs"), "utf8");
 
     expect(themeConfig.theme.extend.colors).toMatchObject({
-      forest: "#0D3B2E", emerald: "#117456", cream: "#F4F7F6", paper: "#FFFFFF",
-      charcoal: "#152E27", alert: "#B42318", gold: "#D9A227",
+      forest: "#0D3B2E", emerald: "#127A5A", cream: "#F6F8FA", paper: "#FFFFFF",
+      charcoal: "#172B26", alert: "#B42318", gold: "#D9A227",
+      emeraldDark: "#0B6047", mint: "#EAF7F1", warning: "#92400E",
+      muted: "#52636B", mist: "#E2E8E6", info: "#1D4ED8",
     });
     expect(themeConfig.theme.extend.fontFamily.sans[0]).toBe("Inter Variable");
     expect(config).toContain("preflight: false");

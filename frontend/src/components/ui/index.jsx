@@ -11,6 +11,8 @@ import {
   FileText,
   Home,
   Loader2,
+  LockKeyhole,
+  Undo2,
   Menu,
   Plus,
   Search,
@@ -38,6 +40,7 @@ const badgeToneClasses = {
   amber: "bg-gold/15 text-warning",
   red: "bg-alert/10 text-alert",
   gray: "bg-mist text-charcoal",
+  slate: "bg-cream text-muted",
   purple: "bg-violet/10 text-violet",
 };
 
@@ -231,13 +234,32 @@ export function Textarea({ label, value, onChange, error, hint, required, rows =
   );
 }
 
-export function Badge({ text, children, tone = "blue" }) {
+// Known statuses have fixed semantics. Other badges keep their supplied tone.
+const statusStyles = new Map([
+  ["approved", { tone: "green" }],
+  ["paid", { tone: "green" }],
+  ["pending", { tone: "amber" }],
+  ["under review", { tone: "blue" }],
+  ["rejected", { tone: "red" }],
+  ["overdue", { tone: "red" }],
+  ["draft", { tone: "gray" }],
+  ["locked", { tone: "slate", icon: LockKeyhole }],
+  ["reversed", { tone: "gray", icon: Undo2 }],
+  ["preview", { tone: "blue" }],
+]);
+
+export function Badge({ text, children, tone: fallback = "blue" }) {
+  const label = children ?? text;
+  const style = typeof label === "string" && statusStyles.get(label.trim().toLowerCase().replaceAll("_", " "));
+  const tone = style?.tone ?? fallback;
+  const Icon = style?.icon;
   return (
     <span
-      className={cn(`badge ${tone}`, "inline-flex items-center rounded-full px-2 py-1 text-xs font-bold", badgeToneClasses[tone] || badgeToneClasses.blue)}
+      className={cn(`badge ${tone}`, "inline-flex items-center rounded-full px-2 py-1 text-xs font-semibold", badgeToneClasses[tone] || badgeToneClasses.blue)}
       aria-label={typeof (children ?? text) === "string" ? children ?? text : undefined}
     >
-      {children ?? text}
+      {Icon && <Icon size={14} aria-hidden="true" />}
+      {label}
     </span>
   );
 }

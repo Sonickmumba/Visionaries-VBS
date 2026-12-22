@@ -75,7 +75,7 @@ describe("frontend redesign contracts", () => {
     expect(plan).toContain("FND-001 | Design foundations");
     expect(plan).toContain("FND-002 | Portal shells");
     expect(plan).toContain("| Complete |");
-    expect(css).toContain("--ui-control: 44px");
+    expect(fs.readFileSync(path.join(process.cwd(), "src/styles/tailwind.css"), "utf8")).toContain("--ui-control: 44px");
     expect(css).toContain("border-radius: var(--ui-radius-lg)");
     expect(css).toContain("font-family: var(--ui-brand-font)");
     expect(css).toContain("font-variant-numeric: tabular-nums");

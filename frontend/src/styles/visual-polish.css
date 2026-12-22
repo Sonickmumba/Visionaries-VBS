@@ -129,26 +129,6 @@ body {
   border-radius: 8px;
 }
 
-.app-shell .metric > span {
-  color: var(--portal-muted);
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: none;
-}
-
-.app-shell .metric > strong {
-  color: var(--portal-text);
-  font-size: clamp(20px, 1.8vw, 24px);
-  font-weight: 700;
-  line-height: 1.2;
-  overflow-wrap: anywhere;
-}
-
-.app-shell .metric > small {
-  color: var(--portal-muted);
-  font-weight: 500;
-}
-
 .app-shell .metric.blue {
   border-left-color: var(--portal-info);
   color: var(--portal-info);
@@ -167,31 +147,6 @@ body {
   line-height: 1.25;
   text-transform: none;
   white-space: normal;
-}
-
-.app-shell .badge.blue {
-  color: var(--portal-info);
-  background: color-mix(in srgb, var(--portal-info) 10%, white);
-}
-
-.app-shell .badge.purple {
-  color: var(--portal-violet);
-  background: color-mix(in srgb, var(--portal-violet) 10%, white);
-}
-
-.app-shell .badge.green {
-  color: var(--portal-success);
-  background: color-mix(in srgb, var(--portal-success) 10%, white);
-}
-
-.app-shell .badge.amber {
-  color: #6D4E00;
-  background: color-mix(in srgb, var(--portal-warning) 18%, white);
-}
-
-.app-shell .badge.red {
-  color: #B73333;
-  background: color-mix(in srgb, var(--portal-danger) 10%, white);
 }
 
 .app-shell .btn,
@@ -301,7 +256,7 @@ body {
 }
 
 .app-shell .metrics {
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: 14px;
 }
 

@@ -3,8 +3,7 @@ import React, { useState } from "react";
 import { ArrowLeft, ArrowRight, Eye, EyeOff, KeyRound, Lock, Mail, RotateCcw } from "lucide-react";
 import { api } from "../../api/client.js";
 import { Alert, Button } from "../../components/ui/index.jsx";
-import { AuthAccessField, AuthAccessShell } from "./AuthAccessShell.jsx";
-import "../../styles/auth.css";
+import { AccessSteps, AuthAccessField, AuthAccessShell } from "./AuthAccessShell.jsx";
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -87,11 +86,24 @@ export function PasswordRecoveryPage({
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
-  async function submitForgot(event) {
-    event.preventDefault();
+  function switchMode() {
+    setFromLink(false);
+    setToken("");
+    setPassword("");
+    setConfirmPassword("");
+    setShowPassword(false);
+    setShowConfirmPassword(false);
+    setMode(mode === "forgot" ? "reset" : "forgot");
     setError("");
     setSuccess("");
+    setErrors({});
+  }
+
+  async function submitForgot(event) {
+    event.preventDefault();
     if (loading || remaining) return;
+    setError("");
+    setSuccess("");
     const nextErrors = validateForgotPasswordForm({ email });
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) return;
@@ -103,7 +115,7 @@ export function PasswordRecoveryPage({
       setSuccess("If this email belongs to an active account, check your inbox and spam folder. The reset link expires in 30 minutes.");
     } catch (err) {
       startCooldown(err.retryAfter);
-      setError(err.validationErrors ? "Check the highlighted fields." : err.message || "Could not request a reset link.");
+      setError(err.validationErrors ? "Check the highlighted fields." : "Unable to request a reset link. Please try again later.");
       if (err.validationErrors) setErrors(err.validationErrors);
     } finally {
       setLoading(false);
@@ -112,6 +124,7 @@ export function PasswordRecoveryPage({
 
   async function submitReset(event) {
     event.preventDefault();
+    if (loading) return;
     setError("");
     setSuccess("");
     const nextErrors = validateResetPasswordForm({ token, password, confirmPassword });
@@ -120,12 +133,12 @@ export function PasswordRecoveryPage({
 
     setLoading(true);
     try {
-      const response = await resetPassword({ token, password, confirmPassword, authApi });
+      await resetPassword({ token, password, confirmPassword, authApi });
       setToken(""); setPassword(""); setConfirmPassword("");
       setComplete(true);
-      setSuccess(response.message || "Your password has been reset.");
+      setSuccess("Your password has been reset.");
     } catch (err) {
-      setError(isInvalidResetTokenError(err) ? "This reset link is invalid or expired. Request a new link." : err.message || "Could not reset password.");
+      setError(isInvalidResetTokenError(err) ? "This reset link is invalid or expired. Request a new link." : "Unable to update your password. Try again later.");
     } finally {
       setLoading(false);
     }
@@ -141,20 +154,21 @@ export function PasswordRecoveryPage({
   return (
     <AuthAccessShell
       eyebrow="Account recovery"
-      title={mode === "forgot" ? "Reset access" : "Set new password"}
-      description={mode === "forgot" ? "Request a secure reset link for your account email." : fromLink ? "Choose a new password for your account." : "Enter your reset token and choose a new password."}
+      title={mode === "forgot" ? success ? "Check your inbox" : "Reset access" : "Set new password"}
+      description={mode === "forgot" ? success ? "Open the latest reset link to choose your new password." : "Request a secure reset link for your account email." : fromLink ? "Choose a new password for your account." : "Enter your reset token and choose a new password."}
       note={mode === "forgot" ? "We only send reset instructions to registered account emails." : "Use at least 10 characters, including uppercase, lowercase, a number and a symbol."}
-      icon={KeyRound}
       onBackToWelcome={onBackToWelcome && !initialToken ? onBackToWelcome : undefined}
-      compact={mode === "reset"}
     >
+      <AccessSteps labels={["Email","Check inbox","New password"]} current={mode === "reset" ? 2 : success ? 1 : 0} />
       <form className="grid gap-4" onSubmit={mode === "forgot" ? submitForgot : submitReset} noValidate>
         {mode === "forgot" ? (
           <AuthAccessField
+            readOnly={loading}
             label="Email"
             value={email}
             onChange={(value) => {
               setEmail(value);
+              setSuccess("");
               if (errors.email) setErrors((current) => ({ ...current, email: "" }));
             }}
             type="email"
@@ -200,17 +214,18 @@ export function PasswordRecoveryPage({
           </>
         )}
 
-        {success ? <Alert tone="success" title="Request complete">{success}</Alert> : null}
+        {success ? <Alert tone="info" title="Request received">{success}</Alert> : null}
         {error ? <Alert tone="danger" title={mode === "reset" ? "Invalid reset" : "Unable to send reset"}>{error}</Alert> : null}
 
         <Button className="min-h-12 w-full" icon={mode === "forgot" ? ArrowRight : KeyRound} loading={loading} disabled={loading || (mode === "forgot" && remaining > 0)}>
           {mode === "forgot" ? (remaining ? "Send again in " + remaining + "s" : "Send Reset Link") : "Reset Password"}
         </Button>
-        <div className="grid grid-cols-2 gap-2">
-          <Button className="!min-h-11 w-full !gap-1 !px-2 !text-[11px] whitespace-nowrap" size="sm" type="button" variant="secondary" icon={ArrowLeft} disabled={loading} onClick={onBackToLogin}>Back to Login</Button>
-          <Button className="!min-h-11 w-full !gap-1 !px-2 !text-[11px] whitespace-nowrap" size="sm" type="button" variant="secondary" icon={RotateCcw} disabled={loading} onClick={() => { setFromLink(false); setToken(""); setPassword(""); setConfirmPassword(""); setShowPassword(false); setShowConfirmPassword(false); setMode(mode === "forgot" ? "reset" : "forgot"); setError(""); setSuccess(""); setErrors({}); }}>
-            {mode === "forgot" ? "I Have a Token" : "Request New Link"}
-          </Button>
+        <div className="grid gap-2">
+          <Button className="w-full" size="sm" type="button" variant="secondary" icon={ArrowLeft} disabled={loading} onClick={onBackToLogin}>Back to Login</Button>
+          {mode === "forgot" ? <details>
+            <summary>Have a reset token?</summary>
+            <Button type="button" variant="secondary" disabled={loading} onClick={switchMode}>Enter token manually</Button>
+          </details> : <Button type="button" variant="secondary" icon={RotateCcw} disabled={loading} onClick={switchMode}>Request New Link</Button>}
         </div>
       </form>
     </AuthAccessShell>

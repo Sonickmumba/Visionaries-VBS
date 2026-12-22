@@ -1350,3 +1350,35 @@ th {
     padding-bottom: 238px;
   }
 }
+
+.access-welcome {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 28px;
+  background: #043527 center 42% / auto 110svh no-repeat;
+  color: white;
+  padding: 40px 16px;
+  text-align: center;
+}
+.access-welcome:has(button) { justify-content: space-between; padding-block: 9svh max(9svh, env(safe-area-inset-bottom)); }
+.access-welcome .brand-wordmark { color: white; text-align: left; gap: 5px; }
+.access-welcome .brand-wordmark small { color: white; }
+.access-welcome h1 { margin: 0 0 auto; font-size: clamp(26px, 6vw, 40px); line-height: 1.25; }
+.access-welcome h1 span { color: #ffd264; }
+.access-welcome button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: min(320px, 100%);
+  min-height: 52px;
+  border: 0;
+  border-radius: 10px;
+  background: white;
+  color: var(--ui-forest);
+  font-weight: 700;
+}
+.access-welcome .splash-progress { position: static; margin: 14px auto; transform: none; }

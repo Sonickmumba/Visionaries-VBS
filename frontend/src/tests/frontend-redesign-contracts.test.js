@@ -88,12 +88,16 @@ describe("frontend redesign contracts", () => {
     const verification = fs.readFileSync(path.join(process.cwd(), "src/pages/auth/EmailVerificationPage.jsx"), "utf8");
     const invitation = fs.readFileSync(path.join(process.cwd(), "src/pages/auth/AcceptInvitationPage.jsx"), "utf8");
 
-    expect(accessShell).toContain("min-h-[100svh]");
-    expect(accessShell).toContain("md:grid-cols-[minmax(320px,0.9fr)_minmax(448px,1.1fr)]");
-    expect(accessShell).toContain("background-image-splash.webp");
-    expect(accessShell).toContain("AuthAccessField");
+    const visual = fs.readFileSync(path.join(process.cwd(), "src/pages/auth/AccessVisual.jsx"), "utf8");
+    const styles = fs.readFileSync(path.join(process.cwd(), "src/styles/sign-in.css"), "utf8");
+    const login = fs.readFileSync(path.join(process.cwd(), "src/pages/auth/LoginPage.jsx"), "utf8");
+    expect(visual).toContain("background-image-splash.webp");
+    expect(login).toContain("<AccessVisual");
+    expect(accessShell).toContain("<AccessVisual");
+    expect(styles).toContain("min-height: 100svh");
+    expect(styles).toContain("41.5%");
+    expect(styles).not.toContain("background-size: 100% 100%");
     expect(accessShell).toContain("focus-within:border-emerald");
-    expect(accessShell).toContain("Secure. Reliable. Community Focused.");
 
     [recovery, verification, invitation].forEach((source) => {
       expect(source).toContain("AuthAccessShell");

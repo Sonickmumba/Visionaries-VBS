@@ -1,12 +1,9 @@
 import { useCountdown } from "./authFeedback.js";
 import React, { useId, useState } from "react";
-import { ArrowLeft, ArrowRight, Eye, EyeOff, Lock, Mail, ShieldCheck } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, Lock, Mail, ShieldCheck } from "lucide-react";
 import { api } from "../../api/client.js";
 import { Alert } from "../../components/ui/index.jsx";
-import splashArtwork from "../../assets/auth/background-image-splash.webp";
-import { BrandMark } from "../../components/BrandMark.jsx";
-import "../../styles/sign-in.css";
-import "../../styles/auth.css";
+import { AccessVisual } from "./AccessVisual.jsx";
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -32,11 +29,14 @@ export function landingPageForRole(role) {
 export function friendlyLoginError(error) {
   const message = String(error?.message || "");
   if (!message || message === "Request failed") return "Login failed. Check your email and password, then try again.";
-  if (/verification code/i.test(message)) return message;
+  if (/^(Invalid admin verification code|Too many requests[.] Try again in [0-9]+ seconds)[.]$/.test(message)) return message;
+  if (error?.status === 429) return "Too many attempts. Wait before trying again.";
+  if (/expired/i.test(message)) return "Your code has expired. Restart sign-in.";
+  if (/verification code/i.test(message)) return "Check the latest verification code and try again.";
   if (/invalid|unauthorized|password|credential/i.test(message)) {
     return "Invalid email or password.";
   }
-  return message;
+  return "Sign-in unavailable. Check your connection and try again.";
 }
 
 export async function performLogin({ email, password, authApi = api }) {
@@ -133,11 +133,12 @@ export function LoginPage({
       setLoading(true);
       try {
         const session = await authApi("/auth/mfa/verify", { method: "POST", body: { code: mfaCode.trim() } });
+        if (!session?.user?.role) throw new Error("Request failed");
         onLogin?.(session.user, landingPageForRole(session.user?.role), { rememberMe });
       } catch (err) {
         setError(friendlyLoginError(err));
         setMfaCode("");
-        if (/expired/i.test(err.message)) setMfaRequired(false);
+        if (/expired/i.test(err.message)) startExpiry(0);
       } finally {
         setLoading(false);
       }
@@ -151,10 +152,11 @@ export function LoginPage({
     setLoading(true);
     try {
       const session = await performLogin({ email, password, authApi });
-      if (session.mfaRequired) {
+      if (session?.mfaRequired) {
         showChallenge(session, false);
         return;
       }
+      if (!session?.user?.role) throw new Error("Request failed");
       onLogin?.(session.user, landingPageForRole(session.user?.role), { rememberMe });
     } catch (err) {
       setError(err.validationErrors ? "Check the highlighted fields." : friendlyLoginError(err));
@@ -166,26 +168,13 @@ export function LoginPage({
 
   return (
     <main className="signin-page">
-      <div className="signin-visual" style={{ backgroundImage: `url(${splashArtwork})` }}>
-        <div className="signin-brand">
-          <BrandMark showText />
-          {onBackToWelcome && (
-            <button type="button" onClick={onBackToWelcome} aria-label="Back to welcome">
-              <ArrowLeft size={21} aria-hidden="true" />
-            </button>
-          )}
-        </div>
-        <div className="signin-intro">
-          <strong>Saving together.<br /><span>Growing together.</span></strong>
-          <p>A clear view of your savings, your loans and your group’s progress.</p>
-        </div>
-      </div>
-      <form onSubmit={submit} noValidate aria-labelledby="signin-heading">
+      <AccessVisual onBack={onBackToWelcome} disabled={loading} />
+      <form className="signin-form" onSubmit={submit} noValidate aria-labelledby="signin-heading">
         <div className="signin-heading">
           <h1 id="signin-heading">{mfaRequired ? "Verify your sign-in" : "Welcome back"}</h1>
-          <p>{mfaRequired ? "Enter the code sent to your email." : "Sign in to your village banking account."}</p>
+          <p>{mfaRequired ? "Enter the six-digit code for " + email.trim().replace(/^(.).*@/, "$1•••@") + "." : "Sign in to your village banking account."}</p>
         </div>
-        <AuthInput
+        {!mfaRequired && <AuthInput
           label="Email address"
           value={email}
           onChange={(value) => {
@@ -198,11 +187,13 @@ export function LoginPage({
           autoComplete="email"
           error={errors.email}
           icon={Mail}
-        />
+        />}
 
         {mfaRequired ? (
           <AuthInput
             label="Admin verification code"
+            autoFocus
+            key="mfa"
             value={mfaCode}
             onChange={(event) => setMfaCode(event.target.value.replace(/\D/g, "").slice(0,6))}
             inputMode="numeric"
@@ -215,6 +206,7 @@ export function LoginPage({
         ) : (
           <AuthInput
             label="Password"
+            key="password"
             value={password}
             onChange={(value) => {
               setPassword(value.target.value);
@@ -234,7 +226,7 @@ export function LoginPage({
         )}
 
         {mfaRequired && <div className="grid gap-2 text-sm text-forest">
-          <p className="m-0">{expires
+          <p className="m-0" role={expires ? "timer" : "status"}>{expires
             ? (resent ? "Use the newest code. " : "Check your email. ") + "Code expires in " + Math.floor(expires/60) + ":" + String(expires%60).padStart(2,"0")
             : "Code expired. Restart sign-in to request another."}</p>
           <div className="flex flex-wrap justify-between gap-2 font-bold">
@@ -248,7 +240,7 @@ export function LoginPage({
         </div>}
         {!mfaRequired ? (
           <div className="signin-help">
-            {onVerifyEmail && <button type="button" disabled={loading} className="text-sm font-semibold text-forest" onClick={() => onVerifyEmail(email)}>Verify email</button>}
+            {onVerifyEmail && <button type="button" disabled={loading} className={error || email ? "" : "verification-shortcut"} onClick={() => onVerifyEmail(email)}>Verify email</button>}
             <button type="button" disabled={loading} onClick={() => navigateForgot?.(email)}>Forgot password?</button>
           </div>
         ) : null}
@@ -256,13 +248,13 @@ export function LoginPage({
         {error ? <Alert tone="danger" title="Unable to log in">{error}</Alert> : null}
 
         <button type="submit" className="signin-submit" disabled={loading || (mfaRequired && !expires)} aria-busy={loading ? "true" : undefined}>
-          <span>{mfaRequired ? "Verify Code" : "Sign in"}</span>
+          <span role="status">{loading ? (mfaRequired ? "Verifying…" : "Signing in…") : mfaRequired ? "Verify Code" : "Sign in"}</span>
           <ArrowRight size={20} aria-hidden="true" />
         </button>
 
-        <p className="signin-register">
+        {!mfaRequired && <p className="signin-register">
           New to Visionaries? <button type="button" disabled={loading} onClick={navigateSignup}>Create account</button>
-        </p>
+        </p>}
       </form>
     </main>
   );

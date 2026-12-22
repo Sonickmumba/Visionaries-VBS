@@ -21,27 +21,24 @@ const EmailVerificationPage = lazyNamed(preloadEmailVerificationPage, "EmailVeri
 const AcceptInvitationPage = lazyNamed(preloadAcceptInvitationPage, "AcceptInvitationPage");
 const PortalApp = lazyNamed(() => import("./PortalApp.jsx"), "PortalApp");
 
+function hasVisitedLogin() {
+  try { return window.sessionStorage.getItem("vb-login-visited") === "1"; }
+  catch { return false; }
+}
+
 function LoadingFallback() {
   return (
     <SplashScreen />
   );
 }
 
-function DisabledAccount() {
-  return (
-    <main className="auth-shell">
-      <section className="auth-brand">
-        <BrandMark size="lg" className="auth-brand-mark" />
-        <h1>Visionaries Village Banking</h1>
-        <p>Cycle-based savings, lending, declarations, penalties, common interest, and monthly closing.</p>
-        <div className="auth-note">Built as a financial operations system with auditability at the center.</div>
-      </section>
-      <section className="auth-card">
-        <h2>Account disabled</h2>
-        <p>Your account is not active. Contact an administrator before continuing.</p>
-      </section>
-    </main>
-  );
+function DisabledAccount({ onLogout }) {
+  return <main className="grid min-h-screen place-content-center justify-items-center gap-4 bg-forest p-6 text-center text-white">
+    <BrandMark showText />
+    <h1>Account disabled</h1>
+    <p>Your account is not active. Contact an administrator before continuing.</p>
+    <button type="button" className="btn secondary" onClick={onLogout}>Sign out</button>
+  </main>;
 }
 
 export function App() {
@@ -52,7 +49,7 @@ export function App() {
   const [page, setPage] = useState("dashboard");
   const [navigationIntent, setNavigationIntent] = useState(null);
   const [showWelcomeSplash, setShowWelcomeSplash] = useState(() => (
-    !new URLSearchParams(window.location.search).has("resetToken")
+    !hasVisitedLogin() && !new URLSearchParams(window.location.search).has("resetToken")
       && !new URLSearchParams(window.location.search).has("verifyToken")
       && !new URLSearchParams(window.location.search).has("inviteToken")
   ));
@@ -120,7 +117,6 @@ export function App() {
 
   useEffect(() => {
     let active = true;
-    preloadLoginPage();
     api("/auth/me")
       .then((response) => {
         if (!active) return;
@@ -148,11 +144,7 @@ export function App() {
   }, [authMode, user]);
 
   const authFallback = authMode === "signup" ? (
-    <SignupPage onVerifyEmail={openVerification} onSignup={(nextUser) => {
-      setUser(nextUser);
-      setShowWelcomeSplash(false);
-      navigate(nextUser.role === "MEMBER" ? "member-dashboard" : "dashboard");
-    }} onBackToLogin={backToLogin} onBackToWelcome={backToWelcome} />
+    <SignupPage onVerifyEmail={openVerification} onBackToLogin={backToLogin} onBackToWelcome={backToWelcome} />
   ) : authMode === "forgot" ? (
     <PasswordRecoveryPage
       initialEmail={contact}
@@ -229,12 +221,15 @@ export function App() {
 
   if (!user) {
     if (showWelcomeSplash) {
-      return <SplashScreen onContinue={() => setShowWelcomeSplash(false)} />;
+      return <SplashScreen onContinue={() => {
+        try { window.sessionStorage.setItem("vb-login-visited", "1"); } catch { /* storage unavailable */ }
+        setShowWelcomeSplash(false);
+      }} />;
     }
 
     return <>
       {notice && authMode === "login" && <div role="status" className="bg-forest p-3 text-center text-white">{notice}</div>}
-      <Suspense fallback={null}>{authFallback}</Suspense>
+      <Suspense fallback={<SplashScreen loadingLabel="Opening account access…" />}>{authFallback}</Suspense>
     </>;
   }
 
@@ -248,11 +243,11 @@ export function App() {
   }
 
   if (user.is_active === false) {
-    return <DisabledAccount />;
+    return <DisabledAccount onLogout={logout} />;
   }
 
   return (
-    <Suspense fallback={<LoadingFallback />}>
+    <Suspense fallback={<SplashScreen loadingLabel="Opening your dashboard…" />}>
       <NotificationUnreadProvider user={user} page={page}>
         <PortalApp key={JSON.stringify([user.id, user.role, user.email])} user={user} page={page} setPage={navigate} navigationIntent={navigationIntent} onLogout={logout} />
       </NotificationUnreadProvider>

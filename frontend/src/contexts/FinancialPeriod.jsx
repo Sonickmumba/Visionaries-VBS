@@ -51,10 +51,10 @@ export function PeriodSummary({ cycle, month, scope }) {
 
 // The selection lives only for this signed-in workspace. Current-only pages
 // always describe their own server response and never inherit a historical ID.
-export function PeriodWorkspace({ page, bypass, children }) {
+export function PeriodWorkspace({ initialPeriod, page, bypass, children }) {
   const selection = useRef({});
   if (bypass || !scoped.has(page)) return children;
-  return <PeriodLoader key={page} page={page} selection={selection}>{children}</PeriodLoader>;
+  return <PeriodLoader initialPeriod={initialPeriod} key={page} page={page} selection={selection}>{children}</PeriodLoader>;
 }
 
 export async function fetchPeriodDetail(page, cycleId, signal, request = api) {
@@ -64,13 +64,13 @@ export async function fetchPeriodDetail(page, cycleId, signal, request = api) {
   return { months: result.data };
 }
 
-function PeriodLoader({ page, selection, children }) {
+function PeriodLoader({ initialPeriod, page, selection, children }) {
   const [cycles, setCycles] = useState(null);
   const [detail, setDetail] = useState(null);
   const [error, setError] = useState("");
   const [refresh, reload] = useState(0);
   const [revision, retry] = useState(0);
-  const [choice, choose] = useState(selection.current);
+  const [choice, choose] = useState(() => initialPeriod?.cycleId ? { cycleId: initialPeriod.cycleId, monthId: initialPeriod.monthId } : selection.current);
   const cycle = cycles?.find(row => row.id === choice.cycleId)
     || cycles?.find(row => row.status === "ACTIVE") || cycles?.[0];
   const needsActive = ["closing", "common-interest"].includes(page) && cycle?.status !== "ACTIVE";
@@ -102,7 +102,7 @@ function PeriodLoader({ page, selection, children }) {
 
   // Pin an automatically selected month across refreshes, including a new lock.
   useEffect(() => {
-    if (!month || preferred === month.id) return;
+    if (!month || (selection.current.cycleId === id && selection.current.monthId === month.id)) return;
     const next = { cycleId: id, monthId: month.id };
     selection.current = next;
     choose(next);

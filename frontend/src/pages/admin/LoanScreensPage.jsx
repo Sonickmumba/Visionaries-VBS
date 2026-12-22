@@ -322,6 +322,7 @@ function RepaymentForm({ form, setForm, context, errors }) {
 }
 
 export function LoanScreensPage({
+  pendingCycleId,
   loansApi = api,
   initialRequests = undefined,
   initialContext = undefined,
@@ -346,12 +347,18 @@ export function LoanScreensPage({
   const [page, setPage] = useState(1);
   const [pageCount, setPageCount] = useState(1);
   const [totals, setTotals] = useState(null);
-  async function loadRequests(nextPage = page) {
+  const [pendingOnly, setPendingOnly] = useState(Boolean(pendingCycleId));
+  async function loadRequests(nextPage = page, filtered = pendingOnly) {
     if (!Number.isInteger(nextPage)) nextPage = page;
     setLoading(true);
     setError("");
     try {
-      const response = await loansApi(`/loans/requests?page=${nextPage}&limit=50`);
+      const scope = filtered ? "&pendingCycleId=" + encodeURIComponent(pendingCycleId) : "";
+      const response = await loansApi(`/loans/requests?page=${nextPage}&limit=50${scope}`);
+      setPendingOnly(filtered);
+      if (filtered && nextPage > 1 && !response.data?.length) {
+        return await loadRequests(1, filtered);
+      }
       setPage(nextPage);
       setPageCount(response.pagination?.totalPages || 1);
       setTotals(response.totals);
@@ -610,7 +617,11 @@ export function LoanScreensPage({
       {activeTab === "queue" ? (
         <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
           <div className="panel-head mb-3 flex items-center justify-between gap-3">
-            <h2 className="m-0 text-lg font-extrabold text-charcoal">Loan Approval Queue</h2>
+            <h2 className="m-0 text-lg font-extrabold text-charcoal">{pendingOnly ? "Pending loan requests" : "Loan Approval Queue"}</h2>
+            {pendingCycleId && <Button type="button" variant="secondary" disabled={loading || Boolean(busy)}
+              onClick={() => loadRequests(1, !pendingOnly)}>
+              {pendingOnly ? "Show all requests" : "Pending for dashboard cycle"}
+            </Button>}
           </div>
           {pageCount > 1 && <Pagination page={page} totalPages={pageCount} disabled={loading} onPageChange={loadRequests} />}
           {loading ? <Skeleton lines={7} /> : requests.length ? (
@@ -632,6 +643,7 @@ export function LoanScreensPage({
               </div>
             </>
           ) : (
+            pendingOnly ? <EmptyState title="No pending requests" message="All requests for this cycle have been reviewed or none have been submitted." /> :
             <EmptyState title="No loan requests" message="Create requests from declarations or from this screen, then approve and disburse approved requests when funds are available." />
           )}
         </section>

@@ -133,6 +133,22 @@ describe("declaration screens", () => {
     });
   });
 
+  it("opens the dashboard review and missing lists without mixing their members", () => {
+    const render = initialTab => renderToStaticMarkup(<DeclarationScreensPage
+      initialCycles={[cycle]} initialTab={initialTab} initialCycleDetail={{ months: [month], members: [member] }}
+      initialQueue={{ cycleMonth: month, declarations: ["SUBMITTED", "LATE", "APPROVED", "DRAFT"].map(status => ({
+        ...declaration, id: status, first_name: status + "Person", status,
+      })), missed: [{ ...member, first_name: "AbsentPerson" }] }} />);
+    const review = render("review");
+    expect(review).toContain("SUBMITTEDPerson");
+    expect(review).toContain("LATEPerson");
+    expect(review).not.toContain("APPROVEDPerson");
+    expect(review).not.toContain("DRAFTPerson");
+    expect(review).not.toContain("AbsentPerson");
+    expect(render("missed")).toContain("AbsentPerson");
+    expect(render("submitted")).toContain("APPROVEDPerson");
+  });
+
   it("renders declaration filters, metrics, queue buttons, and tabs", () => {
     const html = renderToStaticMarkup(
       <DeclarationScreensPage
@@ -152,7 +168,7 @@ describe("declaration screens", () => {
     expect(html).toContain("Refresh");
     expect(html).toContain("Create Declaration");
     expect(html).toContain("Submitted");
-    expect(html).toContain("Missed");
+    expect(html).toContain("Missing");
     expect(html).toContain("Summary");
     expect(html).toContain("Mary Phiri");
     expect(html).toContain("View Details");

@@ -293,7 +293,7 @@ function DeclarationHero({ queue, totals }) {
         <strong className="text-[22px] font-extrabold text-cream">{totals.submitted}</strong>
         <span className="text-xs font-black uppercase text-cream">Submitted</span>
         <strong className="text-[22px] font-extrabold text-cream">{totals.missed}</strong>
-        <span className="text-xs font-black uppercase text-cream">Missed</span>
+        <span className="text-xs font-black uppercase text-cream">Missing</span>
       </div>
     </section>
   );
@@ -330,8 +330,8 @@ function SubmittedDeclarationCards({ declarations, selectedId, busy, onOpen }) {
 
 function MissedDeclarationCards({ members, busy, onAssess }) {
   return (
-    <div className="declaration-mobile-cards grid gap-3" aria-label="Missed declaration cards">
-      {!members.length ? <EmptyState title="No missed declarations" message="No missed declarations for this month." /> : null}
+    <div className="declaration-mobile-cards grid gap-3" aria-label="Missing declaration cards">
+      {!members.length ? <EmptyState title="No missing declarations" message="No missing declarations for this month." /> : null}
       {members.map((item) => (
         <article className="declaration-queue-card missed grid gap-3 rounded-mobile border border-l-4 border-mist border-l-alert bg-cream p-3 shadow-soft" key={item.cycle_member_id}>
           <div className="declaration-card-head grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5">
@@ -370,13 +370,18 @@ export function DeclarationScreensPage({
   initialCycles = undefined,
   initialCycleDetail = null,
   initialQueue = null,
+  initialTab,
 }) {
   const workspace = usePeriod(initialCycles, initialCycleDetail, initialQueue);
   const { cycleDetail, cycleId, cycleMonthId } = workspace;
   const [queue, setQueue] = useState(initialQueue || { cycleMonth: null, declarations: [], missed: [] });
   const [selectedId, setSelectedId] = useState("");
   const [detail, setDetail] = useState(null);
-  const [activeTab, setActiveTab] = useState("submitted");
+  const [activeTab, setActiveTab] = useState(["review", "missed"].includes(initialTab) ? initialTab : "submitted");
+  const reviewRows = useMemo(() => (queue.declarations || []).filter(
+    row => row.status === "SUBMITTED" || row.status === "LATE"
+  ), [queue.declarations]);
+  const visibleRows = activeTab === "review" ? reviewRows : (queue.declarations || []);
   const [formMode, setFormMode] = useState("");
   const [form, setForm] = useState({ ...EMPTY_FORM });
   const [formErrors, setFormErrors] = useState({});
@@ -604,7 +609,7 @@ export function DeclarationScreensPage({
 
       <div className="metrics declaration-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <Card title="Submitted" value={totals.submitted} note={`${totals.approved} approved`} icon={ClipboardList} />
-        <Card title="Missed" value={totals.missed} note="Members not declared" tone="amber" icon={AlertTriangle} />
+        <Card title="Missing" value={totals.missed} note="Active members without a record" tone="amber" icon={AlertTriangle} />
         <Card title="Declared Savings" value={money(totals.savings)} note="Pending or posted" tone="green" icon={PiggyBank} />
         <Card title="Loan Intent" value={money(totals.loanIntent)} note={`${money(totals.repayments)} repayments`} tone="blue" icon={Banknote} />
       </div>
@@ -644,21 +649,22 @@ export function DeclarationScreensPage({
         label="Declaration queue tabs"
         tabs={[
           { id: "submitted", label: "Submitted" },
-          { id: "missed", label: "Missed" },
+          { id: "review", label: "To review" },
+          { id: "missed", label: "Missing" },
           { id: "summary", label: "Summary" },
         ]}
       />
 
-      {activeTab === "submitted" ? (
+      {activeTab === "submitted" || activeTab === "review" ? (
         <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
           <div className="panel-head mb-3 flex items-center justify-between gap-3">
-            <h2 className="text-lg font-extrabold text-charcoal">Submitted Declarations</h2>
+            <h2 className="text-lg font-extrabold text-charcoal">{activeTab === "review" ? "Declarations to review" : "Submitted Declarations"}</h2>
           </div>
-          <SubmittedDeclarationCards declarations={queue.declarations || []} selectedId={selectedId} busy={busy} onOpen={openDeclaration} />
+          <SubmittedDeclarationCards declarations={visibleRows} selectedId={selectedId} busy={busy} onOpen={openDeclaration} />
           <div className="declaration-desktop-table">
             <DataTable
               columns={["Member", "Submitted", "Savings", "Loan", "Repayments", "Status", "Loan Request", "Action"]}
-              rows={(queue.declarations || []).map((item) => [
+              rows={visibleRows.map((item) => [
                 memberName(item),
                 dateOnly(item.submitted_at),
                 money(item.savings_amount),
@@ -677,7 +683,7 @@ export function DeclarationScreensPage({
       {activeTab === "missed" ? (
         <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
           <div className="panel-head mb-3 flex items-center justify-between gap-3">
-            <h2 className="text-lg font-extrabold text-charcoal">Missed Declarations</h2>
+            <h2 className="text-lg font-extrabold text-charcoal">Missing declarations</h2>
           </div>
           <MissedDeclarationCards members={queue.missed || []} busy={busy} onAssess={assessMissedPenalty} />
           <div className="declaration-desktop-table">
@@ -699,7 +705,7 @@ export function DeclarationScreensPage({
                   {item.has_failure_penalty ? "Penalty Assessed" : "Assess Penalty"}
                 </Button>,
               ])}
-              empty="No missed declarations for this month."
+              empty="No missing declarations for this month."
             />
           </div>
         </section>
@@ -714,7 +720,7 @@ export function DeclarationScreensPage({
               <DetailValue label="Status" value={String(queue.cycleMonth.status || "-").replaceAll("_", " ")} />
               <DetailValue label="Period" value={`${dateOnly(queue.cycleMonth.start_date)} to ${dateOnly(queue.cycleMonth.end_date)}`} />
               <DetailValue label="Submitted" value={totals.submitted} />
-              <DetailValue label="Missed" value={totals.missed} />
+              <DetailValue label="Missing" value={totals.missed} />
               <DetailValue label="Approved" value={totals.approved} />
               <DetailValue label="Declared Savings" value={money(totals.savings)} />
               <DetailValue label="Loan Intent" value={money(totals.loanIntent)} />

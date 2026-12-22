@@ -252,7 +252,7 @@ function Topbar({ user, page, setPage, onLogout, periodRef }) {
   );
 }
 
-export function AppLayout({ user, page, setPage, onLogout, children }) {
+export function AppLayout({ initialPeriod, user, page, setPage, onLogout, children }) {
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState(null);
   useEffect(() => {
@@ -303,7 +303,7 @@ export function AppLayout({ user, page, setPage, onLogout, children }) {
         {open && <button className="overlay" aria-label="Close navigation" onClick={() => setOpen(false)}><X aria-hidden="true" /></button>}
         <main id="main-content" className="content px-6 py-6" tabIndex="-1">
           <PeriodHeader.Provider value={target}>
-            <PeriodWorkspace bypass={user.role === "MEMBER"} page={page}>{children}</PeriodWorkspace>
+            <PeriodWorkspace initialPeriod={initialPeriod} bypass={user.role === "MEMBER"} page={page}>{children}</PeriodWorkspace>
           </PeriodHeader.Provider>
         </main>
         <PortalMobileBottomNav nav={nav} page={page} setPage={setPage} user={user} />

@@ -33,7 +33,7 @@ export function dashboardViewModel(data) {
   const declarations = data?.declarationStats || {};
   const pendingLoans = Number(data?.pendingLoans || 0);
   const missed = Number(declarations.current_month_missed || declarations.missed || 0);
-  const awaitingReview = Number(declarations.awaiting_review || 0);
+  const awaitingReview = Number(declarations.current_month_review ?? declarations.awaiting_review ?? 0);
   const penalties = Number(totals.penalties || 0);
   const financialPosition = data?.financialPosition || {};
   const financialPositionScope = monthScope(financialPosition);
@@ -239,12 +239,12 @@ function RecentActivity({ activity = [], setPage }) {
   );
 }
 
-function PriorityPanel({ priorities, setPage }) {
+function PriorityPanel({ priorities, setPage, cycleId, monthId }) {
   return (
     <section className="panel dashboard-panel attention-panel" aria-labelledby="attention-heading">
       <h2 id="attention-heading">Needs attention</h2>
       {priorities.map(({ label, count, icon: Icon, page, tab }) => (
-        <button key={label} type="button" onClick={() => setPage?.(page, tab ? { tab } : null)}>
+        <button key={label} type="button" onClick={() => setPage?.(page, tab ? { tab, cycleId, monthId } : { pendingCycleId: cycleId })}>
           <span className={tab === "missed" ? "attention-icon amber" : "attention-icon"}>
             <Icon size={19} aria-hidden="true" />
           </span>
@@ -344,7 +344,7 @@ export function AdminDashboardPage({ setPage, dashboardApi = api, initialData = 
           <DashboardHero view={view} setPage={setPage} />
           <div className="dashboard-insights">
             <SavingsGrowth history={data.savingsHistory} />
-            <PriorityPanel priorities={view.priorities} setPage={setPage} />
+            <PriorityPanel cycleId={data.cycle?.id} monthId={data.cycleMonth?.id} priorities={view.priorities} setPage={setPage} />
           </div>
           <RecentActivity activity={data.recentActivity} setPage={setPage} />
           <QuickActions actions={view.quickActions} setPage={setPage} />

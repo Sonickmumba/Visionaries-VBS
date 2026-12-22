@@ -412,6 +412,16 @@ describe("QA-001 end-to-end admin workflow", () => {
     expect(dashboard.status).toBe(200);
     expect(dashboard.body.data.savingsHistory).toEqual([{ month: 1, amount: "17250.0000" }]);
     expect(dashboard.body.data.recentActivity[0]).toMatchObject({ member: "Test Member", amount: "15000.00", status: "Posted" });
+    const invalid = await inject({ url: "/api/loans/requests?pendingCycleId=invalid" });
+    expect(invalid.status).toBe(400);
+    mocks.query.mockResolvedValueOnce(okRows([{ total: "130", cycle_pending: "2" }]))
+      .mockResolvedValueOnce(okRows([]));
+    const pendingPage = await inject({ url: "/api/loans/requests?pendingCycleId=" + ids.cycle });
+    expect(pendingPage.status).toBe(200);
+    expect(pendingPage.body.pagination.totalPages).toBe(1);
+    expect(mocks.query.mock.calls.at(-1)[0]).toContain("lr.cycle_id = $3 AND lr.status = 'PENDING'");
+    expect(mocks.query.mock.calls.at(-1)[1][2]).toBe(ids.cycle);
+
     expect(dashboard.body.data.totals.savings).toBe("15000");
     expect(dashboard.body.data.declarationStats.approved).toBe(1);
     expect(dashboard.body.data.financialPosition.unborrowed_money).toBe("10000");

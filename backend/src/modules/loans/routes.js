@@ -47,14 +47,20 @@ async function assertPayoutWindow(client, cycleMonthId) {
 loansRouter.get("/requests", requireRole("ADMIN", "AUDITOR"), async (req, res, next) => {
   try {
     const pagination = getPagination(req.query);
+    const pendingCycleId = req.query.pendingCycleId;
+    if (pendingCycleId !== undefined && !z.string().uuid().safeParse(pendingCycleId).success) {
+      return res.status(400).json({ message: "Invalid cycle ID." });
+    }
+    const scope = pendingCycleId ? "WHERE lr.cycle_id = $3 AND lr.status = 'PENDING'" : "";
     const { rows: [totals] } = await query(
       `SELECT count(*) AS total, count(*) FILTER (WHERE lr.status='PENDING') AS pending,
         count(*) FILTER (WHERE lr.status='APPROVED') AS approved, count(ld.id) AS disbursed,
-        coalesce(sum(lr.requested_amount),0) AS requested
-       FROM loan_requests lr LEFT JOIN loan_disbursements ld ON ld.loan_request_id=lr.id`);
+        coalesce(sum(lr.requested_amount),0) AS requested,
+        count(*) FILTER (WHERE lr.cycle_id = $1 AND lr.status='PENDING') AS cycle_pending
+       FROM loan_requests lr LEFT JOIN loan_disbursements ld ON ld.loan_request_id=lr.id`, [pendingCycleId || null]);
     const { rows } = await query(
       `WITH page AS (
-         SELECT * FROM loan_requests ORDER BY requested_at DESC,id DESC LIMIT $1 OFFSET $2
+         SELECT lr.* FROM loan_requests lr ${scope} ORDER BY requested_at DESC,id DESC LIMIT $1 OFFSET $2
        ), borrowed AS (
          SELECT lt.cycle_member_id, sum(lt.amount) AS amount FROM ledger_transactions lt
          WHERE lt.cycle_member_id IN (SELECT cycle_member_id FROM page)
@@ -68,8 +74,8 @@ loansRouter.get("/requests", requireRole("ADMIN", "AUDITOR"), async (req, res, n
        JOIN members m ON m.id=cm.member_id
        LEFT JOIN borrowed b ON b.cycle_member_id=cm.id
        LEFT JOIN loan_disbursements ld ON ld.loan_request_id=lr.id
-       ORDER BY lr.requested_at DESC,lr.id DESC`, [pagination.limit,pagination.offset]);
-    res.json({ data: rows, totals, pagination: paginationMeta({ ...pagination, total: totals.total }) });
+       ORDER BY lr.requested_at DESC,lr.id DESC`, [pagination.limit, pagination.offset, ...(pendingCycleId ? [pendingCycleId] : [])]);
+    res.json({ data: rows, totals, pagination: paginationMeta({ ...pagination, total: pendingCycleId ? totals.cycle_pending : totals.total }) });
   } catch (error) {
     next(error);
   }

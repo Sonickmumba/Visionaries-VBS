@@ -58,11 +58,11 @@ function screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout, us
     case "members":
       return <MemberManagementPage />;
     case "declarations":
-      return <DeclarationScreensPage />;
+      return <DeclarationScreensPage initialTab={navigationIntent?.tab} />;
     case "savings":
       return <SavingsContributionPage />;
     case "loans":
-      return <LoanScreensPage />;
+      return <LoanScreensPage pendingCycleId={navigationIntent?.pendingCycleId} />;
     case "common-interest":
       return <CommonInterestPage />;
     case "penalties":
@@ -132,7 +132,7 @@ export function PortalApp({ user, page, setPage, navigationIntent = null, onLogo
   }
 
   return (
-    <AppLayout user={user} page={page} setPage={navigate} onLogout={onLogout}>
+    <AppLayout initialPeriod={page === "declarations" ? navigationIntent : null} user={user} page={page} setPage={navigate} onLogout={onLogout}>
       <Suspense fallback={<PageLoadingFallback />}>
         {screenForRoute(page, navigate, pageTitle, navigationIntent, onLogout, user)}
       </Suspense>

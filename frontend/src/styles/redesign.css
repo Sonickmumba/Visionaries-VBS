@@ -1927,32 +1927,6 @@ button,
   color: var(--ui-forest);
 }
 .savings-growth p { margin: 4px 0 16px; color: #49665c; font-size: 14px; }
-.growth-scroll { overflow-x: auto; }
-.growth-scroll ol {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(112px, 1fr);
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-.growth-scroll li {
-  text-align: center;
-  font-size: 13px;
-  color: var(--ui-forest);
-  font-variant-numeric: tabular-nums;
-}
-.growth-scroll li strong { display: block; overflow-wrap: anywhere; }
-.growth-scroll li div {
-  height: 160px;
-  display: flex;
-  justify-content: center;
-  align-items: flex-end;
-  background: repeating-linear-gradient(to top, #e3ebe7 0 1px, transparent 1px 25%);
-  margin-block: 8px;
-}
-.growth-scroll li span { width: 65%; max-width: 96px; background: #91cdb7; border-radius: 6px 6px 0 0; }
-.growth-scroll li:last-child span { background: #107457; }
 .attention-panel h2 { margin-bottom: 10px; }
 .attention-panel button {
   width: 100%;

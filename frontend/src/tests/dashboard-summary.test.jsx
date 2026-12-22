@@ -57,3 +57,35 @@ it("opens the matching dashboard period and queue from each attention row", () =
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });
+
+it("switches trends without filling missing months or treating zero as unavailable", () => {
+  const node = document.createElement("div");
+  const root = createRoot(node);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    const history = [
+      { month: 1, amount: "0", outstanding: "15.20" },
+      { month: 3, amount: "100.10", unborrowed: "-15" },
+    ];
+    act(() => root.render(<AdminDashboardPage initialData={{ savingsHistory: history }} />));
+    const select = node.querySelector('[aria-label="Performance trend"]');
+    const values = () => [...node.querySelectorAll(".trend-plot strong")].map(el => el.textContent.split("Compared")[0]);
+    const change = key => act(() => {
+      select.value = key;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(values()).toEqual(["Month 1 · K0.00", "Month 3 · K100.10"]);
+    expect(node.textContent).toContain("Compared with month 1 · K0.00");
+    change("outstanding");
+    expect(values()).toEqual(["Month 1 · K15.20"]);
+    change("unborrowed");
+    expect(values()).toEqual(["Month 3 · −K15.00"]);
+    change("credited");
+    expect(values()).toEqual([]);
+    expect(node.textContent).toContain("Waiting for the first monthly summary");
+  } finally {
+    act(() => root.unmount());
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});

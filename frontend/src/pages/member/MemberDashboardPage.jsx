@@ -1,7 +1,8 @@
 import { displayAmount, money } from "../../utils/money.js";
 import React, { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Banknote, Bell, Eye, EyeOff, ChevronDown, ClipboardList, FileBarChart, FileText, Menu, PiggyBank, Receipt, RefreshCw, Scale } from "lucide-react";
+import { AlertTriangle, Banknote, Bell, Eye, EyeOff, ChevronDown, ClipboardList, FileBarChart, FileText, Users, ArrowRight, PiggyBank, Receipt, RefreshCw, Scale } from "lucide-react";
 import { api } from "../../api/client.js";
+import { useNotificationUnread } from "../../contexts/NotificationUnreadContext.jsx";
 import { BrandMark } from "../../components/BrandMark.jsx";
 import {
   Alert,
@@ -47,10 +48,8 @@ export async function loadMemberPortalData({ memberApi = api } = {}) {
     return { me, activeMembership: null, statement: null, savings: [], loans: [], penalties: [] };
   }
 
-  const [statement, savings, loans, penalties] = await Promise.all([
+  const [statement, penalties] = await Promise.all([
     memberApi(`/reports/member-statement/${activeMembership.id}`),
-    memberApi(`/savings/member/${activeMembership.id}`),
-    memberApi(`/loans/member/${activeMembership.id}`),
     memberApi(`/penalties/member/${activeMembership.id}`),
   ]);
 
@@ -58,8 +57,6 @@ export async function loadMemberPortalData({ memberApi = api } = {}) {
     me,
     activeMembership,
     statement: statement.data,
-    savings: savings.data || [],
-    loans: loans.data || [],
     penalties: penalties.data || [],
   };
 }
@@ -153,20 +150,13 @@ function MobileDisclosure({ title, badge, children, ariaLabel }) {
   );
 }
 
-function nextRequiredAction(totals) {
-  if (totals.penaltyDue > 0) return "Resolve penalty";
-  if (totals.commonInterestDue > 0) return "Declare common interest";
-  if (totals.outstandingLoan > 0) return "Track repayment";
-  return "Ready for declaration";
-}
-
 function SavingsSummary({ totals, hidden, setHidden }) {
   const Icon = hidden ? EyeOff : Eye;
   const display = value => hidden ? "••••" : money(value);
   return (
     <section className="personal-savings" aria-label="My Accumulated Savings">
       <header>
-        My Accumulated Savings
+        Accumulated savings
         <button type="button" aria-label={hidden ? "Show savings summary" : "Hide savings summary"}
           onClick={() => setHidden(value => !value)}>
           <Icon size={20} aria-hidden="true" />
@@ -182,18 +172,20 @@ function SavingsSummary({ totals, hidden, setHidden }) {
 }
 
 function MemberMobileHero({ portal, setPage }) {
+  const { unreadCount } = useNotificationUnread();
   const name = memberName(portal?.me?.member);
   return (
     <section className="member-mobile-hero grid min-h-[246px] content-start gap-5 rounded-b-[34px] bg-gradient-to-br from-forest to-emerald px-[18px] pb-[84px] pt-[18px] text-cream shadow-lift" aria-label="Member dashboard summary">
       <div className="member-mobile-hero-head grid grid-cols-[38px_minmax(0,1fr)_38px] items-center gap-3">
         <button type="button" className="member-mobile-menu inline-grid h-[38px] w-[38px] place-items-center rounded-app border border-cream/20 bg-white/10 text-cream" onClick={() => setPage?.("member-more")} aria-label="Open menu">
-          <Menu size={18} aria-hidden="true" />
+          {name.split(/\s+/).slice(0, 2).map(word => word[0]).join("").toUpperCase()}
         </button>
         <div>
           <span>Visionaries</span>
-          <h2>Hello, {name}</h2>
+          <h2>Hello, {portal?.me?.member?.first_name || name}</h2>
         </div>
-        <button type="button" className="member-mobile-bell inline-grid h-[38px] w-[38px] place-items-center rounded-app border border-cream/20 bg-white/10 text-cream" onClick={() => setPage?.("my-notifications")} aria-label="Notifications">
+        <button type="button" className="member-mobile-bell inline-grid h-[38px] w-[38px] place-items-center rounded-app border border-cream/20 bg-white/10 text-cream" onClick={() => setPage?.("my-notifications")} aria-label={unreadCount ? "Notifications, " + unreadCount + " unread" : "Notifications"}>
+          {unreadCount > 0 && <i className="dashboard-unread" aria-hidden="true" />}
           <Bell size={18} aria-hidden="true" />
         </button>
       </div>
@@ -203,6 +195,10 @@ function MemberMobileHero({ portal, setPage }) {
 
 function MemberDashboardMobile({ savingsSummary, portal, totals, transactions, penalties, activeMembership, setPage, loading, load }) {
   const declaration = portal?.statement?.member?.declaration_context;
+  const month = declaration?.period
+    ? new Date(declaration.period).toLocaleString("en-GB", { month: "long", timeZone: "UTC" })
+    : declaration?.month ? "Month " + declaration.month : "Monthly";
+  const closed = ["CLOSED", "LOCKED"].includes(declaration?.stage);
   const position = portal?.statement?.financialPosition;
   return (
     <div className="member-mobile-dashboard">
@@ -211,27 +207,29 @@ function MemberDashboardMobile({ savingsSummary, portal, totals, transactions, p
 
         {savingsSummary}
         <dl className="personal-obligations" aria-label="Member financial summary">
-          <div><dt>My Loan Balance</dt><dd>{money(totals.outstandingLoan)}</dd></div>
-          <div><dt>Penalty Due</dt><dd>{money(totals.penaltyDue)}</dd></div>
+          <div><dt>Outstanding loan</dt><dd>{money(totals.outstandingLoan)}</dd></div>
+          <div><dt>Penalties due</dt><dd>{money(totals.penaltyDue)}</dd></div>
         </dl>
         <section className="member-next-action">
           <div className="flex items-center justify-between gap-2">
-            <strong>{declaration?.month ? `Month ${declaration.month} declaration` : "Monthly declaration"}</strong>
-            {declaration?.status && <Badge text={titleCase(declaration.status)} tone={statusTone(declaration.status)} />}
+            <strong>{month} declaration</strong>
+            {declaration && <Badge text={declaration.status ? titleCase(declaration.status) : "No declaration"} tone={declaration.status === "DRAFT" ? "amber" : statusTone(declaration.status)} />}
           </div>
-          <small>{activeMembership.cycle_name} · {nextRequiredAction(totals)}</small>
+          <small>{activeMembership.cycle_name}{declaration?.month && " · Month " + declaration.month}
+            {declaration?.monthCount ? " of " + declaration.monthCount : ""}{closed && " · Closed"}</small>
           <Button type="button" onClick={() => setPage?.("my-declaration")}>
-            {declaration?.status === "DRAFT" ? "Continue declaration" : "Open declaration"}
+            {closed ? "View declaration" : declaration?.status === "DRAFT" ? "Continue declaration" : "Open declaration"} <ArrowRight size={19} aria-hidden="true" />
           </Button>
         </section>
 
-        <section className="mobile-group-finances">
+        {totals.commonInterestDue > 0 && <p>Common interest due · {money(totals.commonInterestDue)}</p>}
+        <section className="mobile-group-finances" aria-label={"Group finances " + totals.groupPoolScope}>
           <div><h2>Group finances</h2><button type="button" onClick={() => setPage?.("my-reports")}>Reports →</button></div>
-          <small>{totals.groupPoolScope}</small>
+
           <dl className="financial-breakdown">
-            <div><dt>Group savings</dt><dd>{money(position?.total_accumulated_savings)}</dd></div>
-            <div><dt>Loans issued</dt><dd>{money(position?.loans_issued)}</dd></div>
-            <div><dt>Member activity</dt><dd><button type="button" onClick={() => setPage?.("my-notifications")}>View all →</button></dd></div>
+            <div><dt><PiggyBank size={18} aria-hidden="true" />Group savings</dt><dd>{money(position?.total_accumulated_savings)}</dd></div>
+            <div><dt><Banknote size={18} aria-hidden="true" />{position?.summary_outstanding_loans != null ? "Group loans" : "Loans issued"}</dt><dd>{money(position?.summary_outstanding_loans ?? position?.loans_issued)}</dd></div>
+            <div><dt><Users size={18} aria-hidden="true" />Member activity</dt><dd><button type="button" onClick={() => setPage?.("my-notifications")}>View all →</button></dd></div>
           </dl>
         </section>
         <MobileDisclosure
@@ -344,6 +342,7 @@ export function MemberDashboardPage({
   const penalties = portal?.penalties || [];
   const activeMembership = portal?.activeMembership;
   const hasMembership = Boolean(activeMembership);
+  const context = portal?.statement?.member?.declaration_context;
 
   return (
     <Page
@@ -351,7 +350,7 @@ export function MemberDashboardPage({
       title="My Dashboard"
       actions={(
         <>
-          <Button type="button" icon={ClipboardList} onClick={() => setPage?.("my-declaration")}>Submit Declaration</Button>
+          <Button type="button" icon={ClipboardList} onClick={() => setPage?.("my-declaration")}>{context?.status ? titleCase(context.status) + " · Open declaration" : "Submit Declaration"}</Button>
           <Button type="button" variant="secondary" onClick={() => setPage?.("my-statement")}>View Statement</Button>
           <Button type="button" variant="secondary" icon={RefreshCw} onClick={load} loading={loading}>Refresh</Button>
         </>

@@ -61,7 +61,7 @@ describe("admin dashboard", () => {
   it("renders dashboard summary, quick actions, and widgets", () => {
     const html = renderToStaticMarkup(<AdminDashboardPage initialData={dashboardData} setPage={() => {}} />);
 
-    expect(html).toContain("Admin Dashboard");
+    expect(html).toContain("Dashboard");
     expect(html).toContain("Current operating period");
     expect(html).toContain("admin-context-band");
     expect(html).toContain("Month status");
@@ -106,4 +106,14 @@ describe("admin dashboard", () => {
     expect(css).toContain(".admin-quick-actions");
     expect(css).toContain("grid-template-columns: repeat(2, minmax(0, 1fr))");
   });
+});
+
+it("shows group cash direction only for posted cash movements", () => {
+  const recentActivity = ["SAVINGS_DEPOSIT", "LOAN_DISBURSEMENT", "LOAN_INTEREST_ASSESSMENT", "SAVINGS_DEPOSIT"].map((type, i) =>
+    ({ type, amount: i + 1, status: i === 3 ? "Reversed" : "Posted", date: "2026-10-01" }));
+  const html = renderToStaticMarkup(<AdminDashboardPage initialData={{ ...dashboardData, recentActivity }} />);
+  expect(html).toContain("+K1.00");
+  expect(html).toContain("−K2.00");
+  expect(html).not.toMatch(/[+−]K[34]\.00/);
+  expect(html).toContain("1 Oct 2026");
 });

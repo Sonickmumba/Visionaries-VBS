@@ -189,6 +189,8 @@ async function getCycleFinancialPosition(cycleId, cycleMonthId = null) {
      SELECT
        ranked.cycle_month_id,
        ranked.month_number,
+       (SELECT total_outstanding_loans FROM cycle_month_summaries
+         WHERE cycle_id = $1 AND cycle_month_id = ranked.cycle_month_id) AS summary_outstanding_loans,
        COALESCE(ranked.pool_contributions,0) AS pool_contributions,
        COALESCE(NULLIF(ranked.loans_issued,0), ledger_through_month.loans_issued, 0) AS loans_issued,
        COALESCE(ranked.unborrowed_money,0) AS unborrowed_money,
@@ -254,10 +256,19 @@ reportsRouter.get("/dashboard", requireRole("ADMIN", "AUDITOR"), async (req, res
        )
        SELECT (SELECT COUNT(*)::int FROM loan_requests WHERE cycle_id = $1 AND status = 'PENDING') AS count,
          (SELECT json_agg(json_build_object(
-            'month', cm.month_number, 'amount', s.total_accumulated_savings::text
+            'month', cm.month_number, 'period', cm.period_start,
+            'amount', s.total_accumulated_savings::text,
+            'outstanding', s.total_outstanding_loans::text,
+            'credited', s.total_savings_interest::text,
+            'assessed', s.total_loan_interest_assessed::text,
+            'received', s.total_loan_interest_repaid::text,
+            'principal', s.total_principal_repaid::text,
+            'unborrowed', s.unborrowed_money::text
           ) ORDER BY cm.month_number)
           FROM cycle_month_summaries s JOIN cycle_months cm ON cm.id = s.cycle_month_id
           WHERE cm.cycle_id = $1 AND s.cycle_id = $1) AS savings_history,
+         (SELECT COUNT(*)::int FROM cycle_members WHERE cycle_id = $1 AND status = 'ACTIVE') AS active_members,
+         (SELECT COUNT(*)::int FROM cycle_months WHERE cycle_id = $1) AS month_count,
          (SELECT json_agg(json_build_object(
             'member', concat_ws(' ', m.first_name, m.last_name), 'type', r.transaction_type,
             'date', r.transaction_date, 'amount', r.amount::text,
@@ -295,6 +306,8 @@ reportsRouter.get("/dashboard", requireRole("ADMIN", "AUDITOR"), async (req, res
         cycleMonth: cycleMonth.rows[0] || null,
         totals: totals.rows[0],
         financialPosition,
+        activeMembers: overview.rows[0].active_members,
+        monthCount: overview.rows[0].month_count,
         pendingLoans: overview.rows[0].count,
         savingsHistory: overview.rows[0].savings_history || [],
         recentActivity: overview.rows[0].recent_activity || [],
@@ -311,7 +324,9 @@ reportsRouter.get("/member-statement/:cycleMemberId", requireCycleMemberAccessFr
     const member = await query(
       `SELECT cm.id AS cycle_member_id, cm.status AS cycle_member_status,
         c.id AS cycle_id, c.name AS cycle_name, c.savings_cap, c.minimum_borrowing_amount,
-        (SELECT json_build_object('month', mo.month_number, 'status', d.status)
+        (SELECT json_build_object('month', mo.month_number, 'status', d.status,
+           'period', mo.period_start, 'stage', mo.status,
+           'monthCount', (SELECT COUNT(*)::int FROM cycle_months WHERE cycle_id = cm.cycle_id))
          FROM cycle_months mo
          LEFT JOIN declarations d ON d.cycle_month_id = mo.id AND d.cycle_member_id = cm.id
          WHERE mo.cycle_id = cm.cycle_id

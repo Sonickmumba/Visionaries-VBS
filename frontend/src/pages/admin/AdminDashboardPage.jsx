@@ -1,3 +1,4 @@
+import { DashboardTrend } from "../../components/DashboardTrend.jsx";
 import { money } from "../../utils/money.js";
 import { PeriodSummary } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
@@ -5,7 +6,7 @@ import {
   AlertTriangle,
   Banknote,
   CalendarDays,
-  CheckCircle2,
+
   ClipboardList,
   ChevronRight,
   Clock,
@@ -32,7 +33,7 @@ export function dashboardViewModel(data) {
   const totals = data?.totals || {};
   const declarations = data?.declarationStats || {};
   const pendingLoans = Number(data?.pendingLoans || 0);
-  const missed = Number(declarations.current_month_missed || declarations.missed || 0);
+  const missed = Number(declarations.current_month_missed ?? declarations.missed ?? 0);
   const awaitingReview = Number(declarations.current_month_review ?? declarations.awaiting_review ?? 0);
   const penalties = Number(totals.penalties || 0);
   const financialPosition = data?.financialPosition || {};
@@ -41,6 +42,8 @@ export function dashboardViewModel(data) {
   return {
     cycleName: data?.cycle?.name || "No active cycle",
     monthLabel: data?.cycleMonth?.month_number ? `Month ${data.cycleMonth.month_number}` : "No active month",
+    activeMembers: data?.activeMembers,
+    monthCount: data?.monthCount,
     monthStatus: data?.cycleMonth?.status ? String(data.cycleMonth.status).replaceAll("_", " ") : "No active month",
     totals,
     declarations,
@@ -191,35 +194,21 @@ function ProgressPanel({ setPage }) {
           <span className="grid h-6 w-6 place-items-center rounded-full bg-mist text-xs font-extrabold text-emerald">{index + 1}</span>
           <strong className="text-sm font-extrabold text-charcoal">{title}</strong>
           <small className="text-xs font-semibold text-charcoal/75">{note}</small>
-          <CheckCircle2 size={16} aria-hidden="true" />
+          <ChevronRight size={16} aria-hidden="true" />
         </button>
       ))}
     </section>
   );
 }
 
-function SavingsGrowth({ history = [] }) {
-  const points = history.filter(point => point.amount != null && Number.isFinite(Number(point.amount)));
-  const peak = Math.max(1, ...points.map(point => Number(point.amount)));
-  return (
-    <section className="panel dashboard-panel savings-growth">
-      <h2>Savings growth</h2>
-      <p>Accumulated savings by month</p>
-      {points.length ? (
-        <div className="growth-scroll" role="region" aria-label="Monthly savings summaries" tabIndex={0}>
-          <ol>
-            {points.map(({ month, amount }) => (
-              <li key={month}>
-                <strong>{money(amount)}</strong>
-                <div aria-hidden="true"><span style={{ height: Math.max(0, Number(amount) / peak * 100) + "%" }} /></div>
-                Month {month}
-              </li>
-            ))}
-          </ol>
-        </div>
-      ) : <p>Waiting for the first monthly summary.</p>}
-    </section>
-  );
+const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const inflows = new Set(["SAVINGS_DEPOSIT", "SOCIAL_FUND_PAYMENT", "MEMBERSHIP_FEE_PAYMENT", "PRINCIPAL_REPAYMENT", "LOAN_INTEREST_REPAYMENT", "PENALTY_PAYMENT", "COMMON_INTEREST_PAYMENT"]);
+const outflows = new Set(["LOAN_DISBURSEMENT", "LOAN_TOP_UP"]);
+
+function activityAmount(item) {
+  const value = money(item.amount);
+  if (item.status !== "Posted" || !(Number(item.amount) > 0)) return value;
+  return (inflows.has(item.type) ? "+" : outflows.has(item.type) ? "−" : "") + value;
 }
 
 function RecentActivity({ activity = [], setPage }) {
@@ -231,10 +220,15 @@ function RecentActivity({ activity = [], setPage }) {
       </div>
       <DataTable columns={["Member", "Transaction", "Date", "Status", "Amount"]}
         rows={activity.map(item => [
-          item.member || "Group", item.type.toLowerCase().replaceAll("_", " "), item.date,
+          item.member || "Group", item.type[0] + item.type.slice(1).toLowerCase().replaceAll("_", " "),
+          item.date && Number.isFinite(Date.parse(item.date)) ? dateFormat.format(new Date(item.date)) : "—",
           <Badge text={item.status} tone={item.status === "Posted" ? "green" : "amber"} />,
-          money(item.amount),
+          activityAmount(item),
         ])} empty="No ledger activity for this cycle." />
+      {activity.length > 0 && <details><summary>How to read activity</summary>
+        Dates are transaction dates, ordered by posting time. + indicates group inflow and − indicates outflow.
+        Unsigned amounts show the recorded value. Reversed entries were undone by a reversal.
+      </details>}
     </section>
   );
 }
@@ -261,16 +255,21 @@ function DashboardHero({ view, setPage }) {
   return (
     <section className="admin-context-band" aria-label="Admin dashboard summary">
       <div className="dashboard-period" aria-label="Current operating period">
-        <strong>{view.cycleName} · {view.monthLabel}</strong>
-        <span aria-label="Month status">{view.monthStatus}</span>
+        <strong>{view.monthLabel}{view.monthCount ? " of " + view.monthCount : ""}
+          {view.activeMembers != null && " · " + view.activeMembers + " active members"}
+          <span className="sr-only">{view.cycleName}</span>
+        </strong>
+        <span aria-label="Month status">{view.monthStatus === "DECLARATION PERIOD" ? "Declarations open" : view.monthStatus.toLowerCase()}</span>
       </div>
       <div className="dashboard-balances">
         {view.heroStats.map(({ label, value, icon: Icon, page, link, scope }) => (
           <button key={page} type="button" onClick={() => setPage?.(page)}>
-            <span>{label}<Icon size={18} aria-hidden="true" /></span>
+            <span>{page === "savings" ? "Accumulated savings" : page === "loans" ? "Outstanding loans" : "Unborrowed money"}
+              {page !== "ledger" && <Icon size={18} aria-hidden="true" />}</span>
             <strong>{value}</strong>
-            <small>{scope}</small>
-            <b>{link} →</b>
+            <span className="sr-only">{label} · {scope} · {link}</span>
+            {page === "ledger" ? <b>View cash movement →</b> :
+              <small>{page === "savings" ? "Includes credited interest" : "Member balances only"}</small>}
           </button>
         ))}
       </div>
@@ -341,20 +340,13 @@ export function AdminDashboardPage({ setPage, auditor = false, onQueues, dashboa
 
   return (
     <Page
-      title="Admin Dashboard"
+      title="Dashboard"
       className="admin-dashboard-page"
-      actions={(
-        <>
-          <Button type="button" onClick={() => openAction("declarations")}>Review Declarations</Button>
-          <Button type="button" variant="secondary" onClick={() => openAction("loans")}>{auditor ? "View loans" : "Approve Loans"}</Button>
-          {!auditor && <Button type="button" variant="secondary" onClick={() => openAction("closing")}>Run Monthly Closing</Button>}
-          <Button type="button" variant="secondary" icon={FileBarChart} onClick={() => setPage?.("reports")}>View Reports</Button>
-        </>
-      )}
+      actions={<Button type="button" variant="secondary" icon={FileBarChart} onClick={() => setPage?.("reports")}>View reports</Button>}
     >
       <PeriodSummary cycle={data?.cycle} month={data?.cycleMonth} scope="No active month" />
       {error ? <Alert tone="danger" title="Dashboard unavailable">{error}</Alert> : null}
-      {loading ? <DashboardLoading /> : !data ? (
+      {loading ? <DashboardLoading /> : error ? <Button onClick={loadDashboard}>Retry</Button> : !data ? (
         <EmptyState
           title="No active cycle"
           message="Activate a cycle and generate months before the dashboard can show operational statistics."
@@ -364,10 +356,13 @@ export function AdminDashboardPage({ setPage, auditor = false, onQueues, dashboa
         <>
           <DashboardHero view={view} setPage={setPage} />
           <div className="dashboard-insights">
-            <SavingsGrowth history={data.savingsHistory} />
+            <DashboardTrend history={data.savingsHistory} />
             <PriorityPanel cycleId={data.cycle?.id} monthId={data.cycleMonth?.id} priorities={view.priorities} setPage={setPage} />
           </div>
           <RecentActivity activity={data.recentActivity} setPage={setPage} />
+          {data.declarationStats?.current_month_missed > 0 && <Alert tone="warning" title="Assessed missed declarations">
+            {data.declarationStats.current_month_missed} assessed this month. Missing declarations count only active members without a declaration.
+          </Alert>}
           <QuickActions actions={auditor ? view.quickActions.filter(action => !["closing", "loans"].includes(action.page)) : view.quickActions} setPage={openAction} />
           {!auditor && <ProgressPanel setPage={openAction} />}
 

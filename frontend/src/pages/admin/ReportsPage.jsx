@@ -1,5 +1,5 @@
 import { money } from "../../utils/money.js";
-import { PeriodFields, usePeriod, PeriodSummary } from "../../contexts/FinancialPeriod.jsx";
+import { PeriodFields, usePeriod, PeriodSummary, periodCaption } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { Banknote, Download, FileBarChart, PiggyBank, Printer, RefreshCw, Scale } from "lucide-react";
 import { api } from "../../api/client.js";
@@ -729,6 +729,7 @@ export function ReportsPage({
           <Modal
             open={Boolean(selectedRow)}
             title="Report Details"
+            periodLabel={periodCaption(cycle, definition.supportsMonth ? month || data?.cycleMonth : null, definition.supportsMonth ? "Report context month" : "Full cycle")}
             size="lg"
             onClose={() => setSelectedRow(null)}
           >

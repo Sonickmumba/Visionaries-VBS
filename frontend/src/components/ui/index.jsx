@@ -387,7 +387,15 @@ function useDialogAccessibility(open, onClose) {
   return dialogRef;
 }
 
-export function Modal({ open, title, children, footer, onClose, size = "md" }) {
+export const PeriodCaption = React.createContext("");
+
+function WorkspaceCaption({ label }) {
+  const shared = React.useContext(PeriodCaption);
+  const value = label ?? shared;
+  return value ? <p className="workspace-caption">Workspace · {value}</p> : null;
+}
+
+export function Modal({ open, title, children, footer, onClose, periodLabel, size = "md" }) {
   const titleId = useId();
   const dialogRef = useDialogAccessibility(open, onClose);
   if (!open) return null;
@@ -398,7 +406,7 @@ export function Modal({ open, title, children, footer, onClose, size = "md" }) {
           <h2 id={titleId}>{title}</h2>
           <IconButton label="Close dialog" icon={X} onClick={onClose} />
         </header>
-        <div className="ui-modal-body p-4">{children}</div>
+        <div className="ui-modal-body p-4"><WorkspaceCaption label={periodLabel} />{children}</div>
         {footer ? <footer>{footer}</footer> : null}
       </section>
     </div>
@@ -441,11 +449,12 @@ export const Toast = Alert;
 // Keep the confirmation tied to the response, even if the form is reset or reloaded.
 export function TransactionFeedback({ message }) {
   if (!message) return null;
-  if (typeof message === "string") return <Alert tone="success" title={message} />;
+  if (typeof message === "string") return <Alert tone="success" title={message}><WorkspaceCaption /></Alert>;
   const { title, member, record, reviewId } = message;
   const reference = reviewId || record?.ledger_transaction_id || record?.id;
   return (
     <Alert tone={reviewId ? "info" : "success"} title={reviewId ? "Pending review" : title}>
+      <WorkspaceCaption />
       {reviewId && <p>{title}</p>}
       <dl className="financial-breakdown">
         {member && <div><dt>Member</dt><dd>{member}</dd></div>}

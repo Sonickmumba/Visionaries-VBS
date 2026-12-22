@@ -49,7 +49,10 @@ describe("member more screen", () => {
     expect(html).toContain("Declarations");
     expect(html).toContain("Statements");
     expect(html).toContain("Reports");
-    expect(html).toContain("Settings");
+    expect(html).toContain("Delivery preferences");
+    expect(html).toContain("My penalties");
+    expect(html).toContain("My shareout");
+    expect(html).toContain("Help");
     expect(html).toContain("Log out");
     expect(html).toContain("Sign out from this device");
     expect(html).toContain("lucide-chevron-right");

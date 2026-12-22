@@ -1,3 +1,4 @@
+import { AdminButton } from "../../contexts/WorkspaceRole.jsx";
 import { TransactionFeedback } from "../../components/ui/index.jsx";
 import { money } from "../../utils/money.js";
 import { PeriodSummary } from "../../contexts/FinancialPeriod.jsx";
@@ -535,8 +536,8 @@ export function LoanScreensPage({
       actions={(
         <>
           <Button type="button" icon={RefreshCw} onClick={loadRequests} loading={loading}>Refresh</Button>
-          <Button type="button" variant="secondary" icon={Banknote} onClick={openNewRequest}>Create Loan Request</Button>
-          <Button type="button" variant="secondary" icon={Send} onClick={openRepayment}>Record Repayment</Button>
+          <AdminButton type="button" variant="secondary" icon={Banknote} onClick={openNewRequest}>Create Loan Request</AdminButton>
+          <AdminButton type="button" variant="secondary" icon={Send} onClick={openRepayment}>Record Repayment</AdminButton>
         </>
       )}
     >
@@ -549,8 +550,8 @@ export function LoanScreensPage({
 
       <div className="admin-mobile-action-row loan-mobile-actions mobile-only flex gap-2" aria-label="Loan quick actions">
         <Button type="button" icon={RefreshCw} onClick={loadRequests} loading={loading}>Refresh</Button>
-        <Button type="button" variant="secondary" icon={Banknote} onClick={openNewRequest}>Create</Button>
-        <Button type="button" variant="secondary" icon={Send} onClick={openRepayment}>Repayment</Button>
+        <AdminButton type="button" variant="secondary" icon={Banknote} onClick={openNewRequest}>Create</AdminButton>
+        <AdminButton type="button" variant="secondary" icon={Send} onClick={openRepayment}>Repayment</AdminButton>
       </div>
 
       <div className="metrics loan-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -593,9 +594,9 @@ export function LoanScreensPage({
                 <Field label="Rejection reason" value={rejectionReason} onChange={setRejectionReason} error={errors.rejectionReason} placeholder="Required when rejecting" />
               </div>
               <div className="button-row flex flex-wrap items-center gap-2.5">
-                <Button type="button" icon={CheckCircle2} onClick={approveRequest} disabled={selected.status === "REJECTED" || selected.is_disbursed} loading={busy === "approve"}>Approve</Button>
-                <Button type="button" variant="danger" icon={XCircle} onClick={rejectRequest} disabled={selected.status !== "PENDING" || selected.is_disbursed} loading={busy === "reject"}>Reject</Button>
-                <Button type="button" icon={Banknote} onClick={disburseRequest} disabled={selected.status !== "APPROVED" || selected.is_disbursed} loading={busy === "disburse"}>Disburse Loan</Button>
+                <AdminButton type="button" icon={CheckCircle2} onClick={approveRequest} disabled={selected.status === "REJECTED" || selected.is_disbursed} loading={busy === "approve"}>Approve</AdminButton>
+                <AdminButton type="button" variant="danger" icon={XCircle} onClick={rejectRequest} disabled={selected.status !== "PENDING" || selected.is_disbursed} loading={busy === "reject"}>Reject</AdminButton>
+                <AdminButton type="button" icon={Banknote} onClick={disburseRequest} disabled={selected.status !== "APPROVED" || selected.is_disbursed} loading={busy === "disburse"}>Disburse Loan</AdminButton>
                 <Button type="button" variant="secondary" onClick={() => loadMemberLedger(selected.cycle_member_id)} loading={busy === `ledger-${selected.cycle_member_id}`}>View Member Ledger</Button>
                 <Button type="button" variant="secondary" onClick={() => setSelected(null)}>Close Detail</Button>
               </div>

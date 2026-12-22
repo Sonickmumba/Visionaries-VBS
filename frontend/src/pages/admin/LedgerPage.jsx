@@ -1,3 +1,4 @@
+import { AdminButton, WorkspaceRole } from "../../contexts/WorkspaceRole.jsx";
 import { TransactionFeedback } from "../../components/ui/index.jsx";
 import { money } from "../../utils/money.js";
 import React, { useEffect, useMemo, useState } from "react";
@@ -180,11 +181,12 @@ function LedgerDetail({
   reversing,
   errors,
 }) {
+  const role = React.useContext(WorkspaceRole);
   if (!selected) return null;
   const totalDebits = entries.reduce((sum, entry) => sum + Number(entry.debit || 0), 0);
   const totalCredits = entries.reduce((sum, entry) => sum + Number(entry.credit || 0), 0);
   const reversed = Boolean(reversal);
-  const canReverse = !selected.is_reversal && !reversed;
+  const canReverse = role === "ADMIN" && !selected.is_reversal && !reversed;
 
   return (
     <section className="ledger-detail grid gap-3.5">
@@ -245,9 +247,9 @@ function LedgerDetail({
       ) : null}
       {errors.transaction ? <Alert tone="warning" title="Reversal unavailable">{errors.transaction}</Alert> : null}
       <div className="button-row flex flex-wrap items-center gap-2.5">
-        <Button type="button" variant="danger" icon={RotateCcw} onClick={onReverse} loading={reversing} disabled={!canReverse}>
+        <AdminButton type="button" variant="danger" icon={RotateCcw} onClick={onReverse} loading={reversing} disabled={!canReverse}>
           {reversed ? "Already Reversed" : selected.is_reversal ? "Reversal Record" : "Reverse Transaction"}
-        </Button>
+        </AdminButton>
         <Button type="button" variant="secondary" onClick={onClose}>Close Detail</Button>
       </div>
     </section>

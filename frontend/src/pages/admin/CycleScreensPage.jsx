@@ -1,3 +1,4 @@
+import { AdminButton } from "../../contexts/WorkspaceRole.jsx";
 import { money } from "../../utils/money.js";
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -253,7 +254,7 @@ function RulesTab({ cycle, onEdit }) {
     <section className="panel cycle-tab-panel rounded-app border border-mist bg-cream p-4 shadow-soft">
       <div className="panel-head mb-3 flex items-center justify-between gap-3">
         <h2 className="text-lg font-extrabold text-charcoal">Configured Rules</h2>
-        <Button type="button" variant="secondary" size="sm" icon={Edit3} onClick={onEdit}>Edit Rules</Button>
+        <AdminButton type="button" variant="secondary" size="sm" icon={Edit3} onClick={onEdit}>Edit Rules</AdminButton>
       </div>
       <div className="detail-grid cycle-detail-grid grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         <DetailValue label="Savings Cap" value={money(cycle.savings_cap)} />
@@ -296,7 +297,7 @@ function MembersTab({ members, onEnroll }) {
     <section className="panel cycle-tab-panel rounded-app border border-mist bg-cream p-4 shadow-soft">
       <div className="panel-head mb-3 flex items-center justify-between gap-3">
         <h2 className="text-lg font-extrabold text-charcoal">Enrolled Members</h2>
-        <Button type="button" variant="secondary" size="sm" icon={UserPlus} onClick={onEnroll}>Enroll Members</Button>
+        <AdminButton type="button" variant="secondary" size="sm" icon={UserPlus} onClick={onEnroll}>Enroll Members</AdminButton>
       </div>
       <DataTable
         columns={["Member", "Code", "Status", "Joined"]}
@@ -561,9 +562,9 @@ export function CycleScreensPage({
       className="cycles-page"
       actions={(
         <>
-          <Button type="button" icon={Plus} onClick={openCreate}>Create Cycle</Button>
+          <AdminButton type="button" icon={Plus} onClick={openCreate}>Create Cycle</AdminButton>
           <Button type="button" variant="secondary" icon={RefreshCw} onClick={loadCycles} loading={loading}>Refresh</Button>
-          <Button type="button" variant="secondary" icon={CalendarDays} onClick={handleGenerateMonths} disabled={!selectedCycle} loading={busy === "months"}>Generate Months</Button>
+          <AdminButton type="button" variant="secondary" icon={CalendarDays} onClick={handleGenerateMonths} disabled={!selectedCycle} loading={busy === "months"}>Generate Months</AdminButton>
         </>
       )}
     >
@@ -579,9 +580,9 @@ export function CycleScreensPage({
           <h2 className="text-lg font-extrabold text-charcoal">Cycle List</h2>
         </div>
         <div className="cycle-list-mobile-actions mobile-only grid gap-2" aria-label="Cycle list quick actions">
-          <Button type="button" icon={Plus} onClick={openCreate}>Create</Button>
+          <AdminButton type="button" icon={Plus} onClick={openCreate}>Create</AdminButton>
           <Button type="button" variant="secondary" icon={RefreshCw} onClick={loadCycles} loading={loading}>Refresh</Button>
-          <Button type="button" variant="secondary" icon={CalendarDays} onClick={handleGenerateMonths} disabled={!selectedCycle} loading={busy === "months"}>Months</Button>
+          <AdminButton type="button" variant="secondary" icon={CalendarDays} onClick={handleGenerateMonths} disabled={!selectedCycle} loading={busy === "months"}>Months</AdminButton>
         </div>
         {loading ? <Skeleton lines={5} /> : (
           <DataTable
@@ -612,12 +613,12 @@ export function CycleScreensPage({
           </div>
 
           <div className="button-row cycle-actions flex flex-wrap items-center gap-2.5 rounded-app border border-mist bg-cream p-3 shadow-soft">
-            <Button type="button" icon={CheckCircle2} onClick={activateCycle} disabled={selectedCycle.status === "ACTIVE"} loading={busy === "activate"}>Activate Cycle</Button>
-            <Button type="button" className="cycle-detail-generate-action" variant="secondary" icon={CalendarDays} onClick={handleGenerateMonths} loading={busy === "months"}>Generate Months</Button>
-            <Button type="button" variant="secondary" icon={UserPlus} onClick={openEnrollMembers} loading={busy === "load-members"}>Enroll Members</Button>
-            <Button type="button" variant="secondary" icon={Edit3} onClick={openEdit}>Edit Rules</Button>
-            <Button type="button" variant="secondary" icon={Lock} onClick={() => setCycleStatus("CLOSED")} disabled={selectedCycle.status === "CLOSED"} loading={busy === "CLOSED"}>Close Cycle</Button>
-            <Button type="button" variant="secondary" icon={Archive} onClick={() => setCycleStatus("ARCHIVED")} disabled={selectedCycle.status === "ARCHIVED"} loading={busy === "ARCHIVED"}>Archive</Button>
+            <AdminButton type="button" icon={CheckCircle2} onClick={activateCycle} disabled={selectedCycle.status === "ACTIVE"} loading={busy === "activate"}>Activate Cycle</AdminButton>
+            <AdminButton type="button" className="cycle-detail-generate-action" variant="secondary" icon={CalendarDays} onClick={handleGenerateMonths} loading={busy === "months"}>Generate Months</AdminButton>
+            <AdminButton type="button" variant="secondary" icon={UserPlus} onClick={openEnrollMembers} loading={busy === "load-members"}>Enroll Members</AdminButton>
+            <AdminButton type="button" variant="secondary" icon={Edit3} onClick={openEdit}>Edit Rules</AdminButton>
+            <AdminButton type="button" variant="secondary" icon={Lock} onClick={() => setCycleStatus("CLOSED")} disabled={selectedCycle.status === "CLOSED"} loading={busy === "CLOSED"}>Close Cycle</AdminButton>
+            <AdminButton type="button" variant="secondary" icon={Archive} onClick={() => setCycleStatus("ARCHIVED")} disabled={selectedCycle.status === "ARCHIVED"} loading={busy === "ARCHIVED"}>Archive</AdminButton>
           </div>
 
           <Tabs
@@ -643,7 +644,7 @@ export function CycleScreensPage({
         <EmptyState
           title="Select a cycle"
           message="Choose a cycle from the list to view rules, generated months, enrolled members, penalties, and audit history."
-          action={<Button type="button" onClick={openCreate}>Create Cycle</Button>}
+          action={<AdminButton type="button" onClick={openCreate}>Create Cycle</AdminButton>}
         />
       )}
 

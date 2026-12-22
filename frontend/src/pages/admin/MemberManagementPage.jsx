@@ -1,3 +1,4 @@
+import { AdminButton, AdminOnly } from "../../contexts/WorkspaceRole.jsx";
 import { money } from "../../utils/money.js";
 import { MemberInvitation, MembershipApplications } from "./MembershipAccess.jsx";
 import React, { useEffect, useMemo, useState } from "react";
@@ -67,7 +68,7 @@ function isEnrolledInActiveCycle(member) {
 function EnrollmentButton({ member, onEnroll }) {
   const enrolled = isEnrolledInActiveCycle(member);
   return (
-    <Button
+    <AdminButton
       type="button"
       variant="secondary"
       size="sm"
@@ -77,7 +78,7 @@ function EnrollmentButton({ member, onEnroll }) {
       title={enrolled ? `Enrolled${member?.active_cycle_name ? ` in ${member.active_cycle_name}` : ""}` : "Enroll in active cycle"}
     >
       {enrolled ? "Enrolled" : "Enroll"}
-    </Button>
+    </AdminButton>
   );
 }
 
@@ -205,10 +206,10 @@ function MemberDetail({ memberApi, detail, tab, setTab, onBack, onEdit, onToggle
       actions={(
         <>
           <Button type="button" variant="secondary" onClick={onBack}>Back</Button>
-          <Button type="button" variant="secondary" icon={Edit3} onClick={() => onEdit(member)}>Edit Member</Button>
-          <Button type="button" variant={member?.is_active ? "danger" : "secondary"} onClick={() => onToggle(member)}>
+          <AdminButton type="button" variant="secondary" icon={Edit3} onClick={() => onEdit(member)}>Edit Member</AdminButton>
+          <AdminButton type="button" variant={member?.is_active ? "danger" : "secondary"} onClick={() => onToggle(member)}>
             {member?.is_active ? "Deactivate" : "Activate"}
-          </Button>
+          </AdminButton>
         </>
       )}
     >
@@ -224,13 +225,13 @@ function MemberDetail({ memberApi, detail, tab, setTab, onBack, onEdit, onToggle
 
       <div className="member-detail-mobile-actions mobile-only grid gap-2" aria-label="Member detail quick actions">
         <Button type="button" variant="secondary" onClick={onBack}>Back</Button>
-        <Button type="button" variant="secondary" icon={Edit3} onClick={() => onEdit(member)}>Edit</Button>
-        <Button type="button" variant={member?.is_active ? "danger" : "secondary"} onClick={() => onToggle(member)}>
+        <AdminButton type="button" variant="secondary" icon={Edit3} onClick={() => onEdit(member)}>Edit</AdminButton>
+        <AdminButton type="button" variant={member?.is_active ? "danger" : "secondary"} onClick={() => onToggle(member)}>
           {member?.is_active ? "Deactivate" : "Activate"}
-        </Button>
+        </AdminButton>
       </div>
 
-      <MemberInvitation member={member} api={memberApi} />
+      <AdminOnly><MemberInvitation member={member} api={memberApi} /></AdminOnly>
       <section className="member-profile mb-5 grid gap-3 rounded-app border border-mist bg-cream p-4 shadow-soft md:grid-cols-2 xl:grid-cols-4">
         <div className="grid min-w-0 grid-cols-[auto_1fr] items-center gap-x-2.5">
           <BadgeCheck size={18} aria-hidden="true" />
@@ -362,9 +363,9 @@ function MemberCards({ members, busy, onView, onEdit, onEnroll, onToggle }) {
           </div>
           <div className="member-card-actions grid grid-cols-2 gap-2">
             <Button type="button" variant="secondary" size="sm" onClick={() => onView(member.id)}>Details</Button>
-            <Button type="button" variant="secondary" size="sm" onClick={() => onEdit(member)}>Edit</Button>
+            <AdminButton type="button" variant="secondary" size="sm" onClick={() => onEdit(member)}>Edit</AdminButton>
             <EnrollmentButton member={member} onEnroll={onEnroll} />
-            <Button
+            <AdminButton
               type="button"
               variant={member.is_active ? "danger" : "secondary"}
               size="sm"
@@ -372,7 +373,7 @@ function MemberCards({ members, busy, onView, onEdit, onEnroll, onToggle }) {
               loading={busy === `toggle-${member.id}`}
             >
               {member.is_active ? "Deactivate" : "Activate"}
-            </Button>
+            </AdminButton>
           </div>
         </article>
       ))}
@@ -589,8 +590,8 @@ export function MemberManagementPage({
       className="members-page"
       actions={(
         <>
-          <Button type="button" icon={Plus} onClick={openCreate}>Create Member</Button>
-          <Button type="button" variant="secondary" icon={UserPlus} onClick={() => openEnroll()}>Enroll Member</Button>
+          <AdminButton type="button" icon={Plus} onClick={openCreate}>Create Member</AdminButton>
+          <AdminButton type="button" variant="secondary" icon={UserPlus} onClick={() => openEnroll()}>Enroll Member</AdminButton>
           <Button type="button" variant="secondary" icon={RefreshCw} onClick={() => loadMembers(pagination.page)} loading={loading}>Refresh</Button>
         </>
       )}
@@ -626,11 +627,11 @@ export function MemberManagementPage({
       <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
         <div className="panel-head mb-3 flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-lg font-extrabold text-charcoal">Member List</h2>
-          <MembershipApplications api={memberApi} refresh={() => loadMembers(1)} />
+          <AdminOnly><MembershipApplications api={memberApi} refresh={() => loadMembers(1)} /></AdminOnly>
         </div>
         <div className="member-list-mobile-actions mobile-only grid gap-2" aria-label="Member list quick actions">
-          <Button type="button" icon={Plus} onClick={openCreate}>Create</Button>
-          <Button type="button" variant="secondary" icon={UserPlus} onClick={() => openEnroll()}>Enroll</Button>
+          <AdminButton type="button" icon={Plus} onClick={openCreate}>Create</AdminButton>
+          <AdminButton type="button" variant="secondary" icon={UserPlus} onClick={() => openEnroll()}>Enroll</AdminButton>
           <Button type="button" variant="secondary" icon={RefreshCw} onClick={() => loadMembers(pagination.page)} loading={loading}>Refresh</Button>
         </div>
         {loading ? <Skeleton lines={6} /> : members.length ? (
@@ -650,9 +651,9 @@ export function MemberManagementPage({
                   <Badge text={member.is_active ? "ACTIVE" : "INACTIVE"} tone={member.is_active ? "green" : "red"} />,
                   <div className="button-row compact flex flex-nowrap items-center gap-1.5">
                     <Button type="button" variant="secondary" size="sm" onClick={() => loadDetail(member.id)}>View Details</Button>
-                    <Button type="button" variant="secondary" size="sm" onClick={() => openEdit(member)}>Edit</Button>
+                    <AdminButton type="button" variant="secondary" size="sm" onClick={() => openEdit(member)}>Edit</AdminButton>
                     <EnrollmentButton member={member} onEnroll={openEnroll} />
-                    <Button
+                    <AdminButton
                       type="button"
                       variant={member.is_active ? "danger" : "secondary"}
                       size="sm"
@@ -660,7 +661,7 @@ export function MemberManagementPage({
                       loading={busy === `toggle-${member.id}`}
                     >
                       {member.is_active ? "Deactivate" : "Activate"}
-                    </Button>
+                    </AdminButton>
                   </div>,
                 ])}
               />
@@ -676,7 +677,7 @@ export function MemberManagementPage({
           <EmptyState
             title="No members found"
             message="Create members, then enroll them into a cycle so their savings, borrowing, declarations, and penalties can be tracked."
-            action={<Button type="button" onClick={openCreate}>Create Member</Button>}
+            action={<AdminButton type="button" onClick={openCreate}>Create Member</AdminButton>}
           />
         )}
       </section>

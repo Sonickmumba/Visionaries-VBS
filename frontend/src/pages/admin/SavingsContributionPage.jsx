@@ -1,5 +1,6 @@
 import { TransactionFeedback } from "../../components/ui/index.jsx";
 import { money } from "../../utils/money.js";
+import { WorkspaceRole } from "../../contexts/WorkspaceRole.jsx";
 import { PeriodSummary } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { ClipboardList, PiggyBank, Receipt, RefreshCw, Scale, Users } from "lucide-react";
@@ -214,7 +215,8 @@ export function SavingsContributionPage({
   const [selectedMemberId, setSelectedMemberId] = useState(initialContext?.members?.[0]?.cycle_member_id || "");
   const [savingsAmount, setSavingsAmount] = useState("");
   const [notes, setNotes] = useState("");
-  const [activeTab, setActiveTab] = useState(initialDetail ? "ledger" : "posting");
+  const canPost = React.useContext(WorkspaceRole) === "ADMIN";
+  const [activeTab, setActiveTab] = useState(initialDetail ? "ledger" : canPost ? "posting" : "members");
   const [detail, setDetail] = useState(initialDetail);
   const [errors, setErrors] = useState({});
   const [message, setMessage] = useState("");
@@ -348,13 +350,13 @@ export function SavingsContributionPage({
             onChange={setActiveTab}
             label="Savings tabs"
             tabs={[
-              { id: "posting", label: "Posting" },
+              ...(canPost ? [{ id: "posting", label: "Posting" }] : []),
               { id: "members", label: "Member Status" },
               { id: "ledger", label: "Ledger" },
             ]}
           />
 
-          {activeTab === "posting" ? (
+          {canPost && activeTab === "posting" ? (
             <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
               <div className="panel-head mb-3 flex items-center justify-between gap-3">
                 <h2 className="text-lg font-extrabold text-charcoal">Post Savings and Contributions</h2>

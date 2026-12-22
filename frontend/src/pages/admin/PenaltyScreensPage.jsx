@@ -1,3 +1,4 @@
+import { AdminButton } from "../../contexts/WorkspaceRole.jsx";
 import { TransactionFeedback } from "../../components/ui/index.jsx";
 import { money } from "../../utils/money.js";
 import { PeriodSummary } from "../../contexts/FinancialPeriod.jsx";
@@ -270,10 +271,10 @@ function PenaltyDetail({
         <Field label="Reverse reason" value={reverseReason} onChange={setReverseReason} error={errors.reverseReason} />
       </div>
       <div className="button-row flex flex-wrap items-center gap-2.5">
-        <Button type="button" onClick={onPay} disabled={!canAct(selected)} loading={busy === "pay"}>Mark Paid</Button>
-        <Button type="button" variant="danger" onClick={onConvert} disabled={!canAct(selected) || outstanding(selected) <= 0} loading={busy === "convert"}>Convert to Loan</Button>
-        <Button type="button" variant="secondary" onClick={onWaive} disabled={!canAct(selected)} loading={busy === "waive"}>Waive</Button>
-        <Button type="button" variant="secondary" icon={RotateCcw} onClick={onReverse} disabled={selected.status !== "ASSESSED" || Number(selected.amount_paid || 0) > 0} loading={busy === "reverse"}>Reverse</Button>
+        <AdminButton type="button" onClick={onPay} disabled={!canAct(selected)} loading={busy === "pay"}>Mark Paid</AdminButton>
+        <AdminButton type="button" variant="danger" onClick={onConvert} disabled={!canAct(selected) || outstanding(selected) <= 0} loading={busy === "convert"}>Convert to Loan</AdminButton>
+        <AdminButton type="button" variant="secondary" onClick={onWaive} disabled={!canAct(selected)} loading={busy === "waive"}>Waive</AdminButton>
+        <AdminButton type="button" variant="secondary" icon={RotateCcw} onClick={onReverse} disabled={selected.status !== "ASSESSED" || Number(selected.amount_paid || 0) > 0} loading={busy === "reverse"}>Reverse</AdminButton>
         <Button type="button" variant="secondary" onClick={onClose}>Close Detail</Button>
       </div>
     </section>
@@ -466,7 +467,7 @@ export function PenaltyScreensPage({
       actions={(
         <>
           <Button type="button" icon={RefreshCw} onClick={() => loadPenalties(pagination.page)} loading={loading}>Refresh</Button>
-          <Button type="button" variant="secondary" icon={AlertTriangle} onClick={openAssessment}>Assess Penalty</Button>
+          <AdminButton type="button" variant="secondary" icon={AlertTriangle} onClick={openAssessment}>Assess Penalty</AdminButton>
         </>
       )}
     >
@@ -479,7 +480,7 @@ export function PenaltyScreensPage({
 
       <div className="admin-mobile-action-row penalty-mobile-actions-row mobile-only flex gap-2" aria-label="Penalty quick actions">
         <Button type="button" icon={RefreshCw} onClick={() => loadPenalties(pagination.page)} loading={loading}>Refresh</Button>
-        <Button type="button" variant="secondary" icon={AlertTriangle} onClick={openAssessment}>Assess</Button>
+        <AdminButton type="button" variant="secondary" icon={AlertTriangle} onClick={openAssessment}>Assess</AdminButton>
       </div>
 
       <div className="metrics penalty-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">

@@ -1,6 +1,7 @@
 import { money } from "../../utils/money.js";
 import React, { useEffect, useMemo, useState } from "react";
-import { Banknote, Bell, ChevronRight, ClipboardList, FileBarChart, FileText, LogOut, Menu, PiggyBank, Settings, ShieldCheck, Sparkles, Upload } from "lucide-react";
+import { Banknote, Bell, ChevronRight, ClipboardList, FileBarChart, FileText, LogOut, Menu, PiggyBank, ShieldCheck, Sparkles, AlertTriangle, HandCoins } from "lucide-react";
+import { DeliveryPreferences } from "../DeliveryPreferences.jsx";
 import { api } from "../../api/client.js";
 import {
   Alert,
@@ -59,23 +60,24 @@ export function MemberMorePage({ setPage, onLogout, memberApi = api, initialData
     { title: "Notifications", subtitle: "Group activity and approvals", icon: Bell, page: "my-notifications" },
     { title: "Declarations", subtitle: "Submit savings, repayments, and loan requests", icon: ClipboardList, page: "my-declaration" },
     { title: "Statements", subtitle: "View your full member statement", icon: FileText, page: "my-statement" },
-    // { title: "Payment Proofs", subtitle: "Open declarations to manage proof uploads", icon: Upload, page: "my-declaration" },
+    { title: "My penalties", subtitle: "View charges and payments", icon: AlertTriangle, page: "my-penalties" },
     { title: "Reports", subtitle: "Transparent group reports", icon: FileBarChart, page: "my-reports" },
-    { title: "Settings", subtitle: "Account settings coming soon", icon: Settings, page: null },
+    { title: "My shareout", subtitle: "View end-of-cycle details", icon: HandCoins, page: "my-shareout" },
     { title: "Logout", subtitle: "Sign out from this device", icon: LogOut, page: "logout" },
   ];
 
   return (
     <Page className="member-more-page grid gap-0" title="More">
       {error ? <Alert tone="danger" title="Profile failed">{error}</Alert> : null}
-      {loading ? <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft"><Skeleton lines={8} /></section> : !data?.activeMembership ? (
-        <EmptyState title="No active cycle membership" message="Ask an administrator to enroll you into a cycle before your profile can show cycle position." />
-      ) : (
-        <div className="member-more-mobile">
-          <MobileScreenShell>
+      <div className="member-more-mobile">
+        <MobileScreenShell>
+          {loading ? <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft"><Skeleton lines={8} /></section> : !data?.activeMembership ? (
+            <EmptyState title="No active cycle membership" message="Ask an administrator to enroll you into a cycle before your profile can show cycle position." />
+          ) : (
+          <>
             <section className="member-more-hero" aria-label="Member profile summary">
               <div className="member-more-topbar">
-                <button type="button" onClick={() => setPage?.("member-more")} aria-label="Open menu"><Menu size={18} aria-hidden="true" /></button>
+                <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("open-mobile-nav"))} aria-label="Open menu"><Menu size={18} aria-hidden="true" /></button>
                 <button type="button" onClick={() => setPage?.("my-notifications")} aria-label="Notifications"><Bell size={18} aria-hidden="true" /></button>
               </div>
               <div className="member-more-avatar" aria-hidden="true">{initials(name)}</div>
@@ -110,6 +112,8 @@ export function MemberMorePage({ setPage, onLogout, memberApi = api, initialData
               </div>
             </section>
 
+          </>
+          )}
             <section className="member-more-menu" aria-label="Member menu">
               {menu.map((item) => (
                 <button
@@ -129,9 +133,15 @@ export function MemberMorePage({ setPage, onLogout, memberApi = api, initialData
                 </button>
               ))}
             </section>
-          </MobileScreenShell>
-        </div>
-      )}
+            <section className="member-support" aria-label="Account preferences and help">
+              <DeliveryPreferences api={memberApi} />
+              <details>
+                <summary>Help</summary>
+                <p>Use Declare to review your monthly payment. Open Reports to compare group activity with your statement. For a discrepancy, contact your administrator with the cycle, month and transaction reference.</p>
+              </details>
+            </section>
+        </MobileScreenShell>
+      </div>
     </Page>
   );
 }

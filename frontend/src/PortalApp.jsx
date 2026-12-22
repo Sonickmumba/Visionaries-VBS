@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useMemo } from "react";
 import { EmptyState, Skeleton } from "./components/ui/index.jsx";
-import { AppLayout, routeLabel, memberNav, adminNav } from "./layouts/AppLayouts.jsx";
+import { AppLayout, routeLabel, navigationFor } from "./layouts/AppLayouts.jsx";
 
 function lazyNamed(loader, exportName) {
   return lazy(() => loader().then((module) => ({ default: module[exportName] })));
@@ -49,10 +49,10 @@ function UnknownPage({ title }) {
   );
 }
 
-function screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout, user) {
+function screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout, user, setQueues) {
   switch (page) {
     case "dashboard":
-      return <AdminDashboardPage setPage={setPage} />;
+      return <AdminDashboardPage setPage={setPage} auditor={user.role === "AUDITOR"} onQueues={setQueues} />;
     case "cycles":
       return <CycleScreensPage />;
     case "members":
@@ -76,7 +76,7 @@ function screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout, us
     case "reports":
       return <ReportsPage requestedReport={navigationIntent?.report} />;
     case "shareout":
-      return <ShareoutPage />;
+      return <ShareoutPage auditor={user.role === "AUDITOR"} readOnly={user.role === "AUDITOR"} />;
     case "audit":
       return <AuditTrailPage />;
     case "settings":
@@ -108,10 +108,12 @@ function screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout, us
   }
 }
 
-export function PortalApp({ user, page, setPage, navigationIntent = null, onLogout }) {
+export function PortalApp({ user, page: requested, setPage, navigationIntent = null, onLogout }) {
+  const routes = navigationFor(user.role);
+  const page = routes.some(([id]) => id === requested) ? requested : routes[0][0];
+  const [queues, setQueues] = React.useState(null);
   const pageTitle = useMemo(() => routeLabel(page), [page]);
 
-  const routes = user.role === "MEMBER" ? memberNav : adminNav;
   const session = React.useRef(null);
   React.useEffect(() => {
     session.current = crypto.randomUUID?.() ?? String(Date.now());
@@ -132,9 +134,9 @@ export function PortalApp({ user, page, setPage, navigationIntent = null, onLogo
   }
 
   return (
-    <AppLayout initialPeriod={page === "declarations" ? navigationIntent : null} user={user} page={page} setPage={navigate} onLogout={onLogout}>
+    <AppLayout queues={page === "dashboard" ? queues : null} initialPeriod={["declarations", "closing"].includes(page) ? navigationIntent : null} user={user} page={page} setPage={navigate} onLogout={onLogout}>
       <Suspense fallback={<PageLoadingFallback />}>
-        {screenForRoute(page, navigate, pageTitle, navigationIntent, onLogout, user)}
+        {screenForRoute(page, navigate, pageTitle, navigationIntent, onLogout, user, setQueues)}
       </Suspense>
     </AppLayout>
   );

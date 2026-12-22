@@ -150,3 +150,102 @@ it("restores only same-session member destinations via browser navigation", asyn
   }
   expect(setPage.mock.calls).toEqual([["member-more"]]);
 });
+
+it("keeps navigation preferences separate and opens the matching approval queue", async () => {
+  const go = vi.fn();
+  const intent = { cycleId:"a", monthId:"aug", tab:"review" };
+  const layout = id => <AppLayout user={{id,role:"ADMIN"}} page="dashboard" setPage={go}
+    queues={{ declarations: { count:4, intent } }} />;
+  await render(layout("first"));
+  const management = () => document.querySelector('section[aria-label="Management"] button');
+  expect(document.querySelectorAll(".sidebar-nav-group")).toHaveLength(6);
+  expect(document.querySelectorAll(".sidebar-nav-group button:not(.sidebar-toggle)")).toHaveLength(16);
+  await act(async () => management().click());
+  expect(management().getAttribute("aria-expanded")).toBe("false");
+  await render(layout("second"));
+  expect(management().getAttribute("aria-expanded")).toBe("true");
+  await act(async () => document.querySelector('[aria-label="4 pending"]').closest("button").click());
+  expect(go).toHaveBeenCalledWith("declarations", intent);
+  await render(layout("first"));
+  expect(management().getAttribute("aria-expanded")).toBe("false");
+  localStorage.removeItem("vb-sidebar-ADMIN-first");
+  expect(api).not.toHaveBeenCalled();
+});
+
+it("shows historical scope and allows cancellation before discarding entries", async () => {
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  vi.stubGlobal("confirm", confirm);
+  await render(<AppLayout user={{role:"ADMIN"}} page="expenses"><Picker /><textarea /></AppLayout>);
+  const input = document.querySelector("textarea");
+  input.value = "draft";
+  input.dispatchEvent(new Event("input", { bubbles:true }));
+  const july = document.querySelector("main button");
+  await act(async () => july.click());
+  expect(document.querySelector("output").textContent).toBe("a/aug");
+  expect(input.value).toBe("draft");
+  await act(async () => july.click());
+  expect(document.querySelector(".period-notice.historical").textContent).toContain("Month 1");
+  expect(document.querySelector("textarea").value).toBe("");
+});
+
+it("marks More as the parent of secondary member destinations", async () => {
+  for (const page of ["my-statement","my-penalties","my-reports","my-shareout","my-notifications"]) {
+    await render(<AppLayout user={{role:"MEMBER"}} page={page} />);
+    expect(document.querySelector('.mobile-bottom-nav [aria-current="page"]').textContent).toBe("More");
+  }
+  expect(api).not.toHaveBeenCalled();
+});
+
+it("keeps auditor navigation and shared controls read-only", async () => {
+  const { AdminButton } = await import("../contexts/WorkspaceRole.jsx");
+  await render(<AppLayout user={{role:"AUDITOR"}} page="dashboard"><AdminButton>Post</AdminButton></AppLayout>);
+  const nav = document.querySelector(".sidebar");
+  expect(nav.textContent).toContain("Audit Trail");
+  expect(nav.textContent).not.toMatch(/Settings|Monthly Closing/);
+  expect(document.querySelector("main").textContent).not.toContain("Post");
+});
+
+it("never substitutes another cycle or month for a missing dashboard target", async () => {
+  for (const [cycleId, monthId, label] of [["gone","aug","cycle"],["a","gone","month"]]) {
+    await render(<PeriodWorkspace key={cycleId} initialPeriod={{cycleId,monthId}} page="declarations"><Picker /></PeriodWorkspace>);
+    expect(document.body.textContent).toContain("Selected " + label + " unavailable");
+    expect(document.querySelector("output")).toBeNull();
+  }
+});
+
+it("keeps September selected after a delayed August closing preview", async () => {
+  const sept = { id:"sep", month_number:3, cycle_id:"a", status:"OPEN" };
+  api.mockResolvedValueOnce({ data:cycles }).mockResolvedValueOnce({ data:[...months, sept] });
+  let finish;
+  const preview = cycleMonth => ({data:{cycle:cycles[0],cycleMonth,members:[],totals:{}}});
+  const read = vi.fn(path => path.includes("aug") ? new Promise(resolve => {finish = resolve;}) : Promise.resolve(preview(sept)));
+  await render(<AppLayout user={{role:"ADMIN"}} page="closing"><MonthlyClosingPage closingApi={read} /></AppLayout>);
+  await act(async () => {
+    const field = document.getElementById("workspace-month");
+    field.value = "sep";
+    field.dispatchEvent(new Event("change", {bubbles:true}));
+  });
+  await act(async () => finish(preview(months[1])));
+  expect(document.querySelector(".period-summary").textContent).toContain("Month 3");
+  expect(document.getElementById("workspace-month").value).toBe("sep");
+  expect(read.mock.calls.map(([path]) => path.split("cycleMonthId=")[1])).toEqual(["aug","sep"]);
+});
+
+it("does not start a preview when no cycles exist", async () => {
+  api.mockResolvedValueOnce({data:[]});
+  await render(<PeriodWorkspace page="closing"><Picker /></PeriodWorkspace>);
+  expect(document.body.textContent).toContain("No banking cycle");
+  expect(api).toHaveBeenCalledTimes(1);
+});
+
+it("labels the review and confirmation with the same selected period", async () => {
+  const { Modal, TransactionFeedback } = await import("../components/ui/index.jsx");
+  await render(<PeriodWorkspace page="expenses" initialPeriod={{cycleId:"a",monthId:"aug"}}>
+    <Modal open title="Review" onClose={() => {}}>Demo expense</Modal>
+    <TransactionFeedback message={{ title:"Demo", record:{id:"test"} }} />
+  </PeriodWorkspace>);
+  const labels = [...document.querySelectorAll(".workspace-caption")].map(x => x.textContent);
+  expect(labels).toHaveLength(2);
+  expect(labels[0]).toContain("Current · Month 2");
+  expect(labels[1]).toBe(labels[0]);
+});

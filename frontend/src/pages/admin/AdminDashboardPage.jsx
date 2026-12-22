@@ -293,7 +293,7 @@ function QuickActions({ actions, setPage }) {
   );
 }
 
-export function AdminDashboardPage({ setPage, dashboardApi = api, initialData = undefined }) {
+export function AdminDashboardPage({ setPage, auditor = false, onQueues, dashboardApi = api, initialData = undefined }) {
   const [data, setData] = useState(initialData);
   const [loading, setLoading] = useState(initialData === undefined);
   const [error, setError] = useState("");
@@ -317,6 +317,27 @@ export function AdminDashboardPage({ setPage, dashboardApi = api, initialData = 
   }, []);
 
   const view = useMemo(() => dashboardViewModel(data), [data]);
+  const queues = useMemo(() => {
+    if (!data?.cycle || loading || error) return null;
+    const cycleId = data.cycle.id;
+    const monthId = data.cycleMonth?.id;
+    return {
+      declarations: monthId && { count: data.declarationStats?.current_month_review, intent: { tab: "review", cycleId, monthId } },
+      loans: { count: data.pendingLoans, intent: { pendingCycleId: cycleId } },
+    };
+  }, [data, loading, error]);
+
+  function openAction(page) {
+    const period = { cycleId: data?.cycle?.id, monthId: data?.cycleMonth?.id };
+    setPage?.(page, queues?.[page]?.intent ?? (page === "closing" ? period : null));
+  }
+
+  // Only expose counts while this exact dashboard snapshot is visible.
+  useEffect(() => {
+    if (!onQueues || !queues) return;
+    onQueues(queues);
+    return () => onQueues(null);
+  }, [queues, onQueues]);
 
   return (
     <Page
@@ -324,9 +345,9 @@ export function AdminDashboardPage({ setPage, dashboardApi = api, initialData = 
       className="admin-dashboard-page"
       actions={(
         <>
-          <Button type="button" onClick={() => setPage?.("declarations")}>Review Declarations</Button>
-          <Button type="button" variant="secondary" onClick={() => setPage?.("loans")}>Approve Loans</Button>
-          <Button type="button" variant="secondary" onClick={() => setPage?.("closing")}>Run Monthly Closing</Button>
+          <Button type="button" onClick={() => openAction("declarations")}>Review Declarations</Button>
+          <Button type="button" variant="secondary" onClick={() => openAction("loans")}>{auditor ? "View loans" : "Approve Loans"}</Button>
+          {!auditor && <Button type="button" variant="secondary" onClick={() => openAction("closing")}>Run Monthly Closing</Button>}
           <Button type="button" variant="secondary" icon={FileBarChart} onClick={() => setPage?.("reports")}>View Reports</Button>
         </>
       )}
@@ -347,8 +368,8 @@ export function AdminDashboardPage({ setPage, dashboardApi = api, initialData = 
             <PriorityPanel cycleId={data.cycle?.id} monthId={data.cycleMonth?.id} priorities={view.priorities} setPage={setPage} />
           </div>
           <RecentActivity activity={data.recentActivity} setPage={setPage} />
-          <QuickActions actions={view.quickActions} setPage={setPage} />
-          <ProgressPanel setPage={setPage} />
+          <QuickActions actions={auditor ? view.quickActions.filter(action => !["closing", "loans"].includes(action.page)) : view.quickActions} setPage={openAction} />
+          {!auditor && <ProgressPanel setPage={openAction} />}
 
           <div className="metrics dashboard-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4" aria-label="Key cycle metrics">
             {view.cards.filter((card) => ["Savings Collected", "Declarations Approved", "Unpaid Penalties"].includes(card.title)).map((card) => (

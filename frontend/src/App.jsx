@@ -254,7 +254,7 @@ export function App() {
   return (
     <Suspense fallback={<LoadingFallback />}>
       <NotificationUnreadProvider user={user} page={page}>
-        <PortalApp user={user} page={page} setPage={navigate} navigationIntent={navigationIntent} onLogout={logout} />
+        <PortalApp key={JSON.stringify([user.id, user.role, user.email])} user={user} page={page} setPage={navigate} navigationIntent={navigationIntent} onLogout={logout} />
       </NotificationUnreadProvider>
     </Suspense>
   );

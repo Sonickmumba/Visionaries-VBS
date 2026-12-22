@@ -1,3 +1,4 @@
+import { AdminButton } from "../../contexts/WorkspaceRole.jsx";
 import { money } from "../../utils/money.js";
 import { PeriodFields, usePeriod } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
@@ -352,7 +353,7 @@ export function CommonInterestPage({
       actions={(
         <>
           <Button type="button" icon={RefreshCw} onClick={() => loadPreview()} loading={loading}>Calculate Preview</Button>
-          <Button type="button" variant="danger" icon={Calculator} onClick={postAllocation} loading={busy === "post"} disabled={Boolean(preview?.existingRun)}>Post Allocation</Button>
+          <AdminButton type="button" variant="danger" icon={Calculator} onClick={postAllocation} loading={busy === "post"} disabled={Boolean(preview?.existingRun)}>Post Allocation</AdminButton>
         </>
       )}
     >
@@ -364,7 +365,7 @@ export function CommonInterestPage({
 
       <div className="admin-mobile-action-row common-interest-mobile-actions-row mobile-only flex gap-2" aria-label="Common interest quick actions">
         <Button type="button" icon={RefreshCw} onClick={() => loadPreview()} loading={loading}>Preview</Button>
-        <Button type="button" variant="danger" icon={Calculator} onClick={postAllocation} loading={busy === "post"} disabled={Boolean(preview?.existingRun)}>Post</Button>
+        <AdminButton type="button" variant="danger" icon={Calculator} onClick={postAllocation} loading={busy === "post"} disabled={Boolean(preview?.existingRun)}>Post</AdminButton>
       </div>
 
       <section className="panel common-interest-filters mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">

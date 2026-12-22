@@ -23,6 +23,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { WorkspaceRole } from "../contexts/WorkspaceRole.jsx";
 import { PeriodHeader, PeriodWorkspace } from "../contexts/FinancialPeriod.jsx";
 import { BrandMark } from "../components/BrandMark.jsx";
 import { IconButton, MobileBottomNav as SharedMobileBottomNav } from "../components/ui/index.jsx";
@@ -35,7 +36,7 @@ function cx(...classes) {
 
 export const adminNav = [
   ["dashboard", "Dashboard", Gauge],
-  ["cycles", "Cycles", CalendarDays],
+  ["cycles", "Banking Cycles", CalendarDays],
   ["members", "Members", Users],
   ["declarations", "Declarations", ClipboardList],
   ["savings", "Savings", PiggyBank],
@@ -51,6 +52,12 @@ export const adminNav = [
   ["notifications", "Notifications", Bell],
   ["settings", "Settings", Settings],
 ];
+
+const auditorNav = adminNav.filter(([id]) => !["settings", "closing"].includes(id));
+
+export function navigationFor(role) {
+  return role === "MEMBER" ? memberNav : role === "AUDITOR" ? auditorNav : adminNav;
+}
 
 export const memberNav = [
   ["member-dashboard", "My Dashboard", Gauge],
@@ -70,11 +77,12 @@ export function routeLabel(page) {
 }
 
 function portalLabel(role) {
-  return role === "MEMBER" ? "Member Portal" : "Admin Portal";
+  return role === "MEMBER" ? "Member Portal" : role === "AUDITOR" ? "Auditor Portal" : "Admin Portal";
 }
 
 const adminNavGroups = [
-  { label: "Overview", ids: ["dashboard", "members", "cycles"] },
+  { label: "Overview", ids: ["dashboard"] },
+  { label: "Management", ids: ["members", "cycles"] },
   { label: "Transactions", ids: ["declarations", "savings", "loans", "penalties", "expenses"] },
   { label: "Financial management", ids: ["common-interest", "closing", "shareout"] },
   { label: "Reporting", ids: ["reports", "ledger", "audit"] },
@@ -115,18 +123,26 @@ export function AuthLayout({ children }) {
   );
 }
 
-function Sidebar({ nav, page, setPage, open, setOpen, user, onLogout }) {
-  const preference = "vb-sidebar-" + user.role;
+function Sidebar({ queues, nav, page, setPage, open, setOpen, user, onLogout }) {
+  const { unreadCount } = useNotificationUnread();
+  const preference = user.id && "vb-sidebar-" + user.role + "-" + user.id;
+  function countFor(id) {
+    const unread = id === "notifications" || id === "my-notifications";
+    const count = unread ? unreadCount : queues?.[id]?.count;
+    return count > 0 ? <span className="nav-count" aria-label={count + (unread ? " unread" : " pending")}>
+      {count > 99 ? "99+" : count}
+    </span> : null;
+  }
   const [collapsed, setCollapsed] = useState(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem(preference));
+      const saved = preference && JSON.parse(localStorage.getItem(preference));
       return saved && typeof saved === "object" ? saved : {};
     } catch { return {}; }
   });
   function toggle(label) {
     const next = { ...collapsed, [label]: !collapsed[label] };
     setCollapsed(next);
-    try { localStorage.setItem(preference, JSON.stringify(next)); } catch { /* session only */ }
+    try { if (preference) localStorage.setItem(preference, JSON.stringify(next)); } catch { /* session only */ }
   }
   const groups = user.role === "MEMBER" ? memberNavGroups : adminNavGroups;
   useEffect(() => {
@@ -142,7 +158,7 @@ function Sidebar({ nav, page, setPage, open, setOpen, user, onLogout }) {
         user.role === "MEMBER" && "bg-forest",
         open && "open"
       )}
-      aria-label={`${user.role === "MEMBER" ? "Member" : "Admin"} navigation`}
+      aria-label={`${user.role === "MEMBER" ? "Member" : user.role === "AUDITOR" ? "Auditor" : "Admin"} navigation`}
     >
       <div className="sidebar-head flex items-start justify-between gap-2.5">
         <div className="sidebar-brand flex min-w-0 items-center gap-2.5 px-2.5 py-2">
@@ -156,7 +172,7 @@ function Sidebar({ nav, page, setPage, open, setOpen, user, onLogout }) {
       </div>
       <div className="sidebar-workspace mx-2.5 mb-4 flex items-center gap-2 rounded-app border border-cream/10 px-3 py-2.5">
         <span className="sidebar-workspace-dot" aria-hidden="true" />
-        <span>{user.role === "MEMBER" ? "Member workspace" : "Admin workspace"}</span>
+        <span>{user.role === "MEMBER" ? "Member workspace" : user.role === "AUDITOR" ? "Auditor workspace" : "Admin workspace"}</span>
       </div>
       <nav className="grid gap-4" aria-label={`${portalLabel(user.role)} sections`}>
         {groups.map((group) => (
@@ -174,9 +190,9 @@ function Sidebar({ nav, page, setPage, open, setOpen, user, onLogout }) {
                   page === id && "active bg-emerald text-cream shadow-[inset_4px_0_0_#D9A227]"
                 )}
                 aria-current={page === id ? "page" : undefined}
-                onClick={() => { setPage(id); setOpen(false); }}
+                onClick={() => { setPage(id, queues?.[id]?.intent); setOpen(false); }}
               >
-                <Icon size={17} aria-hidden="true" /> {label}
+                <Icon size={17} aria-hidden="true" /> {label}{countFor(id)}
               </button>
             ))}
             </div>}
@@ -202,14 +218,14 @@ function PortalMobileBottomNav({ nav, page, setPage, user }) {
     .filter(Boolean);
 
   return <SharedMobileBottomNav
-    active={page}
+    active={user.role === "MEMBER" && !priorityIds.includes(page) ? "member-more" : page}
     items={items.map(([id, label, icon]) => ({
       id,
       label: id === "dashboard" || id === "member-dashboard" ? "Home" : id === "my-declaration" ? "Declare" : id === "declarations" ? "Declare" : label.replace("My ", "").replace("Monthly ", ""),
       icon,
     }))}
     onChange={setPage}
-    label={`${user.role === "MEMBER" ? "Member" : "Admin"} quick navigation`}
+    label={`${user.role === "MEMBER" ? "Member" : user.role === "AUDITOR" ? "Auditor" : "Admin"} quick navigation`}
   />;
 }
 
@@ -252,7 +268,7 @@ function Topbar({ user, page, setPage, onLogout, periodRef }) {
   );
 }
 
-export function AppLayout({ initialPeriod, user, page, setPage, onLogout, children }) {
+export function AppLayout({ queues, initialPeriod, user, page, setPage, onLogout, children }) {
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState(null);
   useEffect(() => {
@@ -286,7 +302,7 @@ export function AppLayout({ initialPeriod, user, page, setPage, onLogout, childr
       if (sidebar.contains(document.activeElement)) previous?.focus();
     };
   }, [open]);
-  const nav = user.role === "MEMBER" ? memberNav : adminNav;
+  const nav = navigationFor(user.role);
 
   useEffect(() => {
     const openNav = () => setOpen(true);
@@ -297,14 +313,16 @@ export function AppLayout({ initialPeriod, user, page, setPage, onLogout, childr
   return (
     <div className={cx("app-shell grid min-h-screen grid-cols-1 bg-cream text-charcoal lg:grid-cols-[252px_1fr]", user.role === "MEMBER" ? "member-shell" : "admin-shell")} data-portal-role={user.role.toLowerCase()} data-current-page={page}>
       <a className="skip-link fixed left-3 top-3 z-[100] -translate-y-[160%] bg-charcoal px-3 py-2.5 font-extrabold text-cream no-underline focus:translate-y-0" href="#main-content">Skip to main content</a>
-      <Sidebar nav={nav} page={page} setPage={setPage} open={open} setOpen={setOpen} user={user} onLogout={onLogout} />
+      <Sidebar key={user.id || user.email || user.role} queues={queues} nav={nav} page={page} setPage={setPage} open={open} setOpen={setOpen} user={user} onLogout={onLogout} />
       <div className="main min-w-0">
         <Topbar periodRef={setTarget} user={user} page={page} setPage={setPage} onLogout={onLogout} />
         {open && <button className="overlay" aria-label="Close navigation" onClick={() => setOpen(false)}><X aria-hidden="true" /></button>}
         <main id="main-content" className="content px-6 py-6" tabIndex="-1">
+          <WorkspaceRole.Provider value={user.role}>
           <PeriodHeader.Provider value={target}>
             <PeriodWorkspace initialPeriod={initialPeriod} bypass={user.role === "MEMBER"} page={page}>{children}</PeriodWorkspace>
           </PeriodHeader.Provider>
+          </WorkspaceRole.Provider>
         </main>
         <PortalMobileBottomNav nav={nav} page={page} setPage={setPage} user={user} />
       </div>

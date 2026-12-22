@@ -269,3 +269,18 @@
     margin: 0 auto;
   }
 }
+
+.member-support {
+  display: grid;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-4);
+  background: var(--ui-paper);
+  border-radius: var(--ui-radius-lg);
+}
+
+.member-support summary {
+  cursor: pointer;
+  min-height: var(--ui-control-mobile);
+  padding-block: var(--ui-space-3);
+  font-weight: 600;
+}

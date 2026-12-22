@@ -132,7 +132,7 @@ function MemberDetail({ member }) {
   );
 }
 
-export function ShareoutPage({ readOnly = false, title = "Shareout", apiClient = api }) {
+export function ShareoutPage({ readOnly = false, auditor = false, title = "Shareout", apiClient = api }) {
   const workspace = usePeriod();
   const { cycles, cycleId } = workspace;
   const [tab, setTab] = useState("surplus");
@@ -146,7 +146,7 @@ export function ShareoutPage({ readOnly = false, title = "Shareout", apiClient =
   const [success, setSuccess] = useState("");
 
   const activeCycleId = cycleId || cycles.find((cycle) => cycle.status === "ACTIVE")?.id || cycles[0]?.id || "";
-  const isMember = readOnly;
+  const isMember = readOnly && !auditor;
 
   async function loadData(id = activeCycleId) {
     setLoading(true);
@@ -237,7 +237,7 @@ export function ShareoutPage({ readOnly = false, title = "Shareout", apiClient =
         {!readOnly ? <Button type="button" icon={Scale} onClick={generatePreview} loading={busy}>Preview</Button> : null}
       </div>
 
-      {!readOnly ? (
+      {!isMember ? (
         <section className="panel shareout-context max-w-[420px] rounded-app border border-mist bg-cream p-4 shadow-soft">
           <PeriodFields period={workspace} cycleOnly disabled={busy} />
         </section>

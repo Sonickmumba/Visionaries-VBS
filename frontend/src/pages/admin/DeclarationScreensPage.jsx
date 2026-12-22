@@ -1,3 +1,4 @@
+import { AdminButton } from "../../contexts/WorkspaceRole.jsx";
 import { money } from "../../utils/money.js";
 import { PeriodFields, usePeriod } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
@@ -267,14 +268,14 @@ function DeclarationDetail({ detail, onEdit, onApprove, onLoanRequest, onCancel,
         )}
       </section>
       <div className="button-row declaration-detail-actions mt-4 flex flex-wrap items-center gap-2.5">
-        <Button type="button" variant="secondary" icon={Edit3} onClick={onEdit} disabled={detailIsClosed}>Edit Declaration</Button>
-        <Button type="button" icon={Banknote} onClick={onLoanRequest} disabled={detailIsClosed || detail.has_loan_request || !hasLoanIntent} loading={loading === "loan"}>
+        <AdminButton type="button" variant="secondary" icon={Edit3} onClick={onEdit} disabled={detailIsClosed}>Edit Declaration</AdminButton>
+        <AdminButton type="button" icon={Banknote} onClick={onLoanRequest} disabled={detailIsClosed || detail.has_loan_request || !hasLoanIntent} loading={loading === "loan"}>
           {detail.has_loan_request ? "Loan Request Exists" : "Create Loan Request"}
-        </Button>
-        <Button type="button" icon={CheckCircle2} onClick={onApprove} disabled={detail.status === "APPROVED" || detailIsClosed} loading={loading === "approve"}>
+        </AdminButton>
+        <AdminButton type="button" icon={CheckCircle2} onClick={onApprove} disabled={detail.status === "APPROVED" || detailIsClosed} loading={loading === "approve"}>
           {detail.status === "APPROVED" ? "Inputs Approved" : "Approve Inputs"}
-        </Button>
-        <Button type="button" variant="danger" icon={XCircle} onClick={onCancel} disabled={detailIsClosed}>Cancel Declaration</Button>
+        </AdminButton>
+        <AdminButton type="button" variant="danger" icon={XCircle} onClick={onCancel} disabled={detailIsClosed}>Cancel Declaration</AdminButton>
         <Button type="button" variant="secondary" onClick={onClose}>Close Detail</Button>
       </div>
     </section>
@@ -348,7 +349,7 @@ function MissedDeclarationCards({ members, busy, onAssess }) {
           </div>
           <div className="declaration-card-foot flex items-center justify-between gap-2.5">
             <span className="text-xs font-extrabold text-charcoal/75">Failure-to-declare review</span>
-            <Button
+            <AdminButton
               type="button"
               variant={item.has_failure_penalty ? "secondary" : "danger"}
               size="sm"
@@ -357,7 +358,7 @@ function MissedDeclarationCards({ members, busy, onAssess }) {
               loading={busy === `missed-${item.cycle_member_id}`}
             >
               {item.has_failure_penalty ? "Penalty Assessed" : "Assess Penalty"}
-            </Button>
+            </AdminButton>
           </div>
         </article>
       ))}
@@ -589,7 +590,7 @@ export function DeclarationScreensPage({
       actions={(
         <>
           <Button type="button" icon={RefreshCw} onClick={() => loadQueue()} loading={loading}>Refresh</Button>
-          <Button type="button" variant="secondary" icon={Plus} onClick={startNewDeclaration}>Create Declaration</Button>
+          <AdminButton type="button" variant="secondary" icon={Plus} onClick={startNewDeclaration}>Create Declaration</AdminButton>
         </>
       )}
     >
@@ -618,7 +619,7 @@ export function DeclarationScreensPage({
 
       <div className="admin-mobile-action-row declaration-mobile-actions mobile-only flex gap-2" aria-label="Declaration quick actions">
         <Button type="button" icon={RefreshCw} onClick={() => loadQueue()} loading={loading}>Refresh</Button>
-        <Button type="button" variant="secondary" icon={Plus} onClick={startNewDeclaration}>New</Button>
+        <AdminButton type="button" variant="secondary" icon={Plus} onClick={startNewDeclaration}>New</AdminButton>
       </div>
 
       <Modal
@@ -694,7 +695,7 @@ export function DeclarationScreensPage({
                 item.member_code || "-",
                 money(item.failure_penalty_amount),
                 <Badge text={item.has_failure_penalty ? "PENALTY ASSESSED" : "MISSED"} tone={item.has_failure_penalty ? "green" : "red"} />,
-                <Button
+                <AdminButton
                   type="button"
                   variant={item.has_failure_penalty ? "secondary" : "danger"}
                   size="sm"
@@ -703,7 +704,7 @@ export function DeclarationScreensPage({
                   loading={busy === `missed-${item.cycle_member_id}`}
                 >
                   {item.has_failure_penalty ? "Penalty Assessed" : "Assess Penalty"}
-                </Button>,
+                </AdminButton>,
               ])}
               empty="No missing declarations for this month."
             />

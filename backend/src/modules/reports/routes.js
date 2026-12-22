@@ -277,7 +277,13 @@ reportsRouter.get("/dashboard", requireRole("ADMIN", "AUDITOR"), async (req, res
         COUNT(*) FILTER (WHERE status = 'MISSED')::int AS missed,
         COUNT(*) FILTER (WHERE status = 'CANCELLED')::int AS cancelled,
         COUNT(*) FILTER (WHERE cycle_month_id = $2 AND status = 'APPROVED')::int AS current_month_approved,
-        COUNT(*) FILTER (WHERE cycle_month_id = $2 AND status = 'MISSED')::int AS current_month_missed
+        COUNT(*) FILTER (WHERE cycle_month_id = $2 AND status = 'MISSED')::int AS current_month_missed,
+        COUNT(*) FILTER (WHERE cycle_month_id = $2 AND status IN ('SUBMITTED','LATE'))::int AS current_month_review,
+        (SELECT COUNT(*)::int FROM cycle_members cm
+         WHERE $2 IS NOT NULL AND cm.cycle_id = $1 AND cm.status = 'ACTIVE'
+           AND NOT EXISTS (SELECT 1 FROM declarations d
+                           WHERE d.cycle_month_id = $2 AND d.cycle_member_id = cm.id)
+        ) AS current_month_missing
        FROM declarations
        WHERE cycle_id = $1`,
       [cycleId, cycleMonth.rows[0]?.id || null]

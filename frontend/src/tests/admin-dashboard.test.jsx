@@ -28,7 +28,9 @@ const dashboardData = {
   declarationStats: {
     approved: 8,
     awaiting_review: 3,
-    current_month_missed: 1,
+    current_month_missed: 9,
+    current_month_missing: 1,
+    current_month_review: 4,
     current_month_approved: 4,
   },
 };
@@ -49,11 +51,11 @@ describe("admin dashboard", () => {
     expect(view.poolCards.map((card) => card.title)).toContain("Pool Contributions");
     expect(view.poolCards.find((card) => card.title === "Loans Issued").value).toBe("K10,000.00");
     expect(view.poolCards.find((card) => card.title === "CI Pool").value).toBe("K2,250.00");
-    expect(view.priorities.find((item) => item.label === "Approve Loans")).toMatchObject({
-      detail: "2 pending loan requests",
-      urgent: true,
-      page: "loans",
-    });
+    expect(view.priorities.map(({ label, count }) => [label, count])).toEqual([
+      ["Declarations to review", 4],
+      ["Pending loan requests", 2],
+      ["Missing declarations", 1],
+    ]);
   });
 
   it("renders dashboard summary, quick actions, and widgets", () => {

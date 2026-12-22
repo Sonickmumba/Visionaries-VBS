@@ -7,6 +7,8 @@ import {
   CalendarDays,
   CheckCircle2,
   ClipboardList,
+  ChevronRight,
+  Clock,
   FileBarChart,
   PiggyBank,
   Scale,
@@ -141,36 +143,9 @@ export function dashboardViewModel(data) {
       },
     ],
     priorities: [
-      {
-        label: "Missing declarations",
-        detail: `${declarations.current_month_missed ?? 0} marked missed this month`,
-        page: "declarations",
-        urgent: declarations.current_month_missed > 0,
-      },
-      {
-        label: "Review Declarations",
-        detail: `${awaitingReview} waiting for approval`,
-        page: "declarations",
-        urgent: awaitingReview > 0,
-      },
-      {
-        label: "Approve Loans",
-        detail: `${pendingLoans} pending loan requests`,
-        page: "loans",
-        urgent: pendingLoans > 0,
-      },
-      {
-        label: "Follow Up Penalties",
-        detail: `${money(penalties)} outstanding`,
-        page: "penalties",
-        urgent: penalties > 0,
-      },
-      {
-        label: "Run Monthly Closing",
-        detail: `${data?.cycleMonth?.status ? String(data.cycleMonth.status).replaceAll("_", " ") : "Choose a month"} before locking`,
-        page: "closing",
-        urgent: false,
-      },
+      { label: "Declarations to review", count: declarations.current_month_review, icon: ClipboardList, page: "declarations", tab: "review" },
+      { label: "Pending loan requests", count: pendingLoans, icon: Banknote, page: "loans" },
+      { label: "Missing declarations", count: declarations.current_month_missing, icon: Clock, page: "declarations", tab: "missed" },
     ],
   };
 }
@@ -266,19 +241,18 @@ function RecentActivity({ activity = [], setPage }) {
 
 function PriorityPanel({ priorities, setPage }) {
   return (
-    <section className="panel dashboard-panel rounded-app border border-mist bg-cream p-4 shadow-soft">
-      <div className="panel-head mb-3 flex items-center justify-between gap-3">
-        <h2 className="text-lg font-extrabold text-charcoal">Needs attention</h2>
-        <Button type="button" size="sm" variant="secondary" onClick={() => setPage?.("reports")}>View Reports</Button>
-      </div>
-      <div className="dashboard-priorities grid gap-2.5">
-        {priorities.map((item) => (
-          <button key={item.label} type="button" className={cx("rounded-app border border-mist border-l-4 bg-cream p-3 text-left shadow-soft", item.urgent ? "urgent border-l-alert" : "border-l-emerald")} onClick={() => setPage?.(item.page)}>
-            <span className="text-xs font-black uppercase text-charcoal/75">{item.label}</span>
-            <strong className="mt-1 block text-sm font-extrabold text-charcoal">{item.detail}</strong>
-          </button>
-        ))}
-      </div>
+    <section className="panel dashboard-panel attention-panel" aria-labelledby="attention-heading">
+      <h2 id="attention-heading">Needs attention</h2>
+      {priorities.map(({ label, count, icon: Icon, page, tab }) => (
+        <button key={label} type="button" onClick={() => setPage?.(page, tab ? { tab } : null)}>
+          <span className={tab === "missed" ? "attention-icon amber" : "attention-icon"}>
+            <Icon size={19} aria-hidden="true" />
+          </span>
+          {label}
+          <strong>{count ?? "—"}</strong>
+          <ChevronRight size={19} aria-hidden="true" />
+        </button>
+      ))}
     </section>
   );
 }

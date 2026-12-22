@@ -441,11 +441,6 @@ body {
   background: var(--portal-surface-subtle);
 }
 
-.admin-dashboard-page .dashboard-priorities button {
-  background: var(--portal-surface-subtle);
-  box-shadow: none;
-}
-
 .admin-dashboard-page .dashboard-step {
   background: var(--portal-surface);
 }

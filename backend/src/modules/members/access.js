@@ -32,11 +32,12 @@ access.get("/applications", admin, handle(async (req, res) => {
   const after = uuid.optional().parse(req.query.after);
   const { rows } = await query(
     `SELECT u.id,u.email,u.application_profile AS profile,u.email_verified_at,
-       (SELECT m.id FROM members m WHERE m.user_id=u.id) AS member_id
-     FROM users u
+       m.id AS member_id, m.member_code, m.first_name, m.last_name, m.phone,
+       (SELECT COUNT(*)::int FROM users WHERE membership_state='PENDING' AND email_verified_at IS NOT NULL) AS pending_count
+     FROM users u LEFT JOIN members m ON m.user_id=u.id
      WHERE membership_state='PENDING' AND email_verified_at IS NOT NULL AND u.id>$1
      ORDER BY u.id LIMIT 26`, [after || "00000000-0000-0000-0000-000000000000"]);
-  res.json({ data: rows.slice(0,25), next: rows.length > 25 ? rows[24].id : null });
+  res.json({ pendingCount: rows[0]?.pending_count ?? (after ? null : 0), data: rows.slice(0,25), next: rows.length > 25 ? rows[24].id : null });
 }));
 
 access.post("/applications/:id", admin, validate(z.object({

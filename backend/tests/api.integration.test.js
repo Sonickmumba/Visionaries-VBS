@@ -435,6 +435,34 @@ describe("API integration smoke tests", () => {
     expect(mocks.query.mock.calls[1][0]).not.toContain("ac.status = 'ACTIVE'");
   });
 
+  it("keeps member picker pages bounded and independent of the ledger", async () => {
+    mocks.query.mockResolvedValueOnce({ rows: [{ total: 125 }] }).mockResolvedValueOnce({ rows: [] });
+    const response = await inject({url:"/api/members?view=picker&status=ACTIVE&search=Ana&page=5&limit=25"});
+    expect(response.body.pagination).toMatchObject({ page:5, totalPages:5 });
+    expect(mocks.query.mock.calls[1][0]).not.toContain("ledger_transactions");
+    expect(mocks.query.mock.calls[1][1]).toEqual(["%Ana%",true,25,100]);
+  });
+
+  it("requests a bounded loan history beyond the first hundred records", async () => {
+    mocks.query.mockResolvedValueOnce({ rows: [{ id:"m" }] })
+      .mockResolvedValueOnce({rows:[{id:"cm"}]})
+      .mockResolvedValueOnce({rows:Array.from({ length:21 }, (_,id) => ({id}))});
+    const response = await inject({url:"/api/members/11111111-1111-4111-8111-111111111111?section=loans&page=6"});
+    expect(response.body.data).toHaveLength(20);
+    expect(response.body.hasMore).toBe(true);
+    expect(mocks.query.mock.calls[2][1]).toEqual([["cm"],21,100,expect.arrayContaining(["LOAN_DISBURSEMENT"])]);
+    expect(mocks.withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("loads profile totals without reading a truncated statement", async () => {
+    mocks.query.mockResolvedValueOnce({rows:[{id:"m"}]}).mockResolvedValueOnce({rows:[{id:"cm"}]})
+      .mockResolvedValueOnce({rows:[{savings:"50500"}]});
+    const response = await inject({url:"/api/members/11111111-1111-4111-8111-111111111111?section=overview"});
+    expect(response.body.overview.savings).toBe("50500");
+    expect(mocks.query.mock.calls[2][0]).toContain("reversed_transaction_id");
+    expect(mocks.query.mock.calls[2][0]).not.toContain("LIMIT");
+  });
+
   it("blocks members from opening another member profile", async () => {
     mocks.query.mockResolvedValueOnce({
       rows: [{ id: "member-1", user_id: "someone-else", first_name: "Mary" }],

@@ -129,7 +129,7 @@ describe("member management", () => {
     expect(html).toContain("Members");
     expect(html).toContain("Membership applications");
     expect(html).toContain("Member cards");
-    expect(html).toContain("Create Member");
+    expect(html).toContain("Add member");
     expect(html).toContain("Enroll Member");
     expect(html).toContain("Member list quick actions");
     expect(html).toContain("Search members");

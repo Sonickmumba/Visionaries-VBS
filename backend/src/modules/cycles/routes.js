@@ -58,7 +58,10 @@ function hasCriticalCycleChange(body = {}, before = {}) {
 
 cyclesRouter.get("/", async (req, res, next) => {
   try {
-    const { rows } = await query("SELECT * FROM cycles ORDER BY created_at DESC");
+    const { rows } = await query(
+      `SELECT c.*, (SELECT COUNT(*)::int FROM cycle_members cm
+          WHERE cm.cycle_id=c.id AND cm.status='ACTIVE') AS member_count
+       FROM cycles c ORDER BY c.created_at DESC, c.id DESC`);
     res.json({ data: rows });
   } catch (error) {
     next(error);

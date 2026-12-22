@@ -37,10 +37,18 @@ membersRouter.get("/", requireRole("ADMIN", "AUDITOR"), async (req, res, next) =
     const total = await query(
       `SELECT COUNT(DISTINCT m.id)::int AS total
        FROM members m
-       WHERE (m.first_name ILIKE $1 OR m.last_name ILIKE $1 OR m.member_code ILIKE $1)${statusFilter}`,
+       WHERE (concat_ws(' ', m.first_name, m.last_name) ILIKE $1 OR m.member_code ILIKE $1)${statusFilter}`,
       params
     );
     const listParams = [...params, pagination.limit, pagination.offset];
+    if (req.query.view === "picker") {
+      const { rows } = await query(
+        `SELECT m.id, m.first_name, m.last_name, m.member_code
+         FROM members m WHERE (concat_ws(' ', m.first_name, m.last_name) ILIKE $1 OR m.member_code ILIKE $1)${statusFilter}
+         ORDER BY m.last_name, m.first_name, m.id
+         LIMIT $${listParams.length - 1} OFFSET $${listParams.length}`, listParams);
+      return res.json({ data: rows, pagination: paginationMeta({ ...pagination, total: total.rows[0].total }) });
+    }
     const { rows } = await query(
       `SELECT m.*, u.email,
         COALESCE(SUM(CASE WHEN lt.transaction_type IN ('SAVINGS_DEPOSIT') AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS savings_principal,
@@ -50,8 +58,16 @@ membersRouter.get("/", requireRole("ADMIN", "AUDITOR"), async (req, res, next) =
         current_declaration.submitted_at AS current_declaration_submitted_at,
         active_membership.id AS active_cycle_member_id,
         active_membership.status AS active_cycle_member_status,
-        active_membership.cycle_name AS active_cycle_name
-       FROM members m
+        active_membership.cycle_name AS active_cycle_name,
+        EXISTS (SELECT 1 FROM cycle_members current_cm JOIN cycles current_cycle ON current_cycle.id=current_cm.cycle_id
+                WHERE current_cm.member_id=m.id AND current_cm.status='ACTIVE' AND current_cycle.status='ACTIVE') AS enrolled_current
+       FROM (
+         SELECT m.id FROM members m
+         WHERE (concat_ws(' ', m.first_name, m.last_name) ILIKE $1 OR m.member_code ILIKE $1)${statusFilter}
+         ORDER BY m.created_at DESC, m.id DESC
+         LIMIT $${listParams.length - 1} OFFSET $${listParams.length}
+       ) page
+       JOIN members m ON m.id = page.id
        LEFT JOIN users u ON u.id = m.user_id
        LEFT JOIN cycle_members cm ON cm.member_id = m.id
        LEFT JOIN ledger_transactions lt ON lt.cycle_member_id = cm.id AND lt.is_reversal = FALSE
@@ -88,11 +104,9 @@ membersRouter.get("/", requireRole("ADMIN", "AUDITOR"), async (req, res, next) =
            month.month_number
          LIMIT 1
        ) current_declaration ON TRUE
-       WHERE (m.first_name ILIKE $1 OR m.last_name ILIKE $1 OR m.member_code ILIKE $1)${statusFilter}
        GROUP BY m.id, u.email, declaration_counts.approved_declarations, current_declaration.status,
          current_declaration.submitted_at, active_membership.id, active_membership.status, active_membership.cycle_name
-       ORDER BY m.created_at DESC
-       LIMIT $${listParams.length - 1} OFFSET $${listParams.length}`,
+       ORDER BY m.created_at DESC, m.id DESC`,
       listParams
     );
     res.json({ data: rows, pagination: paginationMeta({ ...pagination, total: total.rows[0].total }) });
@@ -147,18 +161,58 @@ membersRouter.post("/", requireRole("ADMIN"), validate(memberSchema), async (req
 
 membersRouter.get("/:memberId", async (req, res, next) => {
   try {
-    const member = await query("SELECT m.*, u.email, u.invited_at, u.email_verified_at FROM members m LEFT JOIN users u ON u.id = m.user_id WHERE m.id = $1", [req.params.memberId]);
+    const member = await query("SELECT m.*, u.email, u.invited_at, u.email_verified_at, u.is_active AS login_active, u.suspended_by_membership, u.membership_state FROM members m LEFT JOIN users u ON u.id = m.user_id WHERE m.id = $1", [req.params.memberId]);
     if (!member.rows[0]) throw notFound("Member not found");
     if (!["ADMIN", "AUDITOR"].includes(req.user.role) && String(member.rows[0].user_id) !== String(req.user.id)) {
       throw forbidden("You can only access your own member profile");
     }
     const cycleMemberships = await query(
-      `SELECT cm.*, c.name AS cycle_name, c.minimum_borrowing_amount
+      `SELECT cm.*, c.name AS cycle_name, c.status AS cycle_status, c.minimum_borrowing_amount
        FROM cycle_members cm JOIN cycles c ON c.id = cm.cycle_id
        WHERE cm.member_id = $1`,
       [req.params.memberId]
     );
     const cycleMemberIds = cycleMemberships.rows.map((row) => row.id);
+    // The directory requests a bounded overview, then one history page per selected tab.
+    if (req.query.section === "overview") {
+      const totals = await query(
+        `SELECT
+           COALESCE(SUM(t.amount) FILTER (WHERE t.transaction_type='SAVINGS_DEPOSIT'),0) AS savings,
+           COALESCE(SUM(t.amount) FILTER (WHERE t.transaction_type IN ('LOAN_DISBURSEMENT','LOAN_TOP_UP','CONVERTED_PENALTY_LOAN')),0) AS borrowed,
+           COALESCE(SUM(t.amount) FILTER (WHERE t.transaction_type IN ('PRINCIPAL_REPAYMENT','LOAN_INTEREST_REPAYMENT')),0) AS repayments,
+           COALESCE(SUM(t.amount) FILTER (WHERE t.transaction_type='PENALTY_ASSESSMENT'),0) AS penalties,
+           (SELECT COUNT(*)::int FROM declarations WHERE cycle_member_id=ANY($1::uuid[]) AND status='APPROVED') AS approved,
+           (SELECT COUNT(*)::int FROM declarations WHERE cycle_member_id=ANY($1::uuid[]) AND status IN ('SUBMITTED','LATE')) AS "awaitingReview"
+         FROM ledger_transactions t WHERE t.cycle_member_id=ANY($1::uuid[]) AND NOT t.is_reversal
+           AND NOT EXISTS (SELECT 1 FROM ledger_transactions r WHERE r.reversed_transaction_id=t.id)`, [cycleMemberIds]);
+      return res.json({ data: member.rows[0], cycleMemberships: cycleMemberships.rows, overview: totals.rows[0] });
+    }
+    if (req.query.section) {
+      const section = req.query.section;
+      const { limit, offset } = getPagination(req.query, { defaultLimit: 20, maxLimit: 50 });
+      const params = [cycleMemberIds, limit + 1, offset];
+      let result;
+      if (section === "declarations") {
+        result = await query(
+          `SELECT d.*, c.name AS cycle_name, mo.month_number FROM declarations d
+           JOIN cycles c ON c.id=d.cycle_id JOIN cycle_months mo ON mo.id=d.cycle_month_id
+           WHERE d.cycle_member_id=ANY($1::uuid[]) ORDER BY d.submitted_at DESC, d.id DESC LIMIT $2 OFFSET $3`, params);
+      } else {
+        const types = {
+          savings: ["SAVINGS_DEPOSIT","SAVINGS_INTEREST"],
+          loans: ["LOAN_DISBURSEMENT","LOAN_TOP_UP","CONVERTED_PENALTY_LOAN","LOAN_INTEREST_ASSESSMENT","PRINCIPAL_REPAYMENT","LOAN_INTEREST_REPAYMENT"],
+          penalties: ["PENALTY_ASSESSMENT","PENALTY_PAYMENT","CONVERTED_PENALTY_LOAN"],
+          statement: null,
+        };
+        if (!Object.hasOwn(types, section)) throw badRequest("Unknown member history");
+        result = await query(
+          `SELECT t.*, c.name AS cycle_name, EXISTS (SELECT 1 FROM ledger_transactions r WHERE r.reversed_transaction_id=t.id) AS reversed
+           FROM ledger_transactions t JOIN cycles c ON c.id=t.cycle_id
+           WHERE t.cycle_member_id=ANY($1::uuid[]) AND ($4::ledger_transaction_type[] IS NULL OR t.transaction_type=ANY($4))
+           ORDER BY t.posted_at DESC, t.id DESC LIMIT $2 OFFSET $3`, [...params, types[section]]);
+      }
+      return res.json({ data: result.rows.slice(0, limit), hasMore: result.rows.length > limit });
+    }
     const transactions = cycleMemberIds.length
       ? await query("SELECT * FROM ledger_transactions WHERE cycle_member_id = ANY($1::uuid[]) ORDER BY posted_at DESC LIMIT 100", [cycleMemberIds])
       : { rows: [] };

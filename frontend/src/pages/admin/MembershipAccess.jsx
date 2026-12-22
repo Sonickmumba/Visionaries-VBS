@@ -36,6 +36,26 @@ export function MemberInvitation({ member, api }) {
   </form>;
 }
 
+function ProfileComparison({ item, member }) {
+  const applicant = item.profile;
+  const pairs = [
+    ["First name", applicant.firstName, member.first_name],
+    ["Last name", applicant.lastName, member.last_name],
+    ["Phone", applicant.phone, member.phone],
+  ];
+  return <section className="ui6-compare">
+    <strong>{item.email}</strong>
+    <p>Check identity before granting access to {member.member_code || member.member_id || member.id}.</p>
+    <table><thead><tr><th>Field</th><th>Applicant</th><th>Member</th></tr></thead>
+      <tbody>{pairs.map(([field, proposed, existing]) => {
+        const match = proposed && existing && proposed.trim().toLowerCase() === existing.trim().toLowerCase();
+        return <tr key={field}><th scope="row">{field}</th><td>{proposed || "—"}</td>
+          <td>{existing || "—"}{match && <mark>Match</mark>}</td></tr>;
+      })}</tbody>
+    </table>
+  </section>;
+}
+
 export function MembershipApplications({ api, refresh }) {
   const [open,setOpen] = useState(false);
   const [page,setPage] = useState({});
@@ -57,7 +77,7 @@ export function MembershipApplications({ api, refresh }) {
     setPage(await api("/members/applications" + (after ? "?after=" + after : "")));
   }
   function decide(item, decision, member) {
-    const target = member ? "link to " + name(member) : item.member_id ? "activate linked profile" : "create new member";
+    const target = member ? "link to " + name(member) : item.member_id ? "activate linked profile " + name(item) : "create new member";
     if (!window.confirm(item.email + " — " + (decision === "reject" ? "reject application" : target) + "?")) return;
     run(async () => {
       await api("/members/applications/" + item.id, { method:"POST", body:{ decision,memberId:member?.id } });
@@ -77,6 +97,7 @@ export function MembershipApplications({ api, refresh }) {
     <Button type="button" variant="secondary" onClick={() => { setOpen(true); run(() => load()); }}>Membership applications</Button>
     <Modal open={open} title="Membership applications" onClose={() => !busy && setOpen(false)}>
       <div className="grid gap-3">
+        {page.data && <strong role="status">{page.pendingCount != null && page.pendingCount + " awaiting review · "}{page.data.length} on this page{page.next && " · More available"}</strong>}
         <p>Only verified applicants appear here. Confirm identity before granting access. Link current members to their existing profiles to preserve history.</p>
         {error && <Alert tone="danger" title="Review failed">{error}</Alert>}
         {busy && <p>Working…</p>}
@@ -84,16 +105,17 @@ export function MembershipApplications({ api, refresh }) {
         {page.data?.map(item => <section key={item.id} className="grid gap-2 rounded-app border border-mist p-3">
           <strong>{item.profile.requiresLink ? "Existing login awaiting profile link" : [item.profile.firstName,item.profile.lastName].join(" ")}</strong>
           <span className="break-all">{item.email} · {item.profile.phone || "No phone"}</span>
+          {item.member_id && <ProfileComparison item={item} member={item} />}
           <div className="flex flex-wrap gap-2">
             {!item.member_id && <Button disabled={busy} onClick={() => { setSelected(item.id); setMatches(null); }}>Link existing member</Button>}
-            {!item.profile.requiresLink && <Button disabled={busy} variant="secondary" onClick={() => decide(item,"approve")}>{item.member_id ? "Approve" : "Approve as new"}</Button>}
+            {(item.member_id || !item.profile.requiresLink) && <Button disabled={busy} variant="secondary" onClick={() => decide(item,"approve")}>{item.member_id ? "Approve" : "Approve as new"}</Button>}
             <Button disabled={busy} variant="danger" onClick={() => decide(item,"reject")}>Reject</Button>
           </div>
           {selected === item.id && <form onSubmit={search} className="grid gap-2">
-            <input className={input} name="term" required placeholder="First name, last name or member code" aria-label="Find unlinked member" />
+            <input className={input} name="term" onChange={() => setMatches(null)} disabled={busy} required placeholder="First name, last name or member code" aria-label="Find unlinked member" />
             <Button type="submit" disabled={busy}>Find profiles</Button>
             {matches?.length === 0 && <p>No matching active profiles without accounts.</p>}
-            {matches?.map(m => <Button key={m.id} type="button" disabled={busy} variant="secondary" onClick={() => decide(item,"approve",m)}>Link {name(m)}</Button>)}
+            {matches?.map(m => <div key={m.id}><ProfileComparison item={item} member={m} /><Button type="button" disabled={busy} variant="secondary" onClick={() => decide(item,"approve",m)}>Link {name(m)}</Button></div>)}
             {matches?.length === 20 && <p>Showing 20 matches. Refine your search if needed.</p>}
           </form>}
         </section>)}

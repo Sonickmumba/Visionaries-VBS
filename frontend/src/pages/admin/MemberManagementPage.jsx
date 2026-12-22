@@ -1,7 +1,8 @@
+import "../../styles/member-cycles.css";
 import { AdminButton, AdminOnly } from "../../contexts/WorkspaceRole.jsx";
 import { money } from "../../utils/money.js";
 import { MemberInvitation, MembershipApplications } from "./MembershipAccess.jsx";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   BadgeCheck,
   ClipboardList,
@@ -61,12 +62,12 @@ function initials(member) {
     .toUpperCase() || "M";
 }
 
-function isEnrolledInActiveCycle(member) {
+function hasActiveMembership(member) {
   return Boolean(member?.active_cycle_member_id || member?.active_cycle_member_status === "ACTIVE");
 }
 
 function EnrollmentButton({ member, onEnroll }) {
-  const enrolled = isEnrolledInActiveCycle(member);
+  const enrolled = hasActiveMembership(member);
   return (
     <AdminButton
       type="button"
@@ -77,7 +78,7 @@ function EnrollmentButton({ member, onEnroll }) {
       className={enrolled ? "member-enrolled-button" : ""}
       title={enrolled ? `Enrolled${member?.active_cycle_name ? ` in ${member.active_cycle_name}` : ""}` : "Enroll in active cycle"}
     >
-      {enrolled ? "Enrolled" : "Enroll"}
+      {enrolled ? member.enrolled_current === false ? "Other cycle" : "Enrolled" : "Enroll"}
     </AdminButton>
   );
 }
@@ -181,23 +182,29 @@ function MemberForm({ form, setForm, errors, editing }) {
 
 function MemberDetail({ memberApi, detail, tab, setTab, onBack, onEdit, onToggle }) {
   const member = detail?.data;
-  const transactions = detail?.transactions || [];
-  const declarations = detail?.declarations || [];
   const cycleMemberships = detail?.cycleMemberships || [];
-  const stats = detail?.declarationStats || {};
-
-  const savings = transactions
-    .filter((item) => item.transaction_type === "SAVINGS_DEPOSIT")
-    .reduce((sum, item) => sum + Number(item.amount || 0), 0);
-  const loanIn = transactions
-    .filter((item) => ["LOAN_DISBURSEMENT", "LOAN_TOP_UP", "CONVERTED_PENALTY_LOAN"].includes(item.transaction_type))
-    .reduce((sum, item) => sum + Number(item.amount || 0), 0);
-  const repayments = transactions
-    .filter((item) => ["PRINCIPAL_REPAYMENT", "LOAN_INTEREST_REPAYMENT"].includes(item.transaction_type))
-    .reduce((sum, item) => sum + Number(item.amount || 0), 0);
-  const penalties = transactions
-    .filter((item) => item.transaction_type === "PENALTY_ASSESSMENT")
-    .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const stats = detail.overview || detail.declarationStats || {};
+  const { savings, borrowed: loanIn, repayments, penalties } = stats;
+  const current = cycleMemberships.filter(row => row.cycle_status === "ACTIVE");
+  const [history, setHistory] = useState(null);
+  const [page, setPage] = useState(1);
+  const hasHistory = ["statement", "audit", "savings", "loans", "penalties", "declarations"].includes(tab);
+  useEffect(() => {
+    if (!hasHistory) return;
+    let active = true;
+    const url = tab === "audit" ? `/audit?entityTable=members&entityId=${member.id}&limit=20&page=${page}`
+      : `/members/${member.id}?section=${tab}&page=${page}`;
+    memberApi(url)
+      .then(result => { if (active) setHistory(result); })
+      .catch(error => { if (active) setHistory({ error: error.message || "Could not load history" }); });
+    return () => { active = false; };
+  }, [member.id, memberApi, tab, page, hasHistory]);
+  function changePage(next) {
+    setHistory(null);
+    setPage(next);
+  }
+  const transactions = history?.data || [];
+  const declarations = transactions;
 
   return (
     <Page
@@ -231,7 +238,7 @@ function MemberDetail({ memberApi, detail, tab, setTab, onBack, onEdit, onToggle
         </AdminButton>
       </div>
 
-      <AdminOnly><MemberInvitation member={member} api={memberApi} /></AdminOnly>
+
       <section className="member-profile mb-5 grid gap-3 rounded-app border border-mist bg-cream p-4 shadow-soft md:grid-cols-2 xl:grid-cols-4">
         <div className="grid min-w-0 grid-cols-[auto_1fr] items-center gap-x-2.5">
           <BadgeCheck size={18} aria-hidden="true" />
@@ -256,7 +263,7 @@ function MemberDetail({ memberApi, detail, tab, setTab, onBack, onEdit, onToggle
       </section>
 
       <div className="metrics member-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <Metric title="Savings Principal" value={money(savings)} note="Ledger deposits" icon={PiggyBank} />
+        <Metric title="Savings Principal" value={money(savings)} note="All cycles · deposits" icon={PiggyBank} />
         <Metric title="Borrowed" value={money(loanIn)} note={`${money(repayments)} repaid`} tone="blue" icon={BadgeCheck} />
         <Metric title="Approved Declarations" value={stats.approved || 0} note={`${stats.awaitingReview || 0} awaiting review`} tone="green" icon={ClipboardList} />
         <Metric title="Penalties" value={money(penalties)} note="Assessed to date" tone="amber" icon={ClipboardList} />
@@ -264,11 +271,15 @@ function MemberDetail({ memberApi, detail, tab, setTab, onBack, onEdit, onToggle
 
       <Tabs
         active={tab}
-        onChange={setTab}
+        onChange={next => { if (next !== tab) { changePage(1); setTab(next); } }}
         label="Member detail tabs"
         tabs={[
           { id: "overview", label: "Overview" },
-          { id: "cycles", label: "Cycles" },
+          { id: "savings", label: "Savings" },
+          { id: "loans", label: "Loans" },
+          { id: "penalties", label: "Penalties" },
+          { id: "cycles", label: "Cycles · Membership history" },
+          { id: "access", label: "Account access" },
           { id: "declarations", label: "Declarations" },
           { id: "statement", label: "Statement" },
           { id: "audit", label: "Audit" },
@@ -287,6 +298,18 @@ function MemberDetail({ memberApi, detail, tab, setTab, onBack, onEdit, onToggle
         </section>
       ) : null}
 
+      {tab === "access" && <section className="panel ui6-access">
+        <h2>Account access</h2>
+        <dl className="ui6-grid">
+          <div><dt>Member profile</dt><dd>{member.is_active ? "Active" : "Inactive"}</dd></div>
+          <div><dt>Active cycle enrolment</dt><dd>{current.map(row => row.cycle_name + " · " + row.status).join(", ") || "None"}</dd></div>
+          <div><dt>Application</dt><dd>{member.membership_state || "No linked account"}</dd></div>
+          <div><dt>Email verification</dt><dd>{!member.user_id ? "No linked account" : member.email_verified_at ? "Verified" : "Unverified"}</dd></div>
+          <div><dt>Login access</dt><dd>{!member.user_id ? "Not linked" : member.membership_state !== "APPROVED" ? "Not approved" :
+            !member.email_verified_at ? "Awaiting verification" : member.login_active ? "Enabled" : member.suspended_by_membership ? "Suspended by membership" : "Suspended"}</dd></div>
+        </dl>
+        <AdminOnly><MemberInvitation key={member.id} member={member} api={memberApi} /></AdminOnly>
+      </section>}
       {tab === "cycles" ? (
         <DataTable
           columns={["Cycle", "Status", "Joined", "Minimum Borrowing"]}
@@ -300,6 +323,8 @@ function MemberDetail({ memberApi, detail, tab, setTab, onBack, onEdit, onToggle
         />
       ) : null}
 
+      {hasHistory && (!history ? <Skeleton lines={4} /> : history.error ?
+        <Alert tone="danger" title="History unavailable">{history.error}</Alert> : <>
       {tab === "declarations" ? (
         <DataTable
           columns={["Cycle", "Month", "Submitted", "Savings", "Loan Request", "Repayment", "Status"]}
@@ -316,19 +341,27 @@ function MemberDetail({ memberApi, detail, tab, setTab, onBack, onEdit, onToggle
         />
       ) : null}
 
-      {tab === "statement" || tab === "audit" ? (
+      {tab === "audit" && <DataTable columns={["Date", "Action", "Actor", "Reason"]}
+        rows={transactions.map(row => [dateOnly(row.created_at), row.action, row.actor_email || "—", row.reason || "—"])}
+        empty="No profile audit entries." />}
+      {tab !== "declarations" && tab !== "audit" ? (
         <DataTable
-          columns={["Date", "Type", "Amount", "Description", "Reference"]}
+          columns={["Posted", "Cycle", "Type", "Amount", "Status", "Description", "Reference"]}
           rows={transactions.map((item) => [
-            dateOnly(item.posted_at),
+            dateOnly(item.posted_at), item.cycle_name,
             item.transaction_type,
-            money(item.amount),
+            money(item.amount), item.is_reversal ? "Reversal" : item.reversed ? "Reversed" : "Posted",
             item.description || "-",
             item.reference || item.id,
           ])}
           empty="No ledger transactions found."
         />
       ) : null}
+      <div className="button-row">
+        <Button disabled={page === 1} onClick={() => changePage(page - 1)}>Previous</Button>
+        <span>Page {page}</span>
+        <Button disabled={!(history.hasMore || page < history.pagination?.totalPages)} onClick={() => changePage(page + 1)}>Next</Button>
+      </div></>)}
     </Page>
   );
 }
@@ -347,6 +380,7 @@ function MemberCards({ members, busy, onView, onEdit, onEnroll, onToggle }) {
             </div>
             <Badge text={member.is_active ? "ACTIVE" : "INACTIVE"} tone={member.is_active ? "green" : "red"} />
           </div>
+          <small>Current cycle · {member.enrolled_current == null ? "—" : member.enrolled_current ? "Enrolled" : "Not enrolled"}</small>
           <div className="member-card-values grid gap-2.5 md:grid-cols-3">
             <div className="grid gap-1 rounded-app border border-mist bg-cream p-3">
               <span className="whitespace-nowrap text-[11px] font-black uppercase text-charcoal/70">Savings</span>
@@ -408,24 +442,28 @@ export function MemberManagementPage({
   const [enrollForm, setEnrollForm] = useState({ memberId: "", cycleId: "" });
   const [enrollErrors, setEnrollErrors] = useState({});
 
-  const selectedDetailMember = detail?.data || null;
+  const appliedFilters = useRef({ term: "", status: "" });
 
-  async function loadMembers(page = pagination.page) {
+  const listRequest = useRef(0);
+  async function loadMembers(page = pagination.page, term = appliedFilters.current.term, status = appliedFilters.current.status) {
+    const request = ++listRequest.current;
     setLoading(true);
     setError("");
     try {
       const params = new URLSearchParams();
       params.set("page", String(page));
       params.set("limit", "10");
-      if (searchTerm) params.set("search", searchTerm);
-      if (statusFilter) params.set("status", statusFilter);
+      if (term.trim()) params.set("search", term.trim());
+      if (status) params.set("status", status);
       const response = await memberApi(`/members?${params.toString()}`);
+      if (request !== listRequest.current) return;
+      appliedFilters.current = { term, status };
       setMembers(response.data || []);
       setPagination(response.pagination || { page, totalPages: 1 });
     } catch (err) {
-      setError(err.message || "Members could not load.");
+      if (request === listRequest.current) setError(err.message || "Members could not load.");
     } finally {
-      setLoading(false);
+      if (request === listRequest.current) setLoading(false);
     }
   }
 
@@ -438,17 +476,31 @@ export function MemberManagementPage({
     }
   }
 
+  const listPosition = useRef(0);
+  const detailRequest = useRef(0);
+  function backToList() {
+    detailRequest.current++;
+    setDetailLoading(false);
+    setDetail(null);
+    requestAnimationFrame(() => window.scrollTo(0, listPosition.current));
+  }
   async function loadDetail(memberId) {
+    if (!detail) {
+      listPosition.current = window.scrollY;
+      window.scrollTo(0, 0);
+    }
+    const request = ++detailRequest.current;
     setDetailLoading(true);
     setError("");
     try {
-      const response = await memberApi(`/members/${memberId}`);
+      const response = await memberApi(`/members/${memberId}?section=overview`);
+      if (request !== detailRequest.current) return;
       setDetail(response);
       setDetailTab("overview");
     } catch (err) {
-      setError(err.message || "Member detail could not load.");
+      if (request === detailRequest.current) setError(err.message || "Member detail could not load.");
     } finally {
-      setDetailLoading(false);
+      if (request === detailRequest.current) setDetailLoading(false);
     }
   }
 
@@ -566,122 +618,7 @@ export function MemberManagementPage({
     ];
   }, [members, pagination.total]);
 
-  if (detail || detailLoading) {
-    return detailLoading ? (
-      <Page title="Member Detail" actions={<Button type="button" variant="secondary" onClick={() => setDetail(null)}>Back</Button>}>
-        <Skeleton lines={8} />
-      </Page>
-    ) : (
-      <MemberDetail
-        memberApi={memberApi}
-        detail={detail}
-        tab={detailTab}
-        setTab={setDetailTab}
-        onBack={() => setDetail(null)}
-        onEdit={openEdit}
-        onToggle={toggleStatus}
-      />
-    );
-  }
-
-  return (
-    <Page
-      title="Members"
-      className="members-page"
-      actions={(
-        <>
-          <AdminButton type="button" icon={Plus} onClick={openCreate}>Create Member</AdminButton>
-          <AdminButton type="button" variant="secondary" icon={UserPlus} onClick={() => openEnroll()}>Enroll Member</AdminButton>
-          <Button type="button" variant="secondary" icon={RefreshCw} onClick={() => loadMembers(pagination.page)} loading={loading}>Refresh</Button>
-        </>
-      )}
-    >
-      {message ? <Alert tone="success" title="Member action complete">{message}</Alert> : null}
-      <DevEmailLink delivery={devDelivery} title="Development member invitation link" />
-      {error ? <Alert tone="danger" title="Member action failed">{error}</Alert> : null}
-
-      <div className="metrics member-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {metrics.map((metric) => <Metric key={metric.title} {...metric} />)}
-      </div>
-
-      <section className="panel member-filters mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
-        <div className="form-grid three grid gap-3 md:grid-cols-3">
-          <Field label="Search members" value={searchTerm} onChange={setSearchTerm} placeholder="Name or member code" />
-          <Select
-            label="Status"
-            value={statusFilter}
-            onChange={setStatusFilter}
-            placeholder="All statuses"
-            options={[
-              { value: "ACTIVE", label: "Active" },
-              { value: "INACTIVE", label: "Inactive" },
-            ]}
-          />
-          <div className="button-row member-search-actions flex flex-wrap items-end gap-2.5 self-end">
-            <Button type="button" icon={Search} onClick={() => loadMembers(1)}>Search</Button>
-            <Button type="button" variant="secondary" onClick={() => { setSearchTerm(""); setStatusFilter(""); }}>Clear</Button>
-          </div>
-        </div>
-      </section>
-
-      <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
-        <div className="panel-head mb-3 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-extrabold text-charcoal">Member List</h2>
-          <AdminOnly><MembershipApplications api={memberApi} refresh={() => loadMembers(1)} /></AdminOnly>
-        </div>
-        <div className="member-list-mobile-actions mobile-only grid gap-2" aria-label="Member list quick actions">
-          <AdminButton type="button" icon={Plus} onClick={openCreate}>Create</AdminButton>
-          <AdminButton type="button" variant="secondary" icon={UserPlus} onClick={() => openEnroll()}>Enroll</AdminButton>
-          <Button type="button" variant="secondary" icon={RefreshCw} onClick={() => loadMembers(pagination.page)} loading={loading}>Refresh</Button>
-        </div>
-        {loading ? <Skeleton lines={6} /> : members.length ? (
-          <>
-            <MemberCards members={members} busy={busy} onView={loadDetail} onEdit={openEdit} onEnroll={openEnroll} onToggle={toggleStatus} />
-            <div className="member-desktop-table">
-              <DataTable
-                columns={["Member", "Code", "Phone", "Savings Principal", "Borrowed", "Declaration", "Approved", "Status", "Action"]}
-                rows={members.map((member) => [
-                  memberName(member),
-                  member.member_code || "-",
-                  member.phone || "-",
-                  money(member.savings_principal),
-                  money(member.cumulative_borrowed),
-                  <Badge text={member.current_declaration_status || "NONE"} tone={badgeTone(member.current_declaration_status)} />,
-                  member.approved_declarations || 0,
-                  <Badge text={member.is_active ? "ACTIVE" : "INACTIVE"} tone={member.is_active ? "green" : "red"} />,
-                  <div className="button-row compact flex flex-nowrap items-center gap-1.5">
-                    <Button type="button" variant="secondary" size="sm" onClick={() => loadDetail(member.id)}>View Details</Button>
-                    <AdminButton type="button" variant="secondary" size="sm" onClick={() => openEdit(member)}>Edit</AdminButton>
-                    <EnrollmentButton member={member} onEnroll={openEnroll} />
-                    <AdminButton
-                      type="button"
-                      variant={member.is_active ? "danger" : "secondary"}
-                      size="sm"
-                      onClick={() => toggleStatus(member)}
-                      loading={busy === `toggle-${member.id}`}
-                    >
-                      {member.is_active ? "Deactivate" : "Activate"}
-                    </AdminButton>
-                  </div>,
-                ])}
-              />
-            </div>
-            <Pagination
-              page={pagination.page || 1}
-              totalPages={pagination.totalPages || 1}
-              disabled={loading}
-              onPageChange={loadMembers}
-            />
-          </>
-        ) : (
-          <EmptyState
-            title="No members found"
-            message="Create members, then enroll them into a cycle so their savings, borrowing, declarations, and penalties can be tracked."
-            action={<AdminButton type="button" onClick={openCreate}>Create Member</AdminButton>}
-          />
-        )}
-      </section>
-
+  const memberModal = (
       <Modal
         open={Boolean(formMode)}
         title={formMode === "edit" ? "Edit Member" : "Create Member"}
@@ -702,6 +639,118 @@ export function MemberManagementPage({
         </form>
       </Modal>
 
+  );
+  if (detail || detailLoading) {
+    return detailLoading ? (
+      <Page title="Member Detail" actions={<Button type="button" variant="secondary" onClick={backToList}>Back</Button>}>
+        <Skeleton lines={8} />
+      </Page>
+    ) : (
+      <>{memberModal}{error && <Alert tone="danger" title="Member action failed">{error}</Alert>}<MemberDetail
+        memberApi={memberApi}
+        detail={detail}
+        tab={detailTab}
+        setTab={setDetailTab}
+        onBack={backToList}
+        onEdit={openEdit}
+        onToggle={toggleStatus}
+      /></>
+    );
+  }
+
+  return (
+    <Page
+      title="Members"
+      className="members-page"
+      actions={(
+        <>
+          <AdminButton type="button" icon={Plus} onClick={openCreate}>Add member</AdminButton>
+          <AdminButton type="button" variant="secondary" icon={UserPlus} onClick={() => openEnroll()}>Enroll Member</AdminButton>
+          <Button type="button" variant="secondary" icon={RefreshCw} onClick={() => loadMembers(pagination.page)} loading={loading}>Refresh</Button>
+        </>
+      )}
+    >
+      {message ? <Alert tone="success" title="Member action complete">{message}</Alert> : null}
+      <DevEmailLink delivery={devDelivery} title="Development member invitation link" />
+      {error ? <Alert tone="danger" title="Member action failed">{error}</Alert> : null}
+
+      <div className="metrics member-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        {metrics.map((metric) => <Metric key={metric.title} {...metric} />)}
+      </div>
+
+      <form onSubmit={e => { e.preventDefault(); loadMembers(1, searchTerm, statusFilter); }} className="panel member-filters mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
+        <div className="form-grid three grid gap-3 md:grid-cols-3">
+          <Field label="Search members" value={searchTerm} onChange={setSearchTerm} placeholder="Name or member code" />
+          <Select
+            label="Status"
+            value={statusFilter}
+            onChange={setStatusFilter}
+            placeholder="All statuses"
+            options={[
+              { value: "ACTIVE", label: "Active" },
+              { value: "INACTIVE", label: "Inactive" },
+            ]}
+          />
+          <div className="button-row member-search-actions flex flex-wrap items-end gap-2.5 self-end">
+            <Button type="submit" icon={Search}>Search</Button>
+            <Button type="button" variant="secondary" onClick={() => { setSearchTerm(""); setStatusFilter(""); loadMembers(1, "", ""); }}>Clear</Button>
+          </div>
+        </div>
+      </form>
+
+      <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
+        <div className="panel-head mb-3 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-lg font-extrabold text-charcoal">Member List</h2>
+          <AdminOnly><MembershipApplications api={memberApi} refresh={() => loadMembers(1)} /></AdminOnly>
+        </div>
+        <div className="member-list-mobile-actions mobile-only grid gap-2" aria-label="Member list quick actions">
+          <AdminButton type="button" icon={Plus} onClick={openCreate}>Create</AdminButton>
+          <AdminButton type="button" variant="secondary" icon={UserPlus} onClick={() => openEnroll()}>Enroll</AdminButton>
+          <Button type="button" variant="secondary" icon={RefreshCw} onClick={() => loadMembers(pagination.page)} loading={loading}>Refresh</Button>
+        </div>
+        {loading ? <Skeleton lines={6} /> : members.length ? (
+          <>
+            <MemberCards members={members} busy={busy} onView={loadDetail} onEdit={openEdit} onEnroll={openEnroll} onToggle={toggleStatus} />
+            <div className="member-desktop-table">
+              <DataTable
+                columns={["Member", "Savings Principal", "Borrowed", "Declaration", "Status", "Action"]}
+                rows={members.map((member) => [
+                  <div className="ui6-identity"><strong>{memberName(member)}</strong>
+                    <small>{member.member_code || "No code"} · {member.phone || "No phone"}</small></div>,
+                  money(member.savings_principal),
+                  money(member.cumulative_borrowed),
+                  <div className="ui6-identity">
+                    <Badge text={member.current_declaration_status || "NONE"} tone={badgeTone(member.current_declaration_status)} />
+                    <small>{member.approved_declarations || 0} approved</small>
+                  </div>,
+                  <div className="ui6-identity">
+                    <Badge text={member.is_active ? "ACTIVE" : "INACTIVE"} tone={member.is_active ? "green" : "red"} />
+                    <small>{member.enrolled_current == null ? "—" : member.enrolled_current ? "Enrolled this cycle" : "Not enrolled this cycle"}</small>
+                  </div>,
+                  <div className="ui6-actions">
+                    <Button type="button" variant="secondary" size="sm" onClick={() => loadDetail(member.id)}>View Details</Button>
+                    <EnrollmentButton member={member} onEnroll={openEnroll} />
+                  </div>,
+                ])}
+              />
+            </div>
+            <Pagination
+              page={pagination.page || 1}
+              totalPages={pagination.totalPages || 1}
+              disabled={loading}
+              onPageChange={loadMembers}
+            />
+          </>
+        ) : (
+          <EmptyState
+            title="No members found"
+            message={searchTerm || statusFilter ? "Try another name, member code or status." : "Add a member to begin enrolment."}
+            action={<AdminButton type="button" onClick={openCreate}>Add member</AdminButton>}
+          />
+        )}
+      </section>
+
+      {memberModal}
       <Modal
         open={enrollOpen}
         title="Enroll Member"

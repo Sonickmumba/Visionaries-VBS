@@ -135,7 +135,7 @@ export function dashboardViewModel(data) {
       },
       {
         title: "Unpaid Penalties",
-        value: money(penalties),
+        value: money(totals.penalties),
         note: "Needs follow-up",
         tone: penalties > 0 ? "red" : "amber",
         icon: AlertTriangle,

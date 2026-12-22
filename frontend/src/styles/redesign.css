@@ -2031,3 +2031,33 @@ button,
 .declaration-review .ui-modal-body h2 { margin: 0; font-size: 22px; font-weight: 700; }
 .review-edit { display: flex; align-items: center; justify-content: space-between; }
 .review-edit button { color: #08684b; font-weight: 700; min-height: 44px; min-width: 44px; }
+
+/* Financial registers. Keep only the comparison view tabular at phone widths. */
+.app-shell .table-wrap.comparison {
+  max-height: 65vh;
+  overflow: auto;
+  max-width: 100%;
+}
+.app-shell .comparison table { display: table; min-width: 100%; width: max-content; border-collapse: separate; border-spacing: 0; }
+.app-shell .comparison thead { display: table-header-group; }
+.app-shell .comparison tbody { display: table-row-group; }
+.app-shell .comparison tr { display: table-row; }
+.app-shell .comparison :is(th,td) { display: table-cell; padding: 10px 14px; }
+.app-shell .comparison td::before { content: none; }
+.app-shell .comparison .member-column {
+  position: sticky;
+  left: 0;
+  max-width: min(38vw, 260px);
+  overflow-wrap: anywhere;
+  white-space: normal;
+  background: var(--ui-paper);
+  box-shadow: 1px 0 var(--ui-mist);
+}
+.app-shell .comparison th.member-column { z-index: 2; background: var(--ui-cream); }
+.app-shell .striped tbody tr:nth-child(even) td { background: var(--ui-cream); }
+.app-shell .comparison tbody tr:is(.selected-row,:focus-within) td { background: var(--ui-mint); }
+@media (max-width: 767px) {
+  .app-shell .comparison th { position: sticky; top: 0; z-index: 1; }
+  .app-shell .comparison td { height: 48px; }
+  .app-shell .comparison .amount-column { white-space: nowrap; }
+}

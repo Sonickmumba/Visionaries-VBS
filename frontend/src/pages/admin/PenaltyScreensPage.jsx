@@ -1,3 +1,4 @@
+import { financialError, financialMessages } from "../../utils/financialFeedback.js";
 import { AdminButton } from "../../contexts/WorkspaceRole.jsx";
 import { TransactionFeedback } from "../../components/ui/index.jsx";
 import { money } from "../../utils/money.js";
@@ -354,7 +355,7 @@ export function PenaltyScreensPage({
       setPagination(response.pagination || { page, totalPages: 1 });
       if (selected) setSelected((response.data || []).find((item) => item.id === selected.id) || selected);
     } catch (err) {
-      setError(err.message || "Penalties could not load.");
+      setError(financialMessages[financialError(err, "calculation")]);
     } finally {
       setLoading(false);
     }
@@ -417,7 +418,7 @@ export function PenaltyScreensPage({
       await loadPenalties(1);
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
-      else setError(err.message || "Penalty could not be assessed.");
+      else setError(financialMessages[financialError(err)]);
     } finally {
       setBusy("");
     }
@@ -441,8 +442,8 @@ export function PenaltyScreensPage({
       await loadPenalties(pagination.page);
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
-      else if (err.reviewId) { setMessage({ title: err.message, reviewId: err.reviewId }); setSelected(null); }
-      else setError(err.message || "Penalty action failed.");
+      else if (err.reviewId) { setMessage({ reviewId: err.reviewId }); setSelected(null); }
+      else setError(financialMessages[financialError(err)]);
     } finally {
       setBusy("");
     }
@@ -472,7 +473,7 @@ export function PenaltyScreensPage({
       )}
     >
       <PeriodSummary cycle={context?.cycle} month={context?.cycleMonth} scope="No active month" />
-      <TransactionFeedback message={message} />
+      <TransactionFeedback message={message} onDone={() => setMessage("")} />
       {error ? <Alert tone="danger" title="Penalty action failed">{error}</Alert> : null}
       {errors.context ? <Alert tone="danger" title="Penalty context unavailable">{errors.context}</Alert> : null}
 

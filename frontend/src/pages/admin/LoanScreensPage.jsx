@@ -1,6 +1,7 @@
+import { financialError, financialMessages } from "../../utils/financialFeedback.js";
 import { AdminButton } from "../../contexts/WorkspaceRole.jsx";
 import { TransactionFeedback } from "../../components/ui/index.jsx";
-import { money } from "../../utils/money.js";
+import { hasAmount, money } from "../../utils/money.js";
 import { PeriodSummary } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -182,7 +183,7 @@ function DetailValue({ label, value }) {
 }
 
 function LoanHero({ context, metrics }) {
-  const requestedTotal = metrics.find((metric) => metric.title === "Requested Total")?.value || money(0);
+  const requestedTotal = metrics.find((metric) => metric.title === "Requested Total")?.value ?? "—";
   return (
     <section className="loan-hero mb-4 grid gap-4 rounded-mobile bg-gradient-to-br from-forest via-emerald to-forest p-5 text-cream shadow-lift md:grid-cols-[minmax(0,1fr)_auto]" aria-label="Loan desk overview">
       <div>
@@ -366,7 +367,7 @@ export function LoanScreensPage({
       setRequests(response.data || []);
       if (selected) setSelected((response.data || []).find((item) => item.id === selected.id) || selected);
     } catch (err) {
-      setError(err.message || "Loan requests could not load.");
+      setError(financialMessages[financialError(err, "calculation")]);
     } finally {
       setLoading(false);
     }
@@ -422,7 +423,7 @@ export function LoanScreensPage({
       await loadRequests();
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
-      else setError(err.message || "Loan request could not be created.");
+      else setError(financialMessages[financialError(err)]);
     } finally {
       setBusy("");
     }
@@ -437,12 +438,12 @@ export function LoanScreensPage({
     try {
       const response = await postLoanRepayment({ form: repaymentForm, context, loansApi });
       setModal("");
-      setMessage({ title: "Loan repayment posted.", member: memberName(context.members?.find(row => row.cycle_member_id === repaymentForm.cycleMemberId)), record: response?.data });
+      setMessage({ title: "Loan repayment posted.", member: memberName(context.members?.find(row => row.cycle_member_id === repaymentForm.cycleMemberId)), record: response?.data, month: context?.cycleMonth?.month_number, operator: response?.data?.recorded_by_name, date: response?.data?.created_at });
       await loadRequests();
       if (repaymentForm.cycleMemberId) await loadMemberLedger(repaymentForm.cycleMemberId);
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
-      else setError(err.message || "Loan repayment could not be posted.");
+      else setError(financialMessages[financialError(err)]);
     } finally {
       setBusy("");
     }
@@ -460,7 +461,7 @@ export function LoanScreensPage({
       await loadRequests();
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
-      else setError(err.message || "Loan request could not be approved.");
+      else setError(financialMessages[financialError(err)]);
     } finally {
       setBusy("");
     }
@@ -478,7 +479,7 @@ export function LoanScreensPage({
       await loadRequests();
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
-      else setError(err.message || "Loan request could not be rejected.");
+      else setError(financialMessages[financialError(err)]);
     } finally {
       setBusy("");
     }
@@ -491,12 +492,12 @@ export function LoanScreensPage({
     setError("");
     try {
       const response = await disburseLoanRequest({ request: selected, loansApi });
-      setMessage({ title: "Loan disbursed and posted to ledger.", member: memberName(selected), record: response?.data });
+      setMessage({ title: "Loan disbursed and posted to ledger.", member: memberName(selected), record: response?.data, month: selected.month_number ?? (selected.cycle_month_id === context?.cycleMonth?.id ? context?.cycleMonth?.month_number : undefined), operator: response?.data?.recorded_by_name, date: response?.data?.created_at });
       await loadRequests();
       await loadMemberLedger(selected.cycle_member_id);
     } catch (err) {
-      if (err.reviewId) { setMessage({ title: err.message, reviewId: err.reviewId }); setSelected(null); }
-      else setError(err.message || "Loan could not be disbursed.");
+      if (err.reviewId) { setMessage({ reviewId: err.reviewId }); setSelected(null); }
+      else setError(financialMessages[financialError(err)]);
     } finally {
       setBusy("");
     }
@@ -510,7 +511,7 @@ export function LoanScreensPage({
       setLedger(response);
       setActiveTab("ledger");
     } catch (err) {
-      setError(err.message || "Member loan ledger could not load.");
+      setError(financialMessages[financialError(err, "calculation")]);
     } finally {
       setBusy("");
     }
@@ -520,12 +521,14 @@ export function LoanScreensPage({
     const pending = totals ? Number(totals.pending) : requests.filter((request) => request.status === "PENDING").length;
     const approved = totals ? Number(totals.approved) : requests.filter((request) => request.status === "APPROVED").length;
     const disbursed = totals ? Number(totals.disbursed) : requests.filter((request) => request.is_disbursed).length;
-    const requestedTotal = totals ? Number(totals.requested) : requests.reduce((sum, request) => sum + Number(request.requested_amount || 0), 0);
+    const requestedTotal = totals ? totals.requested
+      : requests.length && requests.every(request => hasAmount(request.requested_amount))
+        ? requests.reduce((sum, request) => sum + Number(request.requested_amount), 0) : null;
     return [
       { title: "Pending", value: pending, note: "Needs review", tone: "amber", icon: ClipboardList },
       { title: "Approved", value: approved, note: "Ready for payout", tone: "blue", icon: CheckCircle2 },
       { title: "Disbursed", value: disbursed, note: "Posted to ledger", icon: Banknote },
-      { title: "Requested Total", value: money(requestedTotal), note: "All requests", tone: "teal", icon: BadgeDollarSign },
+      { title: "Requested Total", value: money(requestedTotal), note: totals ? "All matching requests" : "This page", tone: "teal", icon: BadgeDollarSign },
     ];
   }, [requests,totals]);
 
@@ -544,7 +547,7 @@ export function LoanScreensPage({
       <PeriodSummary cycle={context?.cycle} month={context?.cycleMonth} scope="No active month" />
       <LoanHero context={context} metrics={metrics} />
 
-      <TransactionFeedback message={message} />
+      <TransactionFeedback message={message} onDone={() => setMessage("")} />
       {error ? <Alert tone="danger" title="Loan action failed">{error}</Alert> : null}
       {errors.context ? <Alert tone="danger" title="Loan context unavailable">{errors.context}</Alert> : null}
 

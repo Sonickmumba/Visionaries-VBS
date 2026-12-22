@@ -1,4 +1,4 @@
-import { money } from "../../utils/money.js";
+import { displayAmount, money } from "../../utils/money.js";
 import React, { useEffect, useMemo, useState } from "react";
 import { Banknote, Bell, ChevronRight, ClipboardList, FileBarChart, FileText, LogOut, Menu, PiggyBank, ShieldCheck, Sparkles, AlertTriangle, HandCoins } from "lucide-react";
 import { DeliveryPreferences } from "../DeliveryPreferences.jsx";
@@ -11,7 +11,7 @@ import {
   Skeleton,
 } from "../../components/ui/index.jsx";
 import { Page } from "../../layouts/AppLayouts.jsx";
-import { chooseActiveMembership, memberDashboardTotals } from "./MemberDashboardPage.jsx";
+import { chooseActiveMembership, dashboardDisplay } from "./MemberDashboardPage.jsx";
 import "../../styles/member-more.css";
 
 
@@ -53,7 +53,7 @@ export function MemberMorePage({ setPage, onLogout, memberApi = api, initialData
   }, []);
 
   const name = memberName(data?.me?.member);
-  const totals = useMemo(() => memberDashboardTotals(data), [data]);
+  const totals = useMemo(() => dashboardDisplay(data), [data]);
   const estimatedShareout = Math.max(0, totals.accumulatedSavings - totals.outstandingLoan - totals.penaltyDue - totals.commonInterestDue);
 
   const menu = [
@@ -107,7 +107,7 @@ export function MemberMorePage({ setPage, onLogout, memberApi = api, initialData
                 <div>
                   <span className="member-cycle-position-icon purple"><Sparkles size={16} aria-hidden="true" /></span>
                   <strong>Estimated Shareout</strong>
-                  <span>{money(estimatedShareout)}</span>
+                  <span>{money(displayAmount(estimatedShareout, totals.accumulatedSavings, totals.outstandingLoan, totals.penaltyDue, totals.commonInterestDue))}</span>
                 </div>
               </div>
             </section>

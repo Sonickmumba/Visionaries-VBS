@@ -1,4 +1,4 @@
-import { money } from "../../utils/money.js";
+import { displayAmount, money } from "../../utils/money.js";
 import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Banknote, Bell, Eye, EyeOff, ChevronDown, ClipboardList, FileBarChart, FileText, Menu, PiggyBank, Receipt, RefreshCw, Scale } from "lucide-react";
 import { api } from "../../api/client.js";
@@ -101,6 +101,31 @@ export function memberDashboardTotals(portal) {
       unborrowedMoney: Number(financialPosition.unborrowed_money || 0),
       commonInterestPool: Number(financialPosition.common_interest_pool || 0),
       totalAccumulatedSavings: Number(financialPosition.total_accumulated_savings || 0),
+    },
+  };
+}
+
+// Availability is a display concern. Preserve the original totals for all financial logic.
+export function dashboardDisplay(portal) {
+  const result = memberDashboardTotals(portal);
+  const values = portal?.statement?.totals || {};
+  const membership = portal?.activeMembership;
+  const pool = portal?.statement?.financialPosition || {};
+  return {
+    ...result,
+    savingsPrincipal: values.savings_principal,
+    savingsInterest: values.savings_interest,
+    accumulatedSavings: displayAmount(result.accumulatedSavings, values.savings_principal, values.savings_interest),
+    outstandingLoan: displayAmount(result.outstandingLoan, values.borrowed, values.principal_repaid, values.loan_interest_assessed, values.loan_interest_repaid),
+    penaltyDue: displayAmount(result.penaltyDue, values.penalties, values.penalties_paid),
+    commonInterestDue: displayAmount(result.commonInterestDue, values.common_interest, values.common_interest_paid),
+    savingsCapRemaining: displayAmount(result.savingsCapRemaining, membership?.savings_cap, values.savings_principal),
+    borrowed: values.borrowed,
+    borrowingShortfall: displayAmount(result.borrowingShortfall, values.borrowed, membership?.minimum_borrowing_amount),
+    groupPool: {
+      poolContributions: pool.pool_contributions, loansIssued: pool.loans_issued,
+      unborrowedMoney: pool.unborrowed_money, commonInterestPool: pool.common_interest_pool,
+      totalAccumulatedSavings: pool.total_accumulated_savings,
     },
   };
 }
@@ -312,7 +337,7 @@ export function MemberDashboardPage({
     if (initialPortal === null) load();
   }, []);
 
-  const totals = useMemo(() => memberDashboardTotals(portal), [portal]);
+  const totals = useMemo(() => dashboardDisplay(portal), [portal]);
   const [hidden, setHidden] = useState(false);
   const savingsSummary = <SavingsSummary totals={totals} hidden={hidden} setHidden={setHidden} />;
   const transactions = portal?.statement?.transactions || [];

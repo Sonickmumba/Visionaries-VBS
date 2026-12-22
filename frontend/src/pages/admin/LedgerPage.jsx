@@ -1,3 +1,4 @@
+import { financialError, financialMessages } from "../../utils/financialFeedback.js";
 import { AdminButton, WorkspaceRole } from "../../contexts/WorkspaceRole.jsx";
 import { TransactionFeedback } from "../../components/ui/index.jsx";
 import { money } from "../../utils/money.js";
@@ -218,6 +219,7 @@ function LedgerDetail({
       {detailLoading ? <Skeleton lines={5} /> : (
         <div className="ledger-detail-entries">
           <DataTable
+            caption="Group ledger · Debits and credits are separate account entries, not changes to a member’s balance."
             columns={["Account", "Debit", "Credit", "Memo"]}
             rows={entries.map((entry) => [
               titleCase(entry.account_type),
@@ -284,7 +286,7 @@ export function LedgerPage({
       setTransactions(response.data || []);
       setPagination(response.pagination || { page, totalPages: 1, total: response.data?.length || 0 });
     } catch (err) {
-      setError(err.message || "Ledger could not load.");
+      setError(financialMessages[financialError(err, "calculation")]);
     } finally {
       setLoading(false);
     }
@@ -301,7 +303,7 @@ export function LedgerPage({
       setReversalReason("");
       setErrors({});
     } catch (err) {
-      setError(err.message || "Ledger transaction could not load.");
+      setError(financialMessages[financialError(err, "calculation")]);
     } finally {
       setDetailLoading(false);
     }
@@ -319,8 +321,8 @@ export function LedgerPage({
       await loadLedger();
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
-      else if (err.reviewId) { setMessage({ title: err.message, reviewId: err.reviewId }); setSelected(null); }
-      else setError(err.message || "Ledger transaction could not be reversed.");
+      else if (err.reviewId) { setMessage({ reviewId: err.reviewId }); setSelected(null); }
+      else setError(financialMessages[financialError(err)]);
     } finally {
       setReversing(false);
     }
@@ -370,7 +372,7 @@ export function LedgerPage({
         </>
       )}
     >
-      <TransactionFeedback message={message} />
+      <TransactionFeedback message={message} onDone={() => setMessage("")} />
       {error ? <Alert tone="danger" title="Ledger action failed">{error}</Alert> : null}
 
       <LedgerHero metrics={metrics} />

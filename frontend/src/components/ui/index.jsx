@@ -1,4 +1,5 @@
-import { isMoneyText, money } from "../../utils/money.js";
+import { financialMessages } from "../../utils/financialFeedback.js";
+import { exactMoney, isMoneyText, money } from "../../utils/money.js";
 import React, { useEffect, useId, useRef } from "react";
 import {
   AlertCircle,
@@ -266,7 +267,7 @@ export function Badge({ text, children, tone: fallback = "blue" }) {
 
 export function Card({ title, value, note, tone = "green", icon: Icon = CheckCircle2, children }) {
   return (
-    <section className={cn(`metric ${tone}`, "rounded-app border border-mist border-l-[4px] bg-paper p-4 shadow-soft", cardToneClasses[tone] || cardToneClasses.green)} aria-label={`${title}: ${value}${note ? `. ${note}` : ""}`}>
+    <section className={cn(`metric ${tone}`, "rounded-app border border-mist border-l-[4px] bg-paper p-4 shadow-soft", cardToneClasses[tone] || cardToneClasses.green)} aria-label={React.isValidElement(value) ? title : `${title}: ${value}${note ? `. ${note}` : ""}`}>
       {Icon ? <Icon size={20} aria-hidden="true" /> : null}
       <span>{title}</span>
       <strong>{value}</strong>
@@ -276,18 +277,29 @@ export function Card({ title, value, note, tone = "green", icon: Icon = CheckCir
   );
 }
 
-export function DataTable({ columns, rows, empty = "No records found.", caption }) {
+export function SearchableSelect({ options, label, ...props }) {
+  const [query, setQuery] = React.useState("");
+  if (options.length < 20 || props.disabled) return <Select {...props} label={label} options={options} />;
+  const term = query.trim().toLowerCase();
+  const matches = options.filter(item => item.value === props.value || item.label.toLowerCase().includes(term));
+  return <div className="grid gap-2">
+    <Input label={"Search " + label.toLowerCase()} type="search" value={query} onChange={setQuery} onKeyDown={event => { if (event.key === "Enter") event.preventDefault(); }} />
+    <Select {...props} label={label} options={matches} />
+  </div>;
+}
+
+export function DataTable({ columns, rows, empty = "No records found.", caption, compare = false, selectedIndex, striped = false }) {
   const amounts = columns.map((_, index) => rows.some(row => isMoneyText(row[index])));
   return (
-    <div className="table-wrap overflow-x-auto rounded-app border border-mist" role="region" aria-label={caption || "Data table"} tabIndex="0">
+    <div className={cn("table-wrap overflow-x-auto rounded-app border border-mist", compare && "keep-table-mobile comparison", striped && "striped")} role="region" aria-label={caption || "Data table"} tabIndex="0">
       <table>
         {caption ? <caption>{caption}</caption> : null}
         <thead>
-          <tr>{columns.map((column, i) => <th scope="col" className={amounts[i] ? "amount-column" : undefined} key={column}>{column}</th>)}</tr>
+          <tr>{columns.map((column, i) => <th scope="col" className={amounts[i] ? "amount-column" : columns[i] === "Member" ? "member-column" : undefined} key={column}>{column}</th>)}</tr>
         </thead>
         <tbody>
           {rows.length ? rows.map((row, index) => (
-            <tr key={index}>{row.map((cell, i) => <td key={i} data-label={columns[i]} className={amounts[i] ? "amount-column" : undefined}>{cell}</td>)}</tr>
+            <tr key={index} className={index === selectedIndex ? "selected-row" : undefined}>{row.map((cell, i) => <td key={i} data-label={columns[i]} className={amounts[i] ? "amount-column" : columns[i] === "Member" ? "member-column" : undefined}>{cell}</td>)}</tr>
           )) : (
             <tr><td colSpan={columns.length} className="empty">{empty}</td></tr>
           )}
@@ -447,22 +459,41 @@ export function Alert({ tone = "info", title, children }) {
 export const Toast = Alert;
 
 // Keep the confirmation tied to the response, even if the form is reset or reloaded.
-export function TransactionFeedback({ message }) {
+export function TransactionFeedback({ message, onView, onDone }) {
+  const [details, setDetails] = React.useState(null);
   if (!message) return null;
   if (typeof message === "string") return <Alert tone="success" title={message}><WorkspaceCaption /></Alert>;
-  const { title, member, record, reviewId } = message;
+  const { title, member, record, reviewId, month, operator, date } = message;
+  const status = String(record?.status || "").toUpperCase();
+  const state = reviewId ? "pending" : ({
+    PENDING:"pending", PENDING_REVIEW:"pending", ACCEPTED:"accepted", PROCESSING:"processing",
+    FAILED:"failed", REJECTED:"rejected",
+  })[status] || message.state || (record?.id || record?.ledger_transaction_id ? "posted" : "accepted");
+  const posted = state === "posted";
   const reference = reviewId || record?.ledger_transaction_id || record?.id;
+  const tone = posted ? "success" : ["failed", "expired", "rejected", "unknown"].includes(state) ? "danger" : "info";
+  const heading = posted ? title || financialMessages.posted : financialMessages[state] || financialMessages.unknown;
   return (
-    <Alert tone={reviewId ? "info" : "success"} title={reviewId ? "Pending review" : title}>
+    <Alert tone={tone} title={heading}>
       <WorkspaceCaption />
-      {reviewId && <p>{title}</p>}
       <dl className="financial-breakdown">
         {member && <div><dt>Member</dt><dd>{member}</dd></div>}
-        {record?.amount != null && <div><dt>Amount</dt><dd>{money(record.amount)}</dd></div>}
-        {record?.principal_amount != null && <div><dt>Principal</dt><dd>{money(record.principal_amount)}</dd></div>}
-        {record?.interest_amount != null && <div><dt>Interest</dt><dd>{money(record.interest_amount)}</dd></div>}
+        {posted && record?.amount != null && <div><dt>Amount</dt><dd>{money(record.amount)}</dd></div>}
+        {posted && record?.principal_amount != null && <div><dt>Principal</dt><dd>{money(record.principal_amount)}</dd></div>}
+        {posted && record?.interest_amount != null && <div><dt>Interest</dt><dd>{money(record.interest_amount)}</dd></div>}
         {reference && <div><dt>{reviewId ? "Review reference" : "Reference"}</dt><dd>{reference}</dd></div>}
+        {month != null && <div><dt>Month</dt><dd>{month}</dd></div>}
+        {posted && operator && <div><dt>Recorded by</dt><dd>{operator}</dd></div>}
+        {posted && date && <div><dt>Date</dt><dd>{date}</dd></div>}
       </dl>
+      {posted && reference && record && <Button type="button" variant="secondary"
+        onClick={() => onView ? onView(reference) : setDetails(message)}>View transaction</Button>}
+      {onDone && state !== "processing" && <Button type="button" onClick={onDone}>Done</Button>}
+      {posted && record && details === message && <Modal open title="Transaction details" onClose={() => setDetails(null)}>
+        <p>{title}</p><p>{member}</p><p>Reference · {reference}</p>
+        {["amount","principal_amount","interest_amount"].filter(key => record[key] != null).map(key =>
+          <p key={key}>{key.replaceAll("_", " ")} · {exactMoney(record[key])}</p>)}
+      </Modal>}
     </Alert>
   );
 }

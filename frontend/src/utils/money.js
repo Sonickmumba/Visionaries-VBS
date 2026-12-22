@@ -27,3 +27,30 @@ export function exactMoney(value) {
 export function isMoneyText(value) {
   return typeof value === "string" && /^−?K[\d,]+\.\d{2}$/.test(value);
 }
+
+// Gate display of derived values without changing the amounts used by business logic.
+export function hasAmount(value) {
+  if (typeof value === "bigint") return true;
+  if (typeof value === "number") return Number.isFinite(value);
+  return typeof value === "string" && decimal.test(value.trim()) && Number.isFinite(Number(value));
+}
+
+export function displayAmount(result, ...inputs) {
+  return inputs.every(hasAmount) ? result : null;
+}
+
+// Only for presenting two existing decimal components in a single report cell.
+// Align decimal places before combining so exports never contain float artefacts.
+export function combinedDisplayAmount(left, right, subtract = false) {
+  if (!hasAmount(left) || !hasAmount(right)) return null;
+  const parts = [left, right].map(value => String(value).trim().split("."));
+  if (parts.some(([whole, fraction = ""]) => !/^[+-]?\d*$/.test(whole) || !/^\d*$/.test(fraction))) {
+    return Number(left) + (subtract ? -Number(right) : Number(right));
+  }
+  const scale = Math.max(...parts.map(([, fraction = ""]) => fraction.length));
+  const [a, b] = parts.map(([whole, fraction = ""]) => BigInt(whole + fraction.padEnd(scale, "0")));
+  const sum = subtract ? a - b : a + b;
+  if (!scale) return String(sum);
+  const digits = String(sum < 0n ? -sum : sum).padStart(scale + 1, "0");
+  return (sum < 0n ? "-" : "") + digits.slice(0, -scale) + "." + digits.slice(-scale);
+}

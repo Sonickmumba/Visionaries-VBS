@@ -1,3 +1,5 @@
+import { FinancialReview } from "../../components/ui/FinancialReview.jsx";
+import { financialError, financialMessages } from "../../utils/financialFeedback.js";
 import { money, exactMoney } from "../../utils/money.js";
 import { PeriodFields, usePeriod } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
@@ -278,6 +280,8 @@ export function MonthlyClosingPage({
   const workspace = usePeriod(initialCycles, initialCycleDetail, initialPreview);
   const { cycleId, cycleMonthId } = workspace;
   const [allocationMethod, setAllocationMethod] = useState("NON_BORROWERS_AND_BELOW_MINIMUM_PROPORTIONAL");
+  const [review, setReview] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
   const [lockMonth, setLockMonth] = useState(false);
   const [preview, setPreview] = useState(initialPreview);
   const [result, setResult] = useState(initialResult);
@@ -301,10 +305,11 @@ export function MonthlyClosingPage({
       }
       if (response.data.cycleMonth.status !== workspace.month?.status) workspace.refreshMonths?.();
       setPreview(response.data);
+      setUncertain(false);
       if (clearResult) setResult(null);
     } catch (err) {
       setPreview(null);
-      setError(err.message || "Monthly closing preview could not load.");
+      setError(err.message?.startsWith("Preview unavailable for the selected period.") ? "Preview unavailable for the selected period. Refresh before continuing." : financialMessages[financialError(err, "calculation")]);
     } finally {
       setLoading(false);
     }
@@ -317,14 +322,25 @@ export function MonthlyClosingPage({
     setErrors({});
     try {
       const response = await runMonthlyClosing({ preview, allocationMethod, lockMonth, closingApi });
+      if (response?.data?.run?.status !== "APPROVED") {
+        const status = response?.data?.run?.status;
+        const state = status === "REJECTED" ? "rejected" : status === "FAILED" ? "failed"
+          : ["PENDING", "PROCESSING", "ACCEPTED"].includes(status) ? "accepted" : "unknown";
+        setUncertain(["accepted", "unknown"].includes(state));
+        setError(financialMessages[state]);
+        return;
+      }
       setResult(response.data);
       setMessage(`Monthly closing approved. ${lockMonth ? "The month was locked." : "The month remains open for authorized review."}`);
       setActiveTab("result");
       await loadPreview({ clearResult: false });
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
-      else setError(err.message || "Monthly closing could not be completed.");
+      const state = err.validationErrors ? "validation" : financialError(err, "validation");
+      setUncertain(["accepted", "unknown", "pending"].includes(state));
+      setError(financialMessages[state]);
     } finally {
+      setReview(false);
       setBusy("");
     }
   }
@@ -348,14 +364,24 @@ export function MonthlyClosingPage({
       actions={(
         <>
           <Button type="button" icon={RefreshCw} onClick={loadPreview} loading={loading}>Refresh Preview</Button>
-          <Button type="button" variant="danger" icon={FileCheck2} onClick={runClosing} loading={busy === "run"} disabled={loading || !preview?.cycleMonth || preview.cycleMonth.status === "LOCKED"}>
+          <Button type="button" variant="danger" icon={FileCheck2} onClick={() => setReview(true)} loading={busy === "run"} disabled={uncertain || loading || !preview?.cycleMonth || preview.cycleMonth.status === "LOCKED"}>
             Run Closing
           </Button>
         </>
       )}
     >
+      {review && preview && <FinancialReview action="Monthly closing"
+        subject={members.length + " members · " + (CLOSING_ALLOCATION_METHODS.find(item => item.value === allocationMethod)?.label || statusLabel(allocationMethod))}
+        period={preview.cycle.name + " · Month " + preview.cycleMonth.month_number}
+        amounts={[
+          { label: "Savings interest", value: totals.savingsInterest },
+          { label: "Loan interest", value: totals.loanInterest },
+          { label: "Penalties", value: totals.penalties },
+        ]}
+        consequence={"Review all exceptions before continuing. " + (lockMonth ? "This will lock the month." : "The month will remain open for authorised review.")}
+        onCancel={() => setReview(false)} onConfirm={runClosing} />}
       {message ? <Alert tone="success" title="Monthly closing complete">{message}</Alert> : null}
-      {error ? <Alert tone="danger" title="Monthly closing failed">{error}</Alert> : null}
+      {error ? <Alert tone="danger" title={uncertain ? "Closing status unconfirmed" : "Monthly closing failed"}>{error}</Alert> : null}
       {errors.locked ? <Alert tone="warning" title="Month locked">{errors.locked}</Alert> : null}
 
       {busy === "run" && <p role="status">Processing monthly closing. Waiting for the final ledger totals…</p>}
@@ -363,7 +389,7 @@ export function MonthlyClosingPage({
 
       <div className="admin-mobile-action-row closing-mobile-actions-row mobile-only flex gap-2" aria-label="Monthly closing quick actions">
         <Button type="button" icon={RefreshCw} onClick={loadPreview} loading={loading}>Refresh</Button>
-        <Button type="button" variant="danger" icon={FileCheck2} onClick={runClosing} loading={busy === "run"} disabled={loading || !preview?.cycleMonth || preview.cycleMonth.status === "LOCKED"}>
+        <Button type="button" variant="danger" icon={FileCheck2} onClick={() => setReview(true)} loading={busy === "run"} disabled={uncertain || loading || !preview?.cycleMonth || preview.cycleMonth.status === "LOCKED"}>
           Run
         </Button>
       </div>

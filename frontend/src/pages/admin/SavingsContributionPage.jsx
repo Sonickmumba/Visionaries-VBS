@@ -1,5 +1,7 @@
+import { financialError, financialMessages } from "../../utils/financialFeedback.js";
+import { FinancialReview } from "../../components/ui/FinancialReview.jsx";
 import { TransactionFeedback } from "../../components/ui/index.jsx";
-import { money } from "../../utils/money.js";
+import { hasAmount, money } from "../../utils/money.js";
 import { WorkspaceRole } from "../../contexts/WorkspaceRole.jsx";
 import { PeriodSummary } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
@@ -13,7 +15,7 @@ import {
   CurrencyInput,
   DataTable,
   EmptyState,
-  Select,
+  SearchableSelect,
   Skeleton,
   Tabs,
   Textarea,
@@ -235,7 +237,7 @@ export function SavingsContributionPage({
       const first = response.data?.members?.[0];
       if (!selectedMemberId && first) setSelectedMemberId(first.cycle_member_id);
     } catch (err) {
-      setError(err.message || "Savings posting context could not load.");
+      setError(financialMessages[financialError(err, "calculation")]);
     } finally {
       setLoading(false);
     }
@@ -245,22 +247,33 @@ export function SavingsContributionPage({
     if (initialContext === undefined) loadContext();
   }, []);
 
-  async function submitSavings(event) {
+  const [reviewSavings, setReviewSavings] = useState(false);
+  function reviewDeposit(event) {
     event.preventDefault();
+    if (busy || loading) return;
+    if (!context.cycleMonth) { setErrors({context:"No posting month available."}); return; }
+    const issues = validateSavingsDeposit({ amount: savingsAmount, selectedMember });
+    setErrors(issues);
+    if (!Object.keys(issues).length) setReviewSavings(true);
+  }
+
+  async function submitSavings() {
     setBusy("savings");
     setErrors({});
     setMessage("");
     setError("");
     try {
       const response = await postSavingsDeposit({ context, selectedMember, amount: savingsAmount, notes, savingsApi });
-      setMessage({ title: "Savings deposit posted.", member: memberName(selectedMember), record: response?.data });
+      setMessage({ title: "Savings deposit posted.", member: memberName(selectedMember), record: response?.data, month: context?.cycleMonth?.month_number, operator: response?.data?.recorded_by_name, date: response?.data?.created_at });
+      if (!response?.data?.id) return;
       setSavingsAmount("");
       setNotes("");
       await loadContext();
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
-      else setError(err.message || "Savings deposit could not be posted.");
+      else setError(financialMessages[financialError(err)]);
     } finally {
+      setReviewSavings(false);
       setBusy("");
     }
   }
@@ -272,12 +285,12 @@ export function SavingsContributionPage({
     setError("");
     try {
       const response = await postOneTimeContribution({ context, selectedMember, contributionType, notes, savingsApi });
-      setMessage({ title: `${contributionLabel(contributionType)} posted.`, member: memberName(selectedMember), record: response?.data });
+      setMessage({ title: `${contributionLabel(contributionType)} posted.`, member: memberName(selectedMember), record: response?.data, month: context?.cycleMonth?.month_number, operator: response?.data?.recorded_by_name, date: response?.data?.created_at });
       setNotes("");
       await loadContext();
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
-      else setError(err.message || `${contributionLabel(contributionType)} could not be posted.`);
+      else setError(financialMessages[financialError(err)]);
     } finally {
       setBusy("");
     }
@@ -295,7 +308,7 @@ export function SavingsContributionPage({
       setSelectedMemberId(cycleMemberId);
       setActiveTab("ledger");
     } catch (err) {
-      setError(err.message || "Member savings ledger could not load.");
+      setError(financialMessages[financialError(err, "calculation")]);
     } finally {
       setBusy("");
     }
@@ -303,7 +316,8 @@ export function SavingsContributionPage({
 
   const metrics = useMemo(() => {
     const members = context.members || [];
-    const totalPrincipal = members.reduce((sum, member) => sum + Number(member.savings_principal || 0), 0);
+    const totalPrincipal = members.length && members.every(member => hasAmount(member.savings_principal))
+      ? members.reduce((sum, member) => sum + Number(member.savings_principal), 0) : null;
     const socialPaid = members.filter((member) => member.social_fund_paid).length;
     const membershipPaid = members.filter((member) => member.membership_fee_paid).length;
     return [
@@ -326,7 +340,7 @@ export function SavingsContributionPage({
       )}
     >
       <PeriodSummary cycle={context?.cycle} month={context?.cycleMonth} scope="No active month" />
-      <TransactionFeedback message={message} />
+      <TransactionFeedback message={message} onDone={() => setMessage("")} />
       {error ? <Alert tone="danger" title="Savings action failed">{error}</Alert> : null}
       {errors.context ? <Alert tone="danger" title="Posting unavailable">{errors.context}</Alert> : null}
 
@@ -363,9 +377,15 @@ export function SavingsContributionPage({
                 {selectedMember ? <Badge text={`Remaining ${money(selectedMember.savings_cap_remaining)}`} tone={Number(selectedMember.savings_cap_remaining) <= 0 ? "red" : "green"} /> : null}
               </div>
               <SelectedMemberCard member={selectedMember} />
-              <form onSubmit={submitSavings}>
+              {reviewSavings && selectedMember && <FinancialReview action="Savings deposit"
+                subject={memberName(selectedMember)}
+                period={context.cycle.name + " · Month " + context.cycleMonth.month_number}
+                amounts={[{ label:"Deposit", value:savingsAmount }, { label:"Available cap before deposit", value:selectedMember.savings_cap_remaining }]}
+                consequence="This posts the deposit to the member’s savings and the group ledger."
+                onConfirm={submitSavings} onCancel={() => setReviewSavings(false)} />}
+              <form onSubmit={reviewDeposit}>
                 <div className="form-grid three grid gap-3 md:grid-cols-3">
-                  <Select
+                  <SearchableSelect required
                     label="Member"
                     value={selectedMemberId}
                     onChange={setSelectedMemberId}
@@ -376,7 +396,7 @@ export function SavingsContributionPage({
                       label: `${memberName(member)}${member.member_code ? ` (${member.member_code})` : ""}`,
                     }))}
                   />
-                  <CurrencyInput label="Savings deposit" value={savingsAmount} onChange={setSavingsAmount} error={errors.amount} />
+                  <CurrencyInput required label="Savings deposit" value={savingsAmount} onChange={setSavingsAmount} error={errors.amount} />
                   <div className={`queue-note ${errors.amount ? "warn" : ""} grid min-h-[46px] content-center rounded-app border border-mist bg-mist px-3 text-sm font-extrabold text-charcoal`}>
                     Principal cap remaining: {money(selectedMember?.savings_cap_remaining)}
                   </div>

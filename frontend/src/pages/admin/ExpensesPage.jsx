@@ -1,3 +1,4 @@
+import { financialError, financialMessages } from "../../utils/financialFeedback.js";
 import { TransactionFeedback } from "../../components/ui/index.jsx";
 import { money } from "../../utils/money.js";
 import { PeriodFields, usePeriod } from "../../contexts/FinancialPeriod.jsx";
@@ -68,7 +69,7 @@ export function ExpensesPage({ user }) {
       if (!active) return;
       setCategories(k.data);
       setDual(k.dualApproval);
-    }).catch(e => { if (active) setError(e.message); });
+    }).catch(e => { if (active) setError(financialMessages[financialError(e, "calculation")]); });
     return () => { active = false; };
   }, [revision]);
 
@@ -80,7 +81,7 @@ export function ExpensesPage({ user }) {
     if (status) params.set("status",status);
     if (cursor) params.set("cursor",cursor);
     api("/expenses?" + params).then(result => { if (active) setPage(result); })
-      .catch(e => { if (active) setError(e.message); });
+      .catch(e => { if (active) setError(financialMessages[financialError(e, "calculation")]); });
     return () => { active = false; };
   }, [month,status,cursor,revision]);
 
@@ -112,7 +113,7 @@ export function ExpensesPage({ user }) {
           method: selected ? "PATCH" : "POST", body: { ...form, cycleId, cycleMonthId: month, draft },
         });
         setStatus(draft ? "DRAFT" : "PENDING");
-        setNotice(draft ? "Draft saved." : "Expense submitted for approval. No funds have moved.");
+        setNotice(draft ? "Draft saved." : { state:"pending" });
       } else if (dialog === "Reverse expense") {
         await api("/ledger/" + selected.ledger_transaction_id + "/reverse", { method: "POST", body: form });
         setStatus("REVERSED");
@@ -129,8 +130,8 @@ export function ExpensesPage({ user }) {
       refresh(n => n + 1);
       setDialog("");
     } catch (e) {
-      if (e.status === 202) { setNotice({ title: e.message, reviewId: e.reviewId }); setDialog(""); }
-      else setError(e.message);
+      if (e.status === 202) { setNotice({ reviewId: e.reviewId }); setDialog(""); }
+      else setError(financialMessages[financialError(e)]);
     } finally { setBusy(false); }
   }
 
@@ -143,7 +144,7 @@ export function ExpensesPage({ user }) {
       <PeriodFields period={workspace} disabled={busy} />
       <Select label="Status" placeholder="All statuses" options={statuses} value={status} onChange={v => { setStatus(v); setHistory([]); }} />
     </section>
-    <TransactionFeedback message={notice} />
+    <TransactionFeedback message={notice} onDone={() => setNotice("")} />
     {error && !dialog && <Alert tone="danger" title="Expenses unavailable">{error}</Alert>}
     <section className="panel">
       <h2 className="text-lg font-bold">Group expenses</h2>

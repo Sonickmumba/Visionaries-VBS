@@ -277,3 +277,142 @@
     grid-template-columns: 1fr;
   }
 }
+
+.member-declaration-page .payment-journey, .proof-progress, .declaration-live {
+  padding: 18px;
+  border-radius: 16px;
+  border: 1px solid #dae6e0;
+  color: var(--ui-forest);
+  background: white;
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+.payment-journey, .journey-fields, .proof-progress { display: grid; gap: 14px; }
+.journey-fields { grid-template-columns: repeat(auto-fit,minmax(min(100%, 260px), 1fr)); }
+.payment-journey h2, .payment-journey h3 { font-weight: 700; font-size: 18px; margin: 0; scroll-margin-top: 200px; }
+.payment-journey p { color: #50675f; font-size: 14px; }
+.proof-progress progress { width: 100%; accent-color: #107457; }
+.declaration-live {
+  position: sticky;
+  top: 76px;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 12px;
+  background: #0d3b2e;
+  color: #e3f5ed;
+  font-size: 13px;
+}
+.declaration-live strong { display: block; font-size: 18px; color: white; font-variant-numeric: tabular-nums; }
+.member-declaration-page .ui-modal.declaration-review { background: #f4f7f6; border: none; }
+.member-declaration-page .declaration-review > header {
+  justify-content: center;
+  position: relative;
+  border: 0;
+  padding: 16px 48px 6px;
+  background: transparent;
+}
+.member-declaration-page .declaration-review > header h2 { font-size: 18px; font-weight: 700; }
+.member-declaration-page .declaration-review > header button {
+  position: absolute;
+  left: 6px;
+  border: none;
+  background: transparent;
+  color: var(--ui-forest);
+  box-shadow: none;
+}
+.member-declaration-page .declaration-review > header button svg { display: none; }
+.member-declaration-page .declaration-review > header button::before { content: "←"; font-size: 24px; }
+.member-declaration-page .declaration-review .ui-modal-body { background: transparent; padding: 6px 16px 12px; }
+.review-month, .review-notice { text-align: center; color: #50675f; line-height: 1.5; }
+.review-steps {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  gap: 8px;
+}
+.review-steps li { border-top: 5px solid #107457; padding-top: 10px; text-align: center; font-weight: 700; font-size: 13px; }
+.declaration-review .review-edit { display: flex; justify-content: space-between; align-items: center; }
+.declaration-review .review-edit button, .declaration-review .review-proof :is(a,button) {
+  background: transparent;
+  border: none;
+  color: #087456;
+  font-weight: 700;
+  min-height: 32px;
+  text-decoration: none;
+}
+.member-declaration-page .declaration-review .financial-breakdown { margin: 0; }
+.member-declaration-page .declaration-review .financial-breakdown > div { border: none; padding: 6px 0; font-size: 14px; }
+.member-declaration-page .declaration-review .financial-breakdown dt { color: #50675f; }
+.member-declaration-page .declaration-review .financial-breakdown dd { font-weight: 700; }
+.member-declaration-page .declaration-review .financial-breakdown .review-total {
+  margin-top: 10px;
+  border-top: 1px solid #d9e6e1;
+  padding-top: 16px;
+}
+.member-declaration-page .declaration-review .review-total dt,
+.member-declaration-page .declaration-review .review-borrowing dt { color: var(--ui-forest); font-size: 16px; font-weight: 700; }
+.member-declaration-page .declaration-review .review-total dd { color: #107457; font-size: 22px; }
+.member-declaration-page .declaration-review .review-proof { grid-template-columns: 24px minmax(0,1fr); align-items: center; margin: 0; }
+.review-proof > svg { grid-row: span 2; color: #107457; }
+.review-proof span { color: #50675f; }
+.review-proof + .review-proof { padding-top: 10px; }
+.member-declaration-page .declaration-review footer {
+  display: grid;
+  grid-template-columns: 1fr;
+  background: transparent;
+  border: none;
+  padding: 8px 16px max(4px,env(safe-area-inset-bottom));
+}
+.member-declaration-page .declaration-review footer .btn:first-child { background: #107457; color: white; min-height: 48px; }
+.member-declaration-page .declaration-review footer .btn.secondary { border: none; background: transparent; color: #107457; box-shadow: none; }
+@media (max-width: 767px) {
+  .app-shell .member-declaration-page { grid-template-columns: minmax(0,1fr); padding-bottom: 100px; }
+  .app-shell .member-declaration-page :is(.mobile-shell,.mobile-shell-inner) { min-height: 0; padding-bottom: 0; }
+  .app-shell .member-declaration-page .mobile-shell-inner { margin-bottom: 12px; }
+  .app-shell .member-declaration-page > * { min-width: 0; }
+  .member-declaration-page .journey-actions { display: none; }
+  .member-declaration-page .declaration-live { top: 56px; gap: 8px; padding: 12px; font-size: 12px; }
+  .member-declaration-page .declaration-live strong { font-size: 14px; }
+  .member-declaration-page .member-declaration-mobile:has(.mobile-sticky-actions) { position: sticky; bottom: 78px; z-index: 3; }
+  .app-shell .member-declaration-page .ui-modal.declaration-review { max-height: 100dvh; }
+  .app-shell .member-declaration-page .declaration-review footer { grid-template-columns: 1fr; }
+}
+.member-declaration-page .proof-bundle {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  text-align: left;
+  align-items: center;
+  width: 100%;
+  gap: 12px;
+  padding: 0;
+  border: none;
+  color: var(--ui-forest);
+  background: transparent;
+  font-size: 14px;
+}
+.proof-bundle small { display: block; margin-top: 4px; color: #50675f; font-size: 13px; }
+.proof-bundle :is(svg,b) { color: #087456; }
+.proof-bundle + .review-proof { margin-top: 14px; }
+.member-declaration-page .proof-progress { position: sticky; top: 68px; z-index: 4; }
+@media (max-width: 767px) {
+  .app-shell .member-declaration-page .mobile-sticky-actions {
+    margin: 0;
+    grid-template-columns: 1fr 1.4fr;
+    padding: 8px;
+    background: #fff;
+    bottom: 0;
+  }
+  .app-shell.member-shell .member-declaration-page .mobile-shell.has-bottom-nav .mobile-shell-inner { padding-bottom: 0; }
+  .member-declaration-page .member-declaration-hero-values { display: none; }
+  .app-shell .member-declaration-page .ui-modal.declaration-review > header button { background: transparent; border: none; }
+  .member-declaration-page .payment-journey input[type=file] { max-width: 100%; }
+  .app-shell .member-declaration-page .payment-journey, .app-shell .member-declaration-page .journey-fields { grid-template-columns: minmax(0,1fr); }
+  .app-shell .member-declaration-page .journey-fields > * { min-width: 0; }
+}
+.member-declaration-page .proof-upload { grid-template-columns: minmax(0, 1fr); }
+.member-declaration-page .proof-upload input { width: 100%; min-width: 0; }
+.member-declaration-page .proof-upload > span { min-width: 0; overflow-wrap: anywhere; }
+.member-declaration-page .proof-progress { max-height: 55dvh; overflow: auto; }

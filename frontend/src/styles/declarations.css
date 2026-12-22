@@ -334,3 +334,33 @@
     justify-self: stretch;
   }
 }
+
+.declarations-page .ui-modal:has(.reconciliation) { width: min(100%, 980px); }
+.reconciliation {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 16px;
+  color: var(--ui-forest);
+}
+.reconciliation > section {
+  min-width: 0;
+  padding: 18px;
+  background: white;
+  border-radius: 16px;
+  border: 1px solid #dae6e0;
+  overflow-wrap: anywhere;
+}
+.reconciliation h3 { font-size: 18px; font-weight: 700; }
+.reconciliation article { display: grid; gap: 5px; margin-block: 12px; border-bottom: 1px solid #dae6e0; padding-bottom: 12px; }
+.reconciliation p, .reconciliation small { font-size: 14px; color: #50675f; margin-block: 10px; }
+.reconciliation label { display: block; margin-block: 14px; }
+.reconciliation .financial-breakdown > div:nth-child(7) { font-weight: 700; background: #e1f5ed; padding: 12px; }
+.reconciliation button { justify-self: start; }
+@media (max-width: 767px) {
+  .reconciliation { grid-template-columns: minmax(0,1fr); }
+  .app-shell .declarations-page, .declarations-page .declaration-detail { grid-template-columns: minmax(0,1fr); }
+  .declarations-page .declaration-detail-actions { flex-wrap: wrap; }
+}
+@media (min-width: 768px) {
+  .app-shell .declarations-page .declaration-mobile-cards { display: none; }
+}

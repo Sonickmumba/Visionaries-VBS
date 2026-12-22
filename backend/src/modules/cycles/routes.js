@@ -110,7 +110,16 @@ cyclesRouter.get("/:cycleId", async (req, res, next) => {
   try {
     const cycle = await query("SELECT * FROM cycles WHERE id = $1", [req.params.cycleId]);
     if (!cycle.rows[0]) throw notFound("Cycle not found");
-    const months = await query("SELECT * FROM cycle_months WHERE cycle_id = $1 ORDER BY month_number", [req.params.cycleId]);
+    const months = req.user.role === "MEMBER"
+      ? await query(
+        `SELECT mo.*, (SELECT s.loan_carried_forward
+            FROM cycle_months prior JOIN member_monthly_snapshots s ON s.cycle_month_id=prior.id
+            JOIN cycle_members cm ON cm.id=s.cycle_member_id JOIN members m ON m.id=cm.member_id
+            WHERE prior.cycle_id=mo.cycle_id AND prior.month_number=mo.month_number-1
+              AND cm.cycle_id=mo.cycle_id AND m.user_id=$2) AS previous_loan
+         FROM cycle_months mo WHERE mo.cycle_id=$1 ORDER BY mo.month_number`,
+        [req.params.cycleId, req.user.id])
+      : await query("SELECT * FROM cycle_months WHERE cycle_id = $1 ORDER BY month_number", [req.params.cycleId]);
     const members = await query(
       `SELECT cm.*, m.first_name, m.last_name, m.member_code
        FROM cycle_members cm JOIN members m ON m.id = cm.member_id

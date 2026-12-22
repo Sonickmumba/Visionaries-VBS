@@ -1,7 +1,7 @@
 import { AdminButton } from "../../contexts/WorkspaceRole.jsx";
 import { money } from "../../utils/money.js";
 import { PeriodFields, usePeriod } from "../../contexts/FinancialPeriod.jsx";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Banknote,
@@ -23,6 +23,7 @@ import {
   Card,
   ConfirmDialog,
   CurrencyInput,
+  Pagination,
   DataTable,
   EmptyState,
   Field,
@@ -195,12 +196,21 @@ function DetailValue({ label, value }) {
   return <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><strong className="text-[11px] font-black uppercase text-charcoal/70">{label}</strong><span className="break-words text-sm font-extrabold text-charcoal">{value}</span></div>;
 }
 
+export function comparePayment(expected, actual) {
+  if (actual == null || String(actual).trim() === "" || !Number.isFinite(Number(actual)) || Number(actual) < 0) return "Unknown";
+  const difference = Math.round(Number(actual) * 100) - Math.round(expected * 100);
+  return difference === 0 ? "Matches" : (difference < 0 ? "Short by " : "Excess of ") + money(Math.abs(difference) / 100);
+}
+
 function DeclarationDetail({ detail, onEdit, onApprove, onLoanRequest, onCancel, onClose, onViewAttachment, loading }) {
-  const detailIsClosed = ["CANCELLED", "MISSED"].includes(detail.status);
+  const [actual, setActual] = useState("");
+  const [unreadable, setUnreadable] = useState(false);
+  const detailIsClosed = detail.cycle_month_status === "LOCKED" || ["CANCELLED", "MISSED"].includes(detail.status);
   const hasLoanIntent = Number(detail.loan_request_amount || 0) > 0 || Number(detail.loan_top_up_amount || 0) > 0;
   const paymentTotal = Number(detail.principal_repayment_amount || 0)
     + Number(detail.loan_interest_repayment_amount || 0)
     + Number(detail.common_interest_payment_amount || 0);
+  const expected = paymentTotal + Number(detail.savings_amount || 0) + Number(detail.other_obligation_amount || 0);
   return (
     <section className="declaration-detail grid gap-3.5">
       <div className="declaration-detail-hero grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3">
@@ -212,61 +222,42 @@ function DeclarationDetail({ detail, onEdit, onApprove, onLoanRequest, onCancel,
         </div>
         <Badge text={detail.status} tone={statusTone(detail.status)} />
       </div>
-      <div className="declaration-detail-strip grid gap-2.5 md:grid-cols-3" aria-label="Declaration financial summary">
-        <DetailValue label="Savings" value={money(detail.savings_amount)} />
-        <DetailValue label="Loan Intent" value={money(Number(detail.loan_request_amount || 0) + Number(detail.loan_top_up_amount || 0))} />
-        <DetailValue label="Payments" value={money(paymentTotal)} />
+      <div className="reconciliation">
+        <section>
+          <h3>Declared amounts</h3>
+          <p>{detail.member_code} · {dateTime(detail.submitted_at)}</p>
+          <dl className="financial-breakdown">
+            {[
+              ["Previous loan balance", detail.previous_loan],
+              ["Savings deposit", detail.savings_amount],
+              ["Loan interest", detail.loan_interest_repayment_amount],
+              ["Loan principal", detail.principal_repayment_amount],
+              ["Common interest", detail.common_interest_payment_amount],
+              ["Other obligation", detail.other_obligation_amount],
+              ["Expected payment", expected],
+              ["New loan request", detail.loan_request_amount],
+              ["Top-up", detail.loan_top_up_amount],
+            ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{money(value)}</dd></div>)}
+          </dl>
+          <p>Borrowing is separate. Penalties are not itemised in this declaration.</p>
+          {detail.notes && <p>Notes · {detail.notes}</p>}
+          <p>{detail.is_within_window ? "Within window" : "Outside window"} · {detail.has_loan_request ? "Loan request created" : "No linked loan request"}</p>
+        </section>
+        <section aria-label="Payment proofs">
+          <h3>Payment proofs</h3>
+          {detail.proofError ? <p role="alert">Proof list unavailable. Reopen the declaration to retry.</p> :
+            !detail.attachments?.length ? <p>No payment proof uploaded.</p> :
+            detail.attachments.map(file => <article key={file.id}>
+              <strong>{proofTypeLabels[file.attachment_type] || file.attachment_type}</strong>
+              <small>{file.original_filename} · {file.status} · {dateTime(file.uploaded_at)}</small>
+              <Button type="button" variant="secondary" icon={Eye} onClick={() => onViewAttachment(file)}>View proof</Button>
+            </article>)}
+          <label><input type="checkbox" checked={unreadable} onChange={e => { setUnreadable(e.target.checked); setActual(""); }} /> Proof unreadable</label>
+          <CurrencyInput label="Actual payment" value={actual} onChange={setActual} disabled={unreadable} />
+          <strong role="status">Comparison · {comparePayment(expected, actual)}</strong>
+          <p>Enter a verified amount for comparison only. This value is not saved.</p>
+        </section>
       </div>
-      <div className="detail-grid declaration-detail-grid grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-        <DetailValue label="Cycle" value={detail.cycle_name || "-"} />
-        <DetailValue label="Month" value={detail.month_number ? `Month ${detail.month_number}` : "-"} />
-        <DetailValue label="Submitted" value={dateTime(detail.submitted_at)} />
-        <DetailValue label="Savings" value={money(detail.savings_amount)} />
-        <DetailValue label="Loan Request" value={money(detail.loan_request_amount)} />
-        <DetailValue label="Top-up" value={money(detail.loan_top_up_amount)} />
-        <DetailValue label="Principal Repay" value={money(detail.principal_repayment_amount)} />
-        <DetailValue label="Interest Repay" value={money(detail.loan_interest_repayment_amount)} />
-        <DetailValue label="Common Interest" value={money(detail.common_interest_payment_amount)} />
-        <DetailValue label="Other Obligation" value={money(detail.other_obligation_amount)} />
-        <DetailValue label="Loan Request Status" value={detail.has_loan_request ? "Created" : "Not created"} />
-        <DetailValue label="Within Window" value={detail.is_within_window ? "Yes" : "No"} />
-      </div>
-      {detail.notes ? <p className="muted">{detail.notes}</p> : null}
-      <section className="declaration-proof-review border-t border-mist pt-4" aria-label="Payment proofs">
-        <h3 className="mb-2.5 mt-0 text-base font-extrabold text-charcoal">Payment Proofs</h3>
-        {detail.attachments?.length ? (
-          <>
-            <div className="declaration-proof-cards grid gap-3">
-              {detail.attachments.map((attachment) => (
-                <article className="declaration-proof-card grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5 rounded-app border border-mist bg-cream p-3" key={attachment.id}>
-                  <Receipt size={18} aria-hidden="true" />
-                  <div>
-                    <strong>{proofTypeLabels[attachment.attachment_type] || attachment.attachment_type}</strong>
-                    <span>{attachment.original_filename}</span>
-                    <small>{dateTime(attachment.uploaded_at)}</small>
-                  </div>
-                  <Badge text={attachment.status} tone={attachment.status === "UPLOADED" ? "green" : "amber"} />
-                  <Button type="button" size="sm" variant="secondary" icon={Eye} onClick={() => onViewAttachment(attachment)}>View</Button>
-                </article>
-              ))}
-            </div>
-            <div className="declaration-desktop-table">
-              <DataTable
-                columns={["Proof", "File", "Uploaded", "Status", "Action"]}
-                rows={detail.attachments.map((attachment) => [
-                  proofTypeLabels[attachment.attachment_type] || attachment.attachment_type,
-                  attachment.original_filename,
-                  dateTime(attachment.uploaded_at),
-                  <Badge text={attachment.status} tone={attachment.status === "UPLOADED" ? "green" : "amber"} />,
-                  <Button type="button" size="sm" variant="secondary" icon={Eye} onClick={() => onViewAttachment(attachment)}>View</Button>,
-                ])}
-              />
-            </div>
-          </>
-        ) : (
-          <p className="muted">No payment proof uploaded for this declaration.</p>
-        )}
-      </section>
       <div className="button-row declaration-detail-actions mt-4 flex flex-wrap items-center gap-2.5">
         <AdminButton type="button" variant="secondary" icon={Edit3} onClick={onEdit} disabled={detailIsClosed}>Edit Declaration</AdminButton>
         <AdminButton type="button" icon={Banknote} onClick={onLoanRequest} disabled={detailIsClosed || detail.has_loan_request || !hasLoanIntent} loading={loading === "loan"}>
@@ -329,7 +320,7 @@ function SubmittedDeclarationCards({ declarations, selectedId, busy, onOpen }) {
   );
 }
 
-function MissedDeclarationCards({ members, busy, onAssess }) {
+function MissedDeclarationCards({ members, busy, onAssess, locked }) {
   return (
     <div className="declaration-mobile-cards grid gap-3" aria-label="Missing declaration cards">
       {!members.length ? <EmptyState title="No missing declarations" message="No missing declarations for this month." /> : null}
@@ -341,7 +332,7 @@ function MissedDeclarationCards({ members, busy, onAssess }) {
               <strong>{memberName(item)}</strong>
               <span>{item.member_code || "Member code unavailable"}</span>
             </div>
-            <Badge text={item.has_failure_penalty ? "PENALTY ASSESSED" : "MISSED"} tone={item.has_failure_penalty ? "green" : "red"} />
+            <Badge text={item.has_failure_penalty ? "PENALTY ASSESSED" : "MISSING"} tone={item.has_failure_penalty ? "green" : "red"} />
           </div>
           <div className="declaration-card-values grid gap-2.5 md:grid-cols-2">
             <DetailValue label="Penalty" value={money(item.failure_penalty_amount)} />
@@ -353,7 +344,7 @@ function MissedDeclarationCards({ members, busy, onAssess }) {
               type="button"
               variant={item.has_failure_penalty ? "secondary" : "danger"}
               size="sm"
-              disabled={item.has_failure_penalty}
+              disabled={locked || item.has_failure_penalty}
               onClick={() => onAssess(item)}
               loading={busy === `missed-${item.cycle_member_id}`}
             >
@@ -378,11 +369,21 @@ export function DeclarationScreensPage({
   const [queue, setQueue] = useState(initialQueue || { cycleMonth: null, declarations: [], missed: [] });
   const [selectedId, setSelectedId] = useState("");
   const [detail, setDetail] = useState(null);
+  const locked = queue.cycleMonth?.status === "LOCKED";
   const [activeTab, setActiveTab] = useState(["review", "missed"].includes(initialTab) ? initialTab : "submitted");
   const reviewRows = useMemo(() => (queue.declarations || []).filter(
     row => row.status === "SUBMITTED" || row.status === "LATE"
   ), [queue.declarations]);
-  const visibleRows = activeTab === "review" ? reviewRows : (queue.declarations || []);
+  const [page, setPage] = useState(1);
+  const filtered = useMemo(() => {
+    if (activeTab === "missed") return queue.missed || [];
+    if (activeTab === "review") return reviewRows;
+    if (activeTab === "submitted") return queue.declarations || [];
+    return (queue.declarations || []).filter(row => row.status === activeTab);
+  }, [activeTab, queue, reviewRows]);
+  const visibleRows = filtered.slice((page - 1) * 25, page * 25);
+  const queueRequest = useRef(0);
+  const detailRequest = useRef(0);
   const [formMode, setFormMode] = useState("");
   const [form, setForm] = useState({ ...EMPTY_FORM });
   const [formErrors, setFormErrors] = useState({});
@@ -394,6 +395,7 @@ export function DeclarationScreensPage({
   const [error, setError] = useState("");
 
   async function loadQueue(monthId = cycleMonthId) {
+    const request = ++queueRequest.current;
     if (!monthId) return;
     setLoading(true);
     setError("");
@@ -402,20 +404,31 @@ export function DeclarationScreensPage({
       params.set("cycleMonthId", monthId);
       if (cycleId) params.set("cycleId", cycleId);
       const response = await declarationApi(`/declarations/queue?${params.toString()}`);
+      if (request !== queueRequest.current) return;
+      setPage(1);
       setQueue(response.data || { cycleMonth: null, declarations: [], missed: [] });
       setDetail((current) => {
         if (!current) return current;
-        return response.data?.declarations?.find((item) => item.id === current.id) || current;
+        const row = response.data?.declarations?.find(item => item.id === current.id);
+        return row ? { ...current, ...row } : null;
       });
     } catch (err) {
-      setError(err.message || "Declaration queue could not load.");
+      if (request === queueRequest.current) setError(err.message || "Declaration queue could not load.");
     } finally {
-      setLoading(false);
+      if (request === queueRequest.current) setLoading(false);
     }
   }
 
   useEffect(() => {
-    if (cycleMonthId && initialQueue === null) loadQueue(cycleMonthId);
+    if (initialQueue !== null) return;
+    detailRequest.current++;
+    queueRequest.current++;
+    setSelectedId("");
+    setDetail(null);
+    setBusy("");
+    setQueue({ cycleMonth: null, declarations: [], missed: [] });
+    if (cycleMonthId) loadQueue(cycleMonthId);
+    else setLoading(false);
   }, [cycleMonthId]);
 
   function startNewDeclaration() {
@@ -471,6 +484,7 @@ export function DeclarationScreensPage({
   }
 
   async function openDeclaration(id) {
+    const request = ++detailRequest.current;
     setSelectedId(id);
     setMessage("");
     setError("");
@@ -478,14 +492,13 @@ export function DeclarationScreensPage({
     try {
       const [response, attachmentsResponse] = await Promise.all([
         declarationApi(`/declarations/${id}`),
-        declarationApi(`/declarations/${id}/attachments`),
+        declarationApi(`/declarations/${id}/attachments`).catch(() => null),
       ]);
-      setDetail({ ...response.data, attachments: attachmentsResponse.data || [] });
-      setActiveTab("submitted");
+      if (request === detailRequest.current) setDetail({ ...response.data, proofError: !attachmentsResponse, attachments: attachmentsResponse?.data || [] });
     } catch (err) {
-      setError(err.message || "Declaration detail could not load.");
+      if (request === detailRequest.current) setError(err.message || "Declaration detail could not load.");
     } finally {
-      setBusy("");
+      if (request === detailRequest.current) setBusy("");
     }
   }
 
@@ -573,13 +586,15 @@ export function DeclarationScreensPage({
 
   const totals = useMemo(() => {
     const declarations = queue.declarations || [];
+    const submitted = declarations.filter(row => ["SUBMITTED", "LATE", "APPROVED"].includes(row.status));
     return {
-      submitted: declarations.length,
+      expected: queue.cycleMonth?.expected_members ?? "—",
+      submitted: submitted.length,
       missed: queue.missed?.length || 0,
       approved: declarations.filter((item) => item.status === "APPROVED").length,
-      savings: declarations.reduce((sum, item) => sum + Number(item.savings_amount || 0), 0),
-      loanIntent: declarations.reduce((sum, item) => sum + Number(item.loan_request_amount || 0) + Number(item.loan_top_up_amount || 0), 0),
-      repayments: declarations.reduce((sum, item) => sum + Number(item.principal_repayment_amount || 0) + Number(item.loan_interest_repayment_amount || 0), 0),
+      savings: submitted.reduce((sum, item) => sum + Number(item.savings_amount || 0), 0),
+      loanIntent: submitted.reduce((sum, item) => sum + Number(item.loan_request_amount || 0) + Number(item.loan_top_up_amount || 0), 0),
+      repayments: submitted.reduce((sum, item) => sum + Number(item.principal_repayment_amount || 0) + Number(item.loan_interest_repayment_amount || 0), 0),
     };
   }, [queue]);
 
@@ -590,7 +605,7 @@ export function DeclarationScreensPage({
       actions={(
         <>
           <Button type="button" icon={RefreshCw} onClick={() => loadQueue()} loading={loading}>Refresh</Button>
-          <AdminButton type="button" variant="secondary" icon={Plus} onClick={startNewDeclaration}>Create Declaration</AdminButton>
+          <AdminButton type="button" variant="secondary" icon={Plus} disabled={locked || !cycleMonthId} onClick={startNewDeclaration}>Create Declaration</AdminButton>
         </>
       )}
     >
@@ -609,17 +624,17 @@ export function DeclarationScreensPage({
       </section>
 
       <div className="metrics declaration-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <Card title="Submitted" value={totals.submitted} note={`${totals.approved} approved`} icon={ClipboardList} />
+        <Card title="Expected" value={totals.expected} note="Active cycle members" icon={ClipboardList} />
+        <Card title="Submitted" value={totals.submitted} note={`${reviewRows.length} pending review`} icon={ClipboardList} />
         <Card title="Missing" value={totals.missed} note="Active members without a record" tone="amber" icon={AlertTriangle} />
-        <Card title="Declared Savings" value={money(totals.savings)} note="Pending or posted" tone="green" icon={PiggyBank} />
-        <Card title="Loan Intent" value={money(totals.loanIntent)} note={`${money(totals.repayments)} repayments`} tone="blue" icon={Banknote} />
+        <Card title="Approved" value={totals.approved} note="Approved inputs" tone="green" icon={CheckCircle2} />
       </div>
 
       {loading ? <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft"><Skeleton lines={8} /></section> : null}
 
       <div className="admin-mobile-action-row declaration-mobile-actions mobile-only flex gap-2" aria-label="Declaration quick actions">
         <Button type="button" icon={RefreshCw} onClick={() => loadQueue()} loading={loading}>Refresh</Button>
-        <AdminButton type="button" variant="secondary" icon={Plus} onClick={startNewDeclaration}>New</AdminButton>
+        <AdminButton type="button" variant="secondary" icon={Plus} disabled={locked || !cycleMonthId} onClick={startNewDeclaration}>New</AdminButton>
       </div>
 
       <Modal
@@ -630,7 +645,9 @@ export function DeclarationScreensPage({
       >
         {detail ? (
           <div className="declaration-detail-modal max-h-[min(72vh,720px)] overflow-auto pr-0.5">
+            {error && <Alert tone="danger" title="Review issue">{error}</Alert>}
             <DeclarationDetail
+              key={detail.id}
               detail={detail}
               onEdit={startEditDeclaration}
               onApprove={approveInputs}
@@ -646,20 +663,25 @@ export function DeclarationScreensPage({
 
       <Tabs
         active={activeTab}
-        onChange={setActiveTab}
+        onChange={tab => { setPage(1); setActiveTab(tab); }}
         label="Declaration queue tabs"
         tabs={[
-          { id: "submitted", label: "Submitted" },
-          { id: "review", label: "To review" },
+          { id: "submitted", label: "All" },
+          { id: "review", label: "Pending" },
+          { id: "APPROVED", label: "Approved" },
+          { id: "DRAFT", label: "Drafts" },
+          { id: "LATE", label: "Late" },
+          { id: "CANCELLED", label: "Cancelled" },
+          { id: "MISSED", label: "Assessed misses" },
           { id: "missed", label: "Missing" },
           { id: "summary", label: "Summary" },
         ]}
       />
 
-      {activeTab === "submitted" || activeTab === "review" ? (
+      {!["missed", "summary"].includes(activeTab) ? (
         <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
           <div className="panel-head mb-3 flex items-center justify-between gap-3">
-            <h2 className="text-lg font-extrabold text-charcoal">{activeTab === "review" ? "Declarations to review" : "Submitted Declarations"}</h2>
+            <h2 className="text-lg font-extrabold text-charcoal">{activeTab === "review" ? "Declarations to review" : activeTab === "submitted" ? "All declarations" : activeTab === "MISSED" ? "Assessed misses" : activeTab}</h2>
           </div>
           <SubmittedDeclarationCards declarations={visibleRows} selectedId={selectedId} busy={busy} onOpen={openDeclaration} />
           <div className="declaration-desktop-table">
@@ -686,20 +708,20 @@ export function DeclarationScreensPage({
           <div className="panel-head mb-3 flex items-center justify-between gap-3">
             <h2 className="text-lg font-extrabold text-charcoal">Missing declarations</h2>
           </div>
-          <MissedDeclarationCards members={queue.missed || []} busy={busy} onAssess={assessMissedPenalty} />
+          <MissedDeclarationCards locked={locked} members={visibleRows} busy={busy} onAssess={assessMissedPenalty} />
           <div className="declaration-desktop-table">
             <DataTable
               columns={["Member", "Code", "Penalty", "Status", "Action"]}
-              rows={(queue.missed || []).map((item) => [
+              rows={visibleRows.map((item) => [
                 memberName(item),
                 item.member_code || "-",
                 money(item.failure_penalty_amount),
-                <Badge text={item.has_failure_penalty ? "PENALTY ASSESSED" : "MISSED"} tone={item.has_failure_penalty ? "green" : "red"} />,
+                <Badge text={item.has_failure_penalty ? "PENALTY ASSESSED" : "MISSING"} tone={item.has_failure_penalty ? "green" : "red"} />,
                 <AdminButton
                   type="button"
                   variant={item.has_failure_penalty ? "secondary" : "danger"}
                   size="sm"
-                  disabled={item.has_failure_penalty}
+                  disabled={locked || item.has_failure_penalty}
                   onClick={() => assessMissedPenalty(item)}
                   loading={busy === `missed-${item.cycle_member_id}`}
                 >
@@ -712,14 +734,16 @@ export function DeclarationScreensPage({
         </section>
       ) : null}
 
+      {filtered.length > 25 && <Pagination page={page} totalPages={Math.ceil(filtered.length / 25)} onPageChange={setPage} />}
       {activeTab === "summary" ? (
         <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
           <h2 className="mb-3 text-lg font-extrabold text-charcoal">Monthly Declaration Summary</h2>
+          <p>Amounts include submitted, late and approved declarations.</p>
           {queue.cycleMonth ? (
             <div className="detail-grid declaration-detail-grid grid gap-3 md:grid-cols-2 xl:grid-cols-4">
               <DetailValue label="Cycle Month" value={`Month ${queue.cycleMonth.month_number}`} />
               <DetailValue label="Status" value={String(queue.cycleMonth.status || "-").replaceAll("_", " ")} />
-              <DetailValue label="Period" value={`${dateOnly(queue.cycleMonth.start_date)} to ${dateOnly(queue.cycleMonth.end_date)}`} />
+              <DetailValue label="Period" value={`${dateOnly(queue.cycleMonth.period_start)} to ${dateOnly(queue.cycleMonth.period_end)}`} />
               <DetailValue label="Submitted" value={totals.submitted} />
               <DetailValue label="Missing" value={totals.missed} />
               <DetailValue label="Approved" value={totals.approved} />

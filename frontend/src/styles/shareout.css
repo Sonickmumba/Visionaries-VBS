@@ -55,3 +55,56 @@
     grid-template-columns: 1fr;
   }
 }
+
+.shareout-figures, .shareout-list article {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 12px;
+  margin: 16px 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.shareout-figures > div {
+  background: var(--ui-cream, #f7faf8);
+  border: 1px solid var(--ui-mist);
+  border-radius: var(--ui-radius);
+  padding: 14px;
+}
+.shareout-figures dt, .shareout-list small { font-size: .8rem; color: #425650; }
+.shareout-figures dd, .shareout-list b { margin: 4px 0 0; display: block; font-weight: 800; }
+.shareout-list article {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid var(--ui-mist);
+  padding-block: 14px;
+  align-items: center;
+}
+.shareout-list article > strong { grid-column: 1 / -1; }
+@media (min-width: 1100px) {
+  .shareout-list article { grid-template-columns: 1.3fr repeat(4,minmax(0,1fr)) auto; }
+  .shareout-list article > strong { grid-column: auto; }
+}
+@media print {
+  body:has(.personal-statement) :is(nav, aside, button, .topbar, .page-head),
+  body:has(.personal-statement) .my-shareout > :not(.personal-statement) { display: none !important; }
+  .personal-statement header { background: white !important; color: black !important; }
+  .personal-statement .panel { box-shadow: none; }
+  .personal-statement .shareout-figures > div { break-inside: avoid; }
+}
+
+.entitlement > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 0;
+}
+.entitlement dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 700; }
+.entitlement > div:last-child { border-top: 1px solid var(--ui-mist); font-size: 1.125rem; font-weight: 800; }
+.my-shareout summary { cursor: pointer; color: var(--ui-emerald); font-weight: 700; padding-block: 12px; }
+@media print {
+  body:has(.shareout-page .ui-modal) :is(nav, aside, button, .topbar, .ui-modal > header),
+  .shareout-page:has(.ui-modal) > :not(:has(.ui-modal)) { display: none !important; }
+  .shareout-page :is(.ui-modal, .ui-modal-body, :has(> .ui-modal)) {
+    position: static; overflow: visible; max-height: none; width: auto; box-shadow: none; background: white;
+  }
+}

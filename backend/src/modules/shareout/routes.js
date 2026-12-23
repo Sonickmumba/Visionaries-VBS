@@ -10,6 +10,7 @@ import {
   buildShareoutPreview,
   calculateGroupSurplusSchedule,
   getShareout,
+  getShareoutReadiness,
   postShareout,
 } from "../../services/shareoutService.js";
 import { forbidden, notFound } from "../../utils/httpError.js";
@@ -45,6 +46,32 @@ async function resolveCycleId(req) {
   );
   return cycle.rows[0]?.id || null;
 }
+
+// Read-only cycle context. These ledger figures are never added to settlement amounts.
+shareoutRouter.get("/review", requireRole("ADMIN", "AUDITOR"), async (req, res, next) => {
+  try {
+    const cycleId = z.string().uuid().parse(req.query.cycleId);
+    const [readiness, ledger] = await Promise.all([
+      getShareoutReadiness(query, cycleId),
+      query(`SELECT
+        SUM(amount) FILTER (WHERE transaction_type='SAVINGS_DEPOSIT') AS principal,
+        SUM(amount) FILTER (WHERE transaction_type='SAVINGS_INTEREST') AS savings_interest,
+        SUM(amount) FILTER (WHERE transaction_type='LOAN_INTEREST_ASSESSMENT') AS loan_interest,
+        SUM(amount) FILTER (WHERE transaction_type='LOAN_INTEREST_REPAYMENT') AS loan_interest_paid,
+        SUM(amount) FILTER (WHERE transaction_type='COMMON_INTEREST_ASSESSMENT') AS common_interest,
+        SUM(amount) FILTER (WHERE transaction_type='COMMON_INTEREST_PAYMENT') AS common_interest_paid,
+        SUM(amount) FILTER (WHERE transaction_type='PENALTY_PAYMENT') AS penalties_paid,
+        SUM(amount) FILTER (WHERE transaction_type='GROUP_EXPENSE') AS expenses,
+        SUM(amount) FILTER (WHERE transaction_type='SHAREOUT_POSTING') AS posted
+        FROM ledger_transactions lt
+        WHERE lt.cycle_id=$1 AND NOT lt.is_reversal
+          AND NOT EXISTS (SELECT 1 FROM ledger_transactions rev WHERE rev.reversed_transaction_id=lt.id)`, [cycleId]),
+    ]);
+    res.json({data: {readiness, ledger: ledger.rows[0]}});
+  } catch (error) {
+    next(error);
+  }
+});
 
 shareoutRouter.get("/surplus", async (req, res, next) => {
   try {

@@ -16,10 +16,13 @@ describe("shareout screens", () => {
 
     expect(html).toContain("Cycle Shareout");
     expect(html).toContain("Generate Preview");
-    expect(html).toContain("Surplus Fund");
-    expect(html).toContain("Member Shareout");
-    expect(html).toContain("Post Shareout");
-    expect(html).toContain("15%");
+    expect(html).toContain("Surplus");
+    expect(html).toContain("Allocations");
+    expect(html).not.toContain("Post Shareout and Close Cycle");
+    expect(html).toContain("Readiness");
+    expect(html).toContain("Deductions");
+    expect(html).toContain("Final review");
+    expect(html).not.toContain("15%");
   });
 
   it("renders member shareout as read-only with mobile navigation", () => {

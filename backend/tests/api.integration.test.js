@@ -1760,3 +1760,73 @@ it("previews, closes and locks only a disposable UI9 cycle", async () => {
     await db.close();
   }
 },30000);
+
+it("reconciles UI11 statements, the residual and posted ledger in an isolated cycle", async () => {
+  const db = new PGlite({ extensions: { pgcrypto } });
+  try {
+    const dir = new URL("../migrations/", import.meta.url);
+    for (const file of readdirSync(dir).filter(f => f.endsWith(".sql")).sort()) {
+      await db.exec(readFileSync(new URL(file, dir), "utf8"));
+    }
+    const id = async (sql, params = []) => (await db.query(sql + " RETURNING id", params)).rows[0].id;
+    const user = { id: await id("INSERT INTO users(email,password_hash,role) VALUES ('test@example.org','unused','ADMIN')") };
+    const cycleId = await id(`INSERT INTO cycles(name,start_date,end_date,status,savings_cap,
+      minimum_borrowing_amount,savings_interest_rate,loan_interest_rate,common_interest_rate,
+      declaration_start_day,declaration_end_day,payout_start_day,payout_end_day)
+      VALUES ('Test','2026-01-01','2026-12-31','ACTIVE',30000,20000,0.15,0.15,0.15,28,3,4,5)`);
+    const signedIn = await id(`INSERT INTO users(id,email,password_hash,role)
+      VALUES ('00000000-0000-0000-0000-000000000001','ada@example.org','unused','MEMBER')`);
+    const memberId = await id("INSERT INTO members(first_name,last_name,user_id) VALUES ('Ada','Test',$1)",[signedIn]);
+    const cycleMemberId = await id("INSERT INTO cycle_members(cycle_id,member_id) VALUES ($1,$2)", [cycleId,memberId]);
+    const month = n => id(`INSERT INTO cycle_months(cycle_id,month_number,period_start,period_end,
+      declaration_window_start,declaration_window_end,payout_window_start,payout_window_end)
+      VALUES ($1,$2,'2026-01-01'::date+$2*31,'2026-01-30'::date+$2*31,
+      '2026-01-01','2026-01-02','2026-01-03','2026-01-04')`, [cycleId,n]);
+    const cycleMonthId = await month(1);
+
+    mocks.query.mockReset().mockImplementation((sql, params) => db.query(sql, params));
+
+    const {buildShareoutPreview, getShareout, postShareout} = await import("../src/services/shareoutService.js");
+    const ids = [cycleMemberId];
+    for (const name of ["Ben","Cara"]) {
+      const member = await id("INSERT INTO members(first_name,last_name) VALUES ($1,'Test')",[name]);
+      ids.push(await id("INSERT INTO cycle_members(cycle_id,member_id) VALUES ($1,$2)",[cycleId,member]));
+    }
+    const entry = (member,type,value) => db.query(
+      "INSERT INTO ledger_transactions(cycle_id,cycle_month_id,cycle_member_id,transaction_type,amount) VALUES ($1,$2,$3,$4,$5)",
+      [cycleId,cycleMonthId,member,type,value]);
+    for (const member of ids) await entry(member,"SAVINGS_DEPOSIT",100);
+    await entry(ids[0],"SOCIAL_FUND_PAYMENT",1);
+    await entry(ids[1],"LOAN_DISBURSEMENT",25);
+    const url = "/api/shareout/review?cycleId="+cycleId;
+    expect((await inject({url,headers:{"x-test-role":"MEMBER"}})).status).toBe(403);
+    const review = await inject({url});
+    expect(review.body.data.readiness.unlockedMonths).toBe(1);
+    expect(review.body.data.ledger.principal).toBe("300.00");
+    expect(mocks.query.mock.calls.every(([sql]) => /^\s*SELECT/i.test(sql))).toBe(true);
+    await db.query("UPDATE cycle_months SET status='LOCKED' WHERE id=$1",[cycleMonthId]);
+    const preview = await buildShareoutPreview(db,{cycleId,persist:false});
+    expect(preview.members.map(m => m.netShareout)).toEqual([100.38,75.38,100.39]);
+    const post = () => db.transaction(tx => postShareout(tx,{cycleId,postedBy:user.id}));
+    const result = await post();
+    expect(result.shareout.total_net_shareout).toBe("276.15");
+    for (const [i,member] of ids.entries()) {
+      const personal = await getShareout(db,{cycleId,cycleMemberId:member});
+      expect(personal.members).toHaveLength(1);
+      expect(Number(personal.members[0].net_shareout)).toBe(preview.members[i].netShareout);
+      expect(personal.members[0].posted_ledger_transaction_id).toBeTruthy();
+      expect(personal.members[0].paid_at).toBeNull();
+    }
+    const headers = {"x-test-role":"MEMBER"};
+    const own = await inject({url:"/api/shareout?cycleId="+cycleId+"&cycleMemberId="+ids[1],headers});
+    expect(own.body.data.members.map(m => m.first_name)).toEqual(["Ada"]);
+    const group = await inject({url:"/api/reports/center?report=allocations&cycleId="+cycleId,headers});
+    expect(group.body.data.rows.map(m => m.net_shareout)).toEqual(["100.38","75.38","100.39"]);
+    expect(group.body.data.rows[0]).not.toHaveProperty("user_id");
+    await expect(post()).rejects.toThrow(/already has a posted shareout/);
+    expect((await inject({url})).body.data.ledger.posted).toBe("276.15");
+  } finally {
+    mocks.query.mockReset();
+    await db.close();
+  }
+},30000);

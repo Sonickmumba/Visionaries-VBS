@@ -1,6 +1,7 @@
+import { AllocationList, Breakdown, Figures, stage } from "../../components/ShareoutReview.jsx";
 import { money } from "../../utils/money.js";
 import { PeriodFields, usePeriod } from "../../contexts/FinancialPeriod.jsx";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { CheckCircle2, HandCoins, PiggyBank, RefreshCw, Scale, ShieldCheck } from "lucide-react";
 import { api } from "../../api/client.js";
 import {
@@ -20,31 +21,8 @@ import "../../styles/shareout.css";
 
 const titleCase = (value) => String(value || "-").replaceAll("_", " ").toLowerCase().replace(/\b\w/g, (char) => char.toUpperCase());
 
-function memberName(row) {
-  return `${row?.first_name || ""} ${row?.last_name || ""}`.trim() || "Member";
-}
-
-function initials(row) {
-  return memberName(row).split(" ").filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "S";
-}
-
-function ShareoutHero({ shareout, surplus, isMember }) {
-  const status = shareout?.shareout?.status || "DRAFT";
-  return (
-    <section className="shareout-hero grid gap-4 rounded-app bg-gradient-to-br from-forest to-emerald p-5 text-cream shadow-lift md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
-      <div>
-        <span className="text-xs font-extrabold uppercase text-cream/85">{isMember ? "My End-of-Cycle Shareout" : "Cycle Shareout"}</span>
-        <h2 className="my-1.5 text-2xl font-black leading-tight text-cream">{surplus?.cycle?.name || shareout?.cycle?.name || "Visionaries Village Banking"}</h2>
-        <p className="m-0 max-w-3xl text-sm font-semibold text-cream/85">Group surplus from social fund, membership fees, and penalties compounds monthly at 15% and is shared equally at cycle end.</p>
-      </div>
-      <div className="shareout-hero-stat mt-4 min-w-[180px] rounded-app border border-cream/20 bg-cream/15 p-3 md:mt-0">
-        <span className="text-xs font-extrabold uppercase text-cream/85">Status</span>
-        <strong className="my-1 block text-xl font-black text-cream">{titleCase(status)}</strong>
-        <small className="text-xs font-bold text-cream/85">{money(shareout?.shareout?.total_net_shareout)} net shareout</small>
-      </div>
-    </section>
-  );
-}
+const rateFormat = new Intl.NumberFormat("en", { style:"percent", maximumFractionDigits:6 });
+const percent = value => value == null ? "—" : rateFormat.format(value);
 
 function SurplusCards({ rows }) {
   if (!rows.length) return null;
@@ -58,13 +36,13 @@ function SurplusCards({ rows }) {
               <strong className="block text-sm font-black text-charcoal">Month {row.month_number}</strong>
               <span className="text-xs font-semibold text-charcoal/75">{titleCase(row.month_status || "calculated")}</span>
             </div>
-            <Badge text="15%" tone="green" />
+            <Badge text={percent(row.interest_rate)} tone="green" />
           </div>
           <div className="shareout-card-values grid grid-cols-2 gap-2.5">
             <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Opening</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(row.opening_balance ?? row.openingBalance)}</strong></div>
             <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Social</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(row.social_fund_collected ?? row.socialFundCollected)}</strong></div>
             <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Membership</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(row.membership_collected ?? row.membershipCollected)}</strong></div>
-            <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Penalties</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(row.penalties_collected ?? row.penaltiesCollected)}</strong></div>
+            <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Assessed penalties</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(row.penalties_collected ?? row.penaltiesCollected)}</strong></div>
             <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Interest</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(row.interest_earned ?? row.interestEarned)}</strong></div>
             <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Closing</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(row.closing_balance ?? row.closingBalance)}</strong></div>
           </div>
@@ -74,282 +52,197 @@ function SurplusCards({ rows }) {
   );
 }
 
-function MemberCards({ members, onSelect }) {
-  if (!members.length) return null;
-  return (
-    <div className="shareout-mobile-cards" aria-label="Member shareout cards">
-      {members.map((member) => (
-        <article key={member.id || member.cycle_member_id} className="shareout-card grid gap-3 rounded-app border border-mist bg-cream p-3.5 shadow-soft">
-          <div className="shareout-card-head grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5">
-            <div className="shareout-avatar grid h-[42px] w-[42px] place-items-center rounded-full bg-mist text-sm font-black text-emerald">{initials(member)}</div>
-            <div>
-              <strong className="block text-sm font-black text-charcoal">{memberName(member)}</strong>
-              <span className="text-xs font-semibold text-charcoal/75">{member.member_code || "Cycle member"}</span>
-            </div>
-            <Badge text={titleCase(member.status || "Preview")} tone="blue" />
-          </div>
-          <div className="shareout-card-values grid grid-cols-2 gap-2.5">
-            <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Savings</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(member.accumulated_savings ?? member.accumulatedSavings)}</strong></div>
-            <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Surplus</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(member.group_surplus_share ?? member.groupSurplusShare)}</strong></div>
-            <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Deductions</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(member.total_deductions ?? member.totalDeductions)}</strong></div>
-            <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Net</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(member.net_shareout ?? member.netShareout)}</strong></div>
-          </div>
-          <Button type="button" variant="secondary" size="sm" onClick={() => onSelect(member)}>View Details</Button>
-        </article>
-      ))}
-    </div>
-  );
-}
-
-function MemberDetail({ member }) {
-  if (!member) return null;
-  const lineItems = member.lineItems || member.line_items || [];
-  return (
-    <section className="shareout-detail grid gap-3.5">
-      <div className="shareout-detail-hero grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5">
-        <div className="shareout-avatar grid h-[42px] w-[42px] place-items-center rounded-full bg-mist text-sm font-black text-emerald">{initials(member)}</div>
-        <div>
-          <span className="text-xs font-bold text-charcoal/70">Shareout Detail</span>
-          <h2 className="m-0 text-xl font-black text-charcoal">{memberName(member)}</h2>
-          <p className="m-0 text-sm font-semibold text-charcoal/75">Every amount is stored as a line item for auditability.</p>
-        </div>
-        <Badge text={titleCase(member.status || "Preview")} tone="blue" />
-      </div>
-      <div className="shareout-detail-grid grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-        <div className="rounded-app border border-mist bg-cream p-3"><strong className="text-xs font-black uppercase text-charcoal/70">Accumulated savings</strong><span className="mt-1 block text-sm font-black text-charcoal">{money(member.accumulated_savings ?? member.accumulatedSavings)}</span></div>
-        <div className="rounded-app border border-mist bg-cream p-3"><strong className="text-xs font-black uppercase text-charcoal/70">Group surplus share</strong><span className="mt-1 block text-sm font-black text-charcoal">{money(member.group_surplus_share ?? member.groupSurplusShare)}</span></div>
-        <div className="rounded-app border border-mist bg-cream p-3"><strong className="text-xs font-black uppercase text-charcoal/70">Outstanding loan</strong><span className="mt-1 block text-sm font-black text-charcoal">{money(member.outstanding_loan_balance ?? member.outstandingLoanBalance)}</span></div>
-        <div className="rounded-app border border-mist bg-cream p-3"><strong className="text-xs font-black uppercase text-charcoal/70">Unpaid penalties</strong><span className="mt-1 block text-sm font-black text-charcoal">{money(member.unpaid_penalties ?? member.unpaidPenalties)}</span></div>
-        <div className="rounded-app border border-mist bg-cream p-3"><strong className="text-xs font-black uppercase text-charcoal/70">Unpaid common interest</strong><span className="mt-1 block text-sm font-black text-charcoal">{money(member.unpaid_common_interest ?? member.unpaidCommonInterest)}</span></div>
-        <div className="rounded-app border border-mist bg-cream p-3"><strong className="text-xs font-black uppercase text-charcoal/70">Net shareout</strong><span className="mt-1 block text-sm font-black text-charcoal">{money(member.net_shareout ?? member.netShareout)}</span></div>
-      </div>
-      <DataTable
-        columns={["Line Item", "Amount"]}
-        rows={lineItems.map((item) => [item.label, money(item.amount)])}
-        empty="No line items found."
-      />
-    </section>
-  );
-}
+const ledgerLabels = {
+  principal:"Savings principal", savings_interest:"Savings interest",
+  loan_interest:"Loan interest assessed", loan_interest_paid:"Loan interest repaid",
+  common_interest:"Common interest assessed", common_interest_paid:"Common interest paid",
+  penalties_paid:"Penalties paid", expenses:"Posted expenses", posted:"Shareout ledger postings",
+};
+const sources = {
+  socialFundCollected:"Social fund", membershipCollected:"Membership fund",
+  penaltiesCollected:"Penalties assessed", interestEarned:"Surplus interest", closingBalance:"Combined surplus",
+};
+const debts = {
+  total_outstanding_loans:"Outstanding loans", total_unpaid_penalties:"Unpaid penalties",
+  total_unpaid_common_interest:"Unpaid common interest", total_deductions:"Total deductions",
+};
 
 export function ShareoutPage({ readOnly = false, auditor = false, title = "Shareout", apiClient = api }) {
   const workspace = usePeriod();
-  const { cycles, cycleId } = workspace;
-  const [tab, setTab] = useState("surplus");
-  const [surplus, setSurplus] = useState(null);
-  const [shareout, setShareout] = useState(null);
-  const [selectedMember, setSelectedMember] = useState(null);
-  const [notes, setNotes] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
+  const {cycleId} = workspace;
+  const [tab,setTab] = useState("ready");
+  const [surplus,setSurplus] = useState(null);
+  const [record,setRecord] = useState(null);
+  const [review,setReview] = useState(null);
+  const [selected,setSelected] = useState(null);
+  const [notes,setNotes] = useState("");
+  const [loading,setLoading] = useState(true);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState("");
+  const [confirm,setConfirm] = useState(false);
+  const [fresh,setFresh] = useState(false);
+  const inFlight = useRef(false);
+  const request = useRef(0);
+  const summary = record?.shareout || {};
+  const members = record?.members || [];
+  const cycle = surplus?.cycle || workspace.cycle;
+  const readiness = review?.readiness;
+  const warnings = [...new Set([...(readiness?.warnings || []), ...(summary.warnings || [])])];
+  const posted = summary.status === "POSTED";
+  const admin = !readOnly && !auditor;
+  const canPreview = Boolean(admin && !posted && !loading && cycleId && cycle?.id === cycleId && readiness);
+  const canPost = canPreview && fresh && summary.status === "DRAFT" && summary.cycle_id === cycleId &&
+    members.length > 0 && members.length === Number(summary.eligible_member_count) && !warnings.length;
 
-  const activeCycleId = cycleId || cycles.find((cycle) => cycle.status === "ACTIVE")?.id || cycles[0]?.id || "";
-  const isMember = readOnly && !auditor;
-
-  async function loadData(id = activeCycleId) {
+  async function load() {
+    if (!cycleId || inFlight.current) return;
+    const id = ++request.current;
     setLoading(true);
+    setConfirm(false);
+    setFresh(false);
+    setSelected(null);
     setError("");
+    setRecord(null);
+    setReview(null);
+    setSurplus(null);
     try {
-      const query = id ? `?cycleId=${id}` : "";
-      const [surplusResponse, shareoutResponse] = await Promise.all([
-        apiClient(`/shareout/surplus${query}`),
-        apiClient(`/shareout${query}`),
+      const query = "?cycleId=" + cycleId;
+      const [fund, saved, checks] = await Promise.all([
+        apiClient("/shareout/surplus"+query), apiClient("/shareout"+query), apiClient("/shareout/review"+query),
       ]);
-      setSurplus(surplusResponse.data || null);
-      setShareout(shareoutResponse.data || null);
-    } catch (err) {
-      setError(err.message || "Shareout data could not load.");
+      if (id !== request.current) return;
+      setSurplus(fund.data);
+      setRecord(saved.data);
+      setReview(checks.data);
+    } catch {
+      if (id === request.current) setError("Could not load this cycle. Refresh to retry.");
     } finally {
-      setLoading(false);
-    }
-  }
-
-  async function generatePreview() {
-    if (!activeCycleId) return;
-    setBusy(true);
-    setError("");
-    setSuccess("");
-    try {
-      const response = await apiClient("/shareout/preview", {
-        method: "POST",
-        body: { cycleId: activeCycleId },
-      });
-      setShareout(response.data || null);
-      setSurplus({ cycle: response.data?.cycle, rows: response.data?.surplusRows || [], totals: response.data?.surplusTotals || {} });
-      setSuccess("Shareout preview generated.");
-      setTab("members");
-    } catch (err) {
-      setError(err.message || "Shareout preview failed.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function postFinalShareout() {
-    if (!activeCycleId) return;
-    setBusy(true);
-    setError("");
-    setSuccess("");
-    try {
-      const response = await apiClient("/shareout/post", {
-        method: "POST",
-        body: { cycleId: activeCycleId, notes },
-      });
-      setShareout(response.data || null);
-      setSuccess("Shareout posted and cycle closed.");
-      setTab("members");
-    } catch (err) {
-      setError(err.message || "Shareout posting failed.");
-    } finally {
-      setBusy(false);
+      if (id === request.current) setLoading(false);
     }
   }
 
   useEffect(() => {
-    loadData(activeCycleId).catch(() => {});
-  }, [activeCycleId]);
+    load();
+    return () => { request.current++; };
+  },[cycleId]);
 
-  const surplusRows = useMemo(() => surplus?.rows || [], [surplus]);
-  const members = useMemo(() => shareout?.members || [], [shareout]);
-  const warnings = shareout?.readiness?.warnings || shareout?.shareout?.warnings || [];
-  const summary = shareout?.shareout || {};
+  async function submit(final) {
+    if (inFlight.current || (final ? !confirm || !canPost : !canPreview)) return;
+    inFlight.current = true;
+    const id = ++request.current;
+    setBusy(true);
+    setError("");
+    setFresh(false);
+    setConfirm(false);
+    try {
+      const response = await apiClient(final ? "/shareout/post" : "/shareout/preview", {
+        method:"POST", body: final ? {cycleId,notes} : {cycleId},
+      });
+      if (id !== request.current) return;
+      const data = response.data;
+      if (data?.shareout?.cycle_id !== cycleId || data.shareout.status !== (final ? "POSTED" : "DRAFT")) throw new Error();
+      setRecord(data);
+      setSurplus({cycle:data.cycle, rows:data.surplusRows, totals:data.surplusTotals});
+      setReview({readiness:data.readiness});
+      setTab(final ? "post" : "members");
+      const checks = await apiClient("/shareout/review?cycleId="+cycleId);
+      if (id !== request.current) return;
+      setReview(checks.data);
+      setFresh(!final);
+    } catch {
+      if (id === request.current) {
+        setReview(null);
+        setError("Refresh to verify the saved status before continuing.");
+      }
+    } finally {
+      inFlight.current = false;
+      if (id === request.current) setBusy(false);
+    }
+  }
 
-  return (
-    <Page
-      title={title}
-      className="shareout-page grid gap-4"
-      actions={(
-        <>
-          <Button type="button" icon={RefreshCw} variant="secondary" onClick={() => loadData(activeCycleId)} loading={loading}>Refresh</Button>
-          {!readOnly ? <Button type="button" icon={Scale} onClick={generatePreview} loading={busy}>Generate Preview</Button> : null}
-        </>
-      )}
-    >
-      {error ? <Alert tone="danger" title="Shareout failed">{error}</Alert> : null}
-      {success ? <Alert tone="success" title="Shareout updated">{success}</Alert> : null}
-
-      <ShareoutHero shareout={shareout} surplus={surplus} isMember={isMember} />
-
-      <div className="admin-mobile-action-row shareout-mobile-actions mobile-only">
-        <Button type="button" icon={RefreshCw} variant="secondary" onClick={() => loadData(activeCycleId)} loading={loading}>Refresh</Button>
-        {!readOnly ? <Button type="button" icon={Scale} onClick={generatePreview} loading={busy}>Preview</Button> : null}
+  const actions = <>
+    <Button icon={RefreshCw} variant="secondary" disabled={busy} onClick={load} loading={loading}>Refresh</Button>
+    {admin && !posted && <Button icon={Scale} onClick={() => submit(false)} loading={busy} disabled={!canPreview}>Generate Preview</Button>}
+  </>;
+  const surplusRows = surplus?.rows || [];
+  return <Page title={title} className="shareout-page grid gap-4" actions={actions}>
+    <div className="admin-mobile-action-row shareout-mobile-actions mobile-only">{actions}</div>
+    <section className="panel"><PeriodFields period={workspace} cycleOnly disabled={busy} /></section>
+    {error && <Alert tone="danger" title="Shareout check incomplete">{error}</Alert>}
+    <section className="shareout-hero grid gap-4 rounded-app bg-gradient-to-br from-forest to-emerald p-5 text-cream shadow-lift md:grid-cols-[1fr_auto]">
+      <div><span>Cycle Shareout</span><h2>{cycle?.name || "Selected cycle"}</h2>
+        <p>{cycle?.start_date?.slice(0,10)} – {cycle?.end_date?.slice(0,10)}</p>
+        <p>{posted ? "Cycle closed. Payment is tracked separately." : "Provisional amounts can change. Generating a preview saves the draft."}</p>
       </div>
-
-      {!isMember ? (
-        <section className="panel shareout-context max-w-[420px] rounded-app border border-mist bg-cream p-4 shadow-soft">
-          <PeriodFields period={workspace} cycleOnly disabled={busy} />
-        </section>
-      ) : null}
-
-      <div className="metrics shareout-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <Card title="Group Surplus" value={money(shareout?.surplusTotals?.closingBalance ?? summary.total_group_surplus ?? surplus?.totals?.closingBalance)} note="Final accumulated fund" icon={HandCoins} />
-        <Card title="Accumulated Savings" value={money(summary.total_accumulated_savings)} note="Member savings total" icon={PiggyBank} />
-        <Card title="Total Deductions" value={money(summary.total_deductions)} note="Loans and unpaid charges" tone="amber" icon={ShieldCheck} />
-        <Card title="Net Shareout" value={money(summary.total_net_shareout)} note={`${summary.eligible_member_count || members.length} active members`} tone="blue" icon={CheckCircle2} />
+      <div className="shareout-hero-stat rounded-app border border-cream/20 p-4">
+        <strong>{loading ? "Checking status…" : stage(summary.status)}</strong>
+        <p>{summary.posted_at || summary.generated_at ? new Date(summary.posted_at || summary.generated_at).toLocaleString() : ""}</p>
       </div>
-
-      {warnings.length ? (
-        <Alert tone="warning" title="Readiness checks">
-          {warnings.map((warning) => <div key={warning}>{warning}</div>)}
-        </Alert>
-      ) : null}
-
-      <Tabs
-        active={tab}
-        onChange={setTab}
-        label="Shareout sections"
-        tabs={[
-          { id: "surplus", label: "Surplus Fund" },
-          { id: "members", label: "Member Shareout" },
-          { id: "post", label: readOnly ? "Status" : "Post Shareout" },
-        ]}
-      />
-
-      {loading ? <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft"><Skeleton lines={8} /></section> : null}
-
-      {!loading && tab === "surplus" ? (
-        <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
-          <div className="panel-head mb-3 flex items-center justify-between gap-3">
-            <h2 className="m-0 text-lg font-extrabold text-charcoal">Monthly Surplus Accumulation</h2>
-            <Badge text="15% compound monthly" tone="green" />
-          </div>
-          {surplusRows.length ? (
-            <>
-              <SurplusCards rows={surplusRows} />
-              <div className="shareout-desktop-table">
-                <DataTable
-                  columns={["Month", "Opening", "Social Fund", "Membership", "Penalties", "Interest", "Closing"]}
-                  rows={surplusRows.map((row) => [
-                    `Month ${row.month_number}`,
-                    money(row.opening_balance ?? row.openingBalance),
-                    money(row.social_fund_collected ?? row.socialFundCollected),
-                    money(row.membership_collected ?? row.membershipCollected),
-                    money(row.penalties_collected ?? row.penaltiesCollected),
-                    money(row.interest_earned ?? row.interestEarned),
-                    money(row.closing_balance ?? row.closingBalance),
-                  ])}
-                />
-              </div>
-            </>
-          ) : <EmptyState title="No surplus schedule" message="Generate a preview after monthly closing data exists." />}
-        </section>
-      ) : null}
-
-      {!loading && tab === "members" ? (
-        <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
-          <div className="panel-head mb-3 flex items-center justify-between gap-3">
-            <h2 className="m-0 text-lg font-extrabold text-charcoal">Member Shareout</h2>
-            <Badge text={titleCase(summary.status || "Not generated")} tone="blue" />
-          </div>
-          {members.length ? (
-            <>
-              <MemberCards members={members} onSelect={setSelectedMember} />
-              <div className="shareout-desktop-table">
-                <DataTable
-                  columns={["Member", "Accumulated Savings", "Surplus Share", "Loan Balance", "Unpaid Charges", "Net Shareout", "Action"]}
-                  rows={members.map((member) => [
-                    <><strong>{memberName(member)}</strong><br /><span className="muted">{member.member_code}</span></>,
-                    money(member.accumulated_savings ?? member.accumulatedSavings),
-                    money(member.group_surplus_share ?? member.groupSurplusShare),
-                    money(member.outstanding_loan_balance ?? member.outstandingLoanBalance),
-                    money(Number(member.unpaid_penalties ?? member.unpaidPenalties ?? 0) + Number(member.unpaid_common_interest ?? member.unpaidCommonInterest ?? 0)),
-                    money(member.net_shareout ?? member.netShareout),
-                    <Button type="button" variant="secondary" size="sm" onClick={() => setSelectedMember(member)}>Details</Button>,
-                  ])}
-                />
-              </div>
-            </>
-          ) : <EmptyState title="No shareout preview" message={readOnly ? "Shareout has not been posted yet." : "Generate a preview to calculate each member's shareout."} />}
-        </section>
-      ) : null}
-
-      {!loading && tab === "post" ? (
-        <section className="panel shareout-post-panel max-w-[760px] rounded-app border border-mist bg-cream p-4 shadow-soft">
-          <div className="panel-head mb-3 flex items-center justify-between gap-3">
-            <h2 className="m-0 text-lg font-extrabold text-charcoal">{readOnly ? "Shareout Status" : "Post Final Shareout"}</h2>
-            <Badge text={titleCase(summary.status || "Not generated")} tone={summary.status === "POSTED" ? "green" : "amber"} />
-          </div>
-          {readOnly ? (
-            <p className="muted">Members can review the posted shareout and monthly surplus fund. Posting remains an administrator-only action.</p>
-          ) : (
-            <>
-              <Textarea label="Posting notes" value={notes} onChange={setNotes} rows={3} placeholder="Reason or meeting approval reference" />
-              <div className="button-row">
-                <Button type="button" icon={CheckCircle2} onClick={postFinalShareout} loading={busy} disabled={!members.length || summary.status === "POSTED" || warnings.length > 0}>
-                  Post Shareout and Close Cycle
-                </Button>
-              </div>
-              <p className="muted">Posting freezes the shareout, creates shareout ledger postings, and marks the cycle closed.</p>
-            </>
-          )}
-        </section>
-      ) : null}
-
-      <Modal open={Boolean(selectedMember)} title="Shareout Details" size="lg" onClose={() => setSelectedMember(null)}>
-        <MemberDetail member={selectedMember} />
-      </Modal>
-    </Page>
-  );
+    </section>
+    <div className="metrics shareout-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <Card title="Group Surplus" value={money(summary.total_group_surplus ?? surplus?.totals?.closingBalance)} note="Combined fund" icon={HandCoins} />
+      <Card title="Accumulated Savings" value={money(summary.total_accumulated_savings)} note="Includes savings interest" icon={PiggyBank} />
+      <Card title="Total Deductions" value={money(summary.total_deductions)} note="Loans and unpaid charges" tone="amber" icon={ShieldCheck} />
+      <Card title="Net Shareout" value={money(summary.total_net_shareout)} note={posted ? "Posted entitlement" : "Estimate"} tone="blue" icon={CheckCircle2} />
+    </div>
+    {warnings.length > 0 && <Alert tone="warning" title="Readiness warnings">{warnings.map(w => <p key={w}>{w}</p>)}</Alert>}
+    <Tabs active={tab} onChange={setTab} label="Shareout sections" tabs={[
+      {id:"ready",label:"Readiness"}, {id:"surplus",label:"Surplus"},
+      {id:"members",label:"Allocations"}, {id:"debts",label:"Deductions"},
+      {id:"post",label:"Final review"},
+    ]} />
+    {loading ? <Skeleton lines={6} /> : <section className="panel">
+      {tab === "ready" && <>
+        <h2>Cycle readiness</h2>
+        {readiness && <p>{readiness.totalMonths} months · {readiness.unlockedMonths} unlocked · {readiness.pendingDeclarations} pending declarations · {readiness.pendingLoans} pending loans</p>}
+        {readiness && !warnings.length && <p className="font-bold text-emerald">All generated months locked. No pending declarations or loan requests.</p>}
+        <p>Current ledger totals exclude reversals and reversed entries. A dash means no recorded amount.</p>
+        <Figures labels={ledgerLabels} data={review?.ledger} />
+        <h3>Surplus sources</h3>
+        <Figures labels={sources} data={surplus?.totals} />
+        <p>These are reconciliation figures. The shareout service uses member balances and the combined surplus. Expenses and repaid interest are shown for context.</p>
+      </>}
+      {tab === "surplus" && <>
+        <h2>Monthly surplus · {percent(cycle?.common_interest_rate)} per month</h2>
+        <p>Social fund, membership fees and assessed penalties compound together. The service records one equal allocation with any rounding remainder assigned to the last member.</p>
+        <Figures labels={sources} data={surplus?.totals} />
+        <SurplusCards rows={surplusRows} />
+        <div className="shareout-desktop-table"><DataTable columns={["Month","Opening","Social fund","Membership","Assessed penalties","Interest","Closing"]}
+          rows={surplusRows.map(row => [row.month_number,money(row.openingBalance),...Object.keys(sources).map(key => money(row[key]))])} /></div>
+      </>}
+      {["members","debts"].includes(tab) && <>
+        <h2>{tab === "debts" ? "Outstanding obligations" : "Member allocations"}</h2>
+        <Figures labels={tab === "debts" ? debts : {total_group_surplus:"Combined surplus",total_surplus_allocated:"Allocated surplus"}} data={summary} />
+        {members.length ? <AllocationList key={tab} members={members} deductions={tab==="debts"} onSelect={setSelected} />
+          : <EmptyState title="No member calculations" message="No saved allocations for this cycle." />}
+      </>}
+      {tab === "post" && <>
+        <h2>Final review · {cycle?.name}</h2>
+        <p>{stage(summary.status)} · {summary.eligible_member_count ?? "—"} eligible members</p>
+        <Figures labels={{total_accumulated_savings:"Accumulated savings",total_surplus_allocated:"Allocated surplus",...debts,total_net_shareout:"Net entitlement"}} data={summary} />
+        {posted && <p>Ledger postings · {money(review?.ledger?.posted)}. Only positive entitlements generate entries. Check payment status in member details.</p>}
+        {admin && !posted && <>
+          <p>Review allocations and deductions first. Posting recalculates amounts, freezes the result, records positive entitlements in the ledger and closes the cycle.</p>
+          {!canPost && <p>Resolve warnings and generate a fresh preview with eligible members before posting.</p>}
+          <Textarea label="Posting notes" value={notes} onChange={setNotes} rows={3} />
+          <Button disabled={!canPost || busy} onClick={() => setConfirm(true)}>Review posting</Button>
+        </>}
+      </>}
+    </section>}
+    <Modal open={Boolean(selected)} title="Shareout details" onClose={() => setSelected(null)}>
+      {selected && <>
+        <h2>{cycle?.name} · {stage(summary.status)}</h2>
+        <Breakdown member={selected} />
+        <Button variant="secondary" onClick={() => window.print()}>Print member statement</Button>
+      </>}
+    </Modal>
+    <Modal open={confirm} title="Confirm cycle closure" onClose={() => setConfirm(false)}>
+      <h3>{cycle?.name} · {money(summary.total_net_shareout)} estimated net</h3>
+      <p>{members.length} members. Posting recalculates the shareout, creates ledger entries and closes this cycle. It does not confirm payment.</p>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="secondary" onClick={() => setConfirm(false)}>Cancel</Button>
+        <Button disabled={!canPost || busy} onClick={() => submit(true)}>Post Shareout and Close Cycle</Button>
+      </div>
+    </Modal>
+  </Page>;
 }

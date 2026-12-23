@@ -165,7 +165,7 @@ export async function calculateGroupSurplusSchedule(db, { cycleId, calculatedBy 
   };
 }
 
-async function getShareoutReadiness(db, cycleId) {
+export async function getShareoutReadiness(db, cycleId) {
   const query = runQuery(db);
   const result = await query(
     `SELECT

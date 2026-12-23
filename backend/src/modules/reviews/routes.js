@@ -36,6 +36,27 @@ export async function requireReview(req, res, next) {
 
 export const reviewsRouter = express.Router();
 reviewsRouter.use(requireAuth, requireRole("ADMIN"));
+reviewsRouter.get("/queues", async (_req, res, next) => {
+  try {
+    const { rows } = await query(`WITH active AS (
+        SELECT id, name FROM cycles WHERE status='ACTIVE' ORDER BY created_at DESC LIMIT 1
+      ), period AS (
+        SELECT id, month_number FROM cycle_months WHERE cycle_id=(SELECT id FROM active)
+        ORDER BY CASE status WHEN 'DECLARATION_PERIOD' THEN 1 WHEN 'OPEN' THEN 2 ELSE 3 END,
+          month_number LIMIT 1
+      )
+      SELECT (SELECT id FROM active) AS cycle_id, (SELECT name FROM active) AS cycle_name,
+        (SELECT id FROM period) AS month_id, (SELECT month_number FROM period) AS month_number,
+        (SELECT count(*) FROM declarations WHERE cycle_month_id=(SELECT id FROM period)
+          AND status IN ('SUBMITTED','LATE')) AS declarations,
+        (SELECT count(*) FROM loan_requests WHERE cycle_id=(SELECT id FROM active) AND status='PENDING') AS loans,
+        (SELECT count(*) FROM expenses WHERE cycle_month_id=(SELECT id FROM period) AND status='PENDING') AS expenses,
+        (SELECT count(*) FROM users WHERE membership_state='PENDING' AND email_verified_at IS NOT NULL) AS applications,
+        (SELECT count(*) FROM financial_reviews WHERE status='PENDING' AND expires_at>now()) AS reviews`);
+    res.json({ data: rows[0] });
+  } catch (error) { next(error); }
+});
+
 reviewsRouter.get("/", async (req, res, next) => {
   try {
     const page = z.coerce.number().int().min(1).max(100000).default(1).parse(req.query.page);

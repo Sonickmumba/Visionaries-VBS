@@ -68,7 +68,7 @@ function screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout, us
     case "penalties":
       return <PenaltyScreensPage />;
     case "expenses":
-      return <ExpensesPage user={user} />;
+      return <ExpensesPage initialStatus={navigationIntent?.status} user={user} />;
     case "closing":
       return <MonthlyClosingPage />;
     case "ledger":
@@ -80,7 +80,7 @@ function screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout, us
     case "audit":
       return <AuditTrailPage />;
     case "settings":
-      return <SettingsPage onLogout={onLogout} />;
+      return <SettingsPage setPage={setPage} onLogout={onLogout} />;
     case "notifications":
       return <NotificationsPage setPage={setPage} role={user.role} />;
     case "member-dashboard":
@@ -134,7 +134,7 @@ export function PortalApp({ user, page: requested, setPage, navigationIntent = n
   }
 
   return (
-    <AppLayout queues={page === "dashboard" ? queues : null} initialPeriod={["declarations", "closing"].includes(page) ? navigationIntent : null} user={user} page={page} setPage={navigate} onLogout={onLogout}>
+    <AppLayout queues={page === "dashboard" ? queues : null} initialPeriod={["declarations", "closing", "expenses"].includes(page) ? navigationIntent : null} user={user} page={page} setPage={navigate} onLogout={onLogout}>
       <Suspense fallback={<PageLoadingFallback />}>
         {screenForRoute(page, navigate, pageTitle, navigationIntent, onLogout, user, setQueues)}
       </Suspense>

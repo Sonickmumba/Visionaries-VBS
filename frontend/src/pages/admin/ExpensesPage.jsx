@@ -1,6 +1,6 @@
 import { financialError, financialMessages } from "../../utils/financialFeedback.js";
 import { TransactionFeedback } from "../../components/ui/index.jsx";
-import { money } from "../../utils/money.js";
+import { combinedDisplayAmount, money } from "../../utils/money.js";
 import { PeriodFields, usePeriod } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useState } from "react";
 import { Plus, RefreshCw, Tags } from "lucide-react";
@@ -40,12 +40,36 @@ export function ExpenseRow({ row, user, writable, dual, busy, open }) {
   </article>;
 }
 
-export function ExpensesPage({ user }) {
+export function ExpenseTotals({ rows }) {
+  const categories = ["Bank charges","Transaction fees","Other posted costs"];
+  const total = key => rows.filter(row => categories.includes(row.category))
+    .reduce((sum,row) => combinedDisplayAmount(sum, row[key]), "0");
+  return <section className="panel mb-4">
+    <h2 className="text-lg font-bold">Expense summary</h2>
+    <p className="mb-3 text-sm">All categories before filtering. Pending amounts are separate.</p>
+    <div className="overflow-x-auto">
+      <table className="w-full text-right text-sm tabular-nums">
+        <thead><tr><th className="text-left">Category</th><th>Month</th><th>Cycle</th></tr></thead>
+        <tbody>{[...categories, "Posted total", "Pending"].map(label => {
+          const row = rows.find(item => item.category === label);
+          const amount = key => label === "Posted total" ? total(key) : row?.[key] ?? 0;
+          return <tr key={label} className="border-t border-mist">
+            <th className="py-2 text-left">{label}</th>
+            <td>{money(amount("month_total"))}</td><td>{money(amount("cycle_total"))}</td>
+          </tr>;
+        })}</tbody>
+      </table>
+    </div>
+  </section>;
+}
+
+export function ExpensesPage({ user, initialStatus = "" }) {
   const workspace = usePeriod();
   const { cycles, cycleDetail: { months }, cycleId, cycleMonthId: month } = workspace;
   const [categories, setCategories] = useState([]);
   const [dual, setDual] = useState(true);
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState(initialStatus);
+  const [summary, setSummary] = useState(null);
   const [history, setHistory] = useState([]);
   const [page, setPage] = useState(null);
   const [revision, refresh] = useState(0);
@@ -59,6 +83,15 @@ export function ExpensesPage({ user }) {
   const admin = user.role === "ADMIN";
   const writable = admin && !!period && period.status !== "LOCKED" && cycles.find(c => c.id === cycleId)?.status === "ACTIVE";
   const cursor = history.at(-1);
+  useEffect(() => {
+    if (!month) return;
+    let active = true;
+    setSummary(null);
+    api("/expenses/summary?cycleMonthId=" + encodeURIComponent(month))
+      .then(result => { if (active) setSummary({ month, rows:result.data }); })
+      .catch(() => { if (active) setSummary({ month }); });
+    return () => { active = false; };
+  }, [month, revision]);
   const editing = ["Record expense","Edit draft"].includes(dialog);
   const bind = key => ({ value: form[key] ?? "", onChange: value => setForm(prev => ({ ...prev, [key]: value })) });
 
@@ -144,6 +177,7 @@ export function ExpensesPage({ user }) {
       <PeriodFields period={workspace} disabled={busy} />
       <Select label="Status" placeholder="All statuses" options={statuses} value={status} onChange={v => { setStatus(v); setHistory([]); }} />
     </section>
+    {month && summary?.month === month && (summary.rows ? <ExpenseTotals rows={summary.rows} /> : <p role="status">Expense totals unavailable.</p>)}
     <TransactionFeedback message={notice} onDone={() => setNotice("")} />
     {error && !dialog && <Alert tone="danger" title="Expenses unavailable">{error}</Alert>}
     <section className="panel">
@@ -184,6 +218,8 @@ export function ExpensesPage({ user }) {
             <Button loading={busy} value="submit">Submit for approval</Button>
           </div>
         </> : selected && <>
+          <p>{dialog === "Reverse expense" ? "This posts a reversal and removes the expense from posted totals." :
+            dialog === "Approve and post" ? "Approval posts this group cost to the ledger." : "Rejection leaves the ledger unchanged."}</p>
           <strong>{selected.category_name} · {money(selected.amount)}</strong>
           <p>{selected.expense_date} · {selected.reference} · {selected.description}</p>
           {dialog !== "Approve and post" && <Field label="Reason" required minLength={3} maxLength={500} {...bind("reason")} />}

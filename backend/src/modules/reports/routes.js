@@ -352,10 +352,10 @@ reportsRouter.get("/member-statement/:cycleMemberId", requireCycleMemberAccessFr
       transactionParams
     );
     const snapshots = await query(
-      `SELECT s.*
-       FROM member_monthly_snapshots s
+      `SELECT s.*, cm.month_number
+       FROM member_monthly_snapshots s JOIN cycle_months cm ON cm.id=s.cycle_month_id
        WHERE s.cycle_member_id = $1${req.query.cycleMonthId ? " AND s.cycle_month_id = $2" : ""}
-       ORDER BY s.created_at DESC`,
+       ORDER BY cm.month_number DESC`,
       transactionParams
     );
     const totalsMonthFilter = req.query.cycleMonthId ? " AND lt.cycle_month_id = $2" : "";

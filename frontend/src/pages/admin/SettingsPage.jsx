@@ -285,6 +285,7 @@ function PenaltyTypeCards({ penaltyTypes, busy, onPatch }) {
 }
 
 export function SettingsPage({
+  setPage,
   settingsApi = api,
   initialContext = null,
   onLogout,
@@ -577,7 +578,7 @@ export function SettingsPage({
         <EmptyState title="No settings context" message="Refresh settings after the backend is available." />
       ) : (
         <>
-          {activeTab === "reviews" && <Approvals api={settingsApi} />}
+          {activeTab === "reviews" && <Approvals setPage={setPage} api={settingsApi} />}
           {activeTab === "users" ? (
             <>
               <section className="panel settings-form-panel mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">

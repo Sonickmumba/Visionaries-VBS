@@ -1,3 +1,4 @@
+import { penaltyDue } from "../../utils/penaltyDisplay.js";
 import { money } from "../../utils/money.js";
 import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Banknote, ClipboardList, FileText, Gauge, PiggyBank, Receipt, RefreshCw } from "lucide-react";
@@ -92,16 +93,23 @@ export async function loadMemberPenaltyData({ memberApi = api } = {}) {
     activeMembership,
     statement: statement.data,
     penalties: penalties.data || [],
+    pagination: penalties.pagination,
+    summary: penalties.summary,
   };
 }
 
 export function memberPenaltySummary(data) {
   const penalties = data?.penalties || [];
   const totals = memberDashboardTotals({ activeMembership: data?.activeMembership, statement: data?.statement });
+  if (data?.summary?.outstanding != null) {
+    const { assessed, paid, outstanding, converted, total } = data.summary;
+    return { assessed:Number(assessed), paid:Number(paid), outstanding:Number(outstanding),
+      converted:Number(converted), count:Number(total), totalDue:totals.penaltyDue };
+  }
   return {
     assessed: penalties.reduce((sum, penalty) => sum + Number(penalty.amount_assessed || 0), 0),
     paid: penalties.reduce((sum, penalty) => sum + Number(penalty.amount_paid || 0), 0),
-    outstanding: penalties.reduce((sum, penalty) => sum + Number(penalty.outstanding_amount ?? Number(penalty.amount_assessed || 0) - Number(penalty.amount_paid || 0)), 0),
+    outstanding: penalties.reduce((sum, penalty) => sum + penaltyDue(penalty), 0),
     converted: penalties.filter((penalty) => penalty.status === "CONVERTED_TO_LOAN").reduce((sum, penalty) => sum + Number(penalty.outstanding_amount ?? Number(penalty.amount_assessed || 0) - Number(penalty.amount_paid || 0)), 0),
     totalDue: totals.penaltyDue,
     count: penalties.length,
@@ -117,7 +125,7 @@ function PenaltyRows({ penalties = [] }) {
         penalty.penalty_name || penalty.penalty_code || "-",
         money(penalty.amount_assessed),
         money(penalty.amount_paid),
-        money(penalty.outstanding_amount ?? Number(penalty.amount_assessed || 0) - Number(penalty.amount_paid || 0)),
+        money(penaltyDue(penalty)),
         <Badge text={titleCase(penalty.status)} tone={statusTone(penalty.status)} />,
       ])}
       empty="No penalties found."
@@ -133,6 +141,17 @@ export function MemberPenaltiesPage({
   const [data, setData] = useState(initialData);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(initialData === null);
+
+  async function loadPage(page) {
+    setLoading(true);
+    setError("");
+    try {
+      const result = await memberApi(`/penalties/member/${activeMembership.id}?page=${page}`);
+      setData(current => ({ ...current, penalties:result.data, pagination:result.pagination, summary:result.summary }));
+    } catch (err) {
+      setError("Penalty history could not load.");
+    } finally { setLoading(false); }
+  }
 
   async function load() {
     setLoading(true);
@@ -228,8 +247,8 @@ export function MemberPenaltiesPage({
                       key={penalty.id}
                       title={penalty.penalty_name || penalty.penalty_code || "Penalty"}
                       subtitle={penalty.month_number ? `Month ${penalty.month_number}` : dateOnly(penalty.assessed_at)}
-                      meta={`Paid ${money(penalty.amount_paid)}`}
-                      value={money(penalty.outstanding_amount ?? Number(penalty.amount_assessed || 0) - Number(penalty.amount_paid || 0))}
+                      meta={`Assessed ${money(penalty.amount_assessed)} · Paid ${money(penalty.amount_paid)}`}
+                      value={money(penaltyDue(penalty))}
                       status={{ label: titleCase(penalty.status), tone: statusTone(penalty.status) }}
                       icon={FileText}
                     />
@@ -270,6 +289,11 @@ export function MemberPenaltiesPage({
               <PenaltyRows penalties={penalties} />
             </section>
           </div>
+          {data.pagination?.totalPages > 1 && <nav aria-label="Penalty history" className="my-4 flex items-center justify-between">
+            <Button disabled={data.pagination.page === 1} onClick={() => loadPage(data.pagination.page - 1)}>Previous</Button>
+            Page {data.pagination.page} of {data.pagination.totalPages}
+            <Button disabled={data.pagination.page >= data.pagination.totalPages} onClick={() => loadPage(data.pagination.page + 1)}>Next</Button>
+          </nav>}
         </>
       )}
     </Page>

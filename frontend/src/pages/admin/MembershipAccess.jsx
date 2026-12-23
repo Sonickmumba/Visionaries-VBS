@@ -56,7 +56,7 @@ function ProfileComparison({ item, member }) {
   </section>;
 }
 
-export function MembershipApplications({ api, refresh }) {
+export function MembershipApplications({ api, refresh, count }) {
   const [open,setOpen] = useState(false);
   const [page,setPage] = useState({});
   const [busy,setBusy] = useState(false);
@@ -94,7 +94,7 @@ export function MembershipApplications({ api, refresh }) {
     });
   }
   return <>
-    <Button type="button" variant="secondary" onClick={() => { setOpen(true); run(() => load()); }}>Membership applications</Button>
+    <Button type="button" variant="secondary" onClick={() => { setOpen(true); run(() => load()); }}>Membership applications{count != null && " · " + count}</Button>
     <Modal open={open} title="Membership applications" onClose={() => !busy && setOpen(false)}>
       <div className="grid gap-3">
         {page.data && <strong role="status">{page.pendingCount != null && page.pendingCount + " awaiting review · "}{page.data.length} on this page{page.next && " · More available"}</strong>}

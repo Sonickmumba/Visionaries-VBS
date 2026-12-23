@@ -1,3 +1,4 @@
+import { MonthlyBalances } from "../../components/ui/MonthlyBalances.jsx";
 import { money } from "../../utils/money.js";
 import React, { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, ClipboardList, FileText, Info, PiggyBank, Receipt, RefreshCw, Scale } from "lucide-react";
@@ -86,7 +87,7 @@ export async function loadMemberSavingsData({ memberApi = api } = {}) {
   const [statement, savings, contributions] = await Promise.all([
     memberApi(`/reports/member-statement/${activeMembership.id}`),
     memberApi(`/savings/member/${activeMembership.id}`),
-    memberApi(`/savings/contributions/member/${activeMembership.id}`).catch(() => ({ data: [] })),
+    memberApi(`/savings/contributions/member/${activeMembership.id}`).catch(() => ({ data: [], unavailable:true })),
   ]);
 
   return {
@@ -95,6 +96,7 @@ export async function loadMemberSavingsData({ memberApi = api } = {}) {
     statement: statement.data,
     savings,
     contributions: contributions.data || [],
+    contributionsUnavailable: contributions.unavailable,
   };
 }
 
@@ -121,7 +123,7 @@ function LedgerRows({ entries = [] }) {
       columns={["Date", "Type", "Amount", "Description", "Reference"]}
       rows={entries.map((entry) => [
         dateTime(entry.posted_at || entry.transaction_date),
-        <Badge text={titleCase(entry.transaction_type)} tone={transactionTone(entry.transaction_type)} />,
+        <Badge text={titleCase(entry.transaction_type) + (entry.reversed ? " · Reversed" : "")} tone={transactionTone(entry.transaction_type)} />,
         money(entry.amount),
         entry.description || "-",
         entry.reference || entry.reference_number || entry.id || "-",
@@ -220,6 +222,7 @@ export function MemberSavingsPage({
                 </div>
               </section>
 
+              <MonthlyBalances snapshots={data?.statement?.snapshots} onStatement={() => setPage?.("my-statement")} />
               <section className="member-mobile-section">
                 <div className="member-mobile-section-head">
                   <h2>Recent Savings Deposits</h2>
@@ -229,7 +232,7 @@ export function MemberSavingsPage({
                   {entries.length ? entries.map((entry) => (
                     <MobileListCard
                       key={entry.id}
-                      title={titleCase(entry.transaction_type)}
+                      title={titleCase(entry.transaction_type) + (entry.reversed ? " · Reversed" : "")}
                       subtitle={entry.description || entry.reference || "-"}
                       meta={dateTime(entry.posted_at || entry.transaction_date)}
                       value={money(entry.amount)}
@@ -250,12 +253,12 @@ export function MemberSavingsPage({
                     <MobileListCard
                       key={contribution.id}
                       title={titleCase(contribution.contribution_type)}
-                      subtitle={dateTime(contribution.paid_at || contribution.posted_at)}
+                      subtitle={[dateTime(contribution.paid_at || contribution.posted_at), contribution.reference].filter(Boolean).join(" · ")}
                       value={money(contribution.amount)}
-                      status={{ label: titleCase(contribution.status || contribution.transaction_type || "Paid"), tone: "green" }}
+                      status={{ label: titleCase(contribution.status || contribution.transaction_type || "Paid"), tone: contribution.status === "REVERSED" ? "gray" : "green" }}
                       icon={Receipt}
                     />
-                  )) : <p className="muted">No one-time contributions found.</p>}
+                  )) : <p className="muted">{data.contributionsUnavailable ? "Contribution history unavailable." : "No one-time contributions found."}</p>}
                 </div>
               </section>
 
@@ -296,20 +299,22 @@ export function MemberSavingsPage({
               <LedgerRows entries={entries} />
             </section>
 
-            <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
+            <MonthlyBalances snapshots={data?.statement?.snapshots} onStatement={() => setPage?.("my-statement")} />
+              <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
               <div className="panel-head mb-3 flex items-center justify-between gap-3">
                 <h2 className="m-0 text-lg font-extrabold text-charcoal">One-Time Contributions</h2>
                 <Badge text={`${contributions.length} records`} tone="blue" />
               </div>
               <DataTable
-                columns={["Date", "Type", "Amount", "Status"]}
+                columns={["Date", "Type", "Amount", "Status", "Reference"]}
                 rows={contributions.map((contribution) => [
                   dateTime(contribution.paid_at || contribution.posted_at),
                   titleCase(contribution.contribution_type),
                   money(contribution.amount),
-                  <Badge text={titleCase(contribution.status || contribution.transaction_type || "Paid")} tone="green" />,
+                  <Badge text={titleCase(contribution.status || contribution.transaction_type || "Paid")} tone={contribution.status === "REVERSED" ? "gray" : "green"} />,
+                  contribution.reference || contribution.id,
                 ])}
-                empty="No one-time contributions found."
+                empty={data.contributionsUnavailable ? "Contribution history unavailable." : "No one-time contributions found."}
               />
             </section>
           </div>

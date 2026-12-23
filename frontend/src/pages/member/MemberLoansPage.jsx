@@ -1,3 +1,5 @@
+import { LoanActivity } from "../../components/ui/LoanActivity.jsx";
+import { MonthlyBalances } from "../../components/ui/MonthlyBalances.jsx";
 import { money } from "../../utils/money.js";
 import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowLeft, Banknote, ClipboardList, FileText, Info, PiggyBank, Receipt, RefreshCw } from "lucide-react";
@@ -123,7 +125,7 @@ function LedgerRows({ entries = [] }) {
       columns={["Date", "Type", "Amount", "Description", "Reference"]}
       rows={entries.map((entry) => [
         dateTime(entry.posted_at || entry.transaction_date),
-        <Badge text={titleCase(entry.transaction_type)} tone={transactionTone(entry.transaction_type)} />,
+        <Badge text={titleCase(entry.transaction_type) + (entry.reversed ? " · Reversed" : "")} tone={transactionTone(entry.transaction_type)} />,
         money(entry.amount),
         entry.description || "-",
         entry.reference || entry.reference_number || entry.id || "-",
@@ -138,6 +140,7 @@ export function MemberLoansPage({
   memberApi = api,
   initialData = null,
 }) {
+  const [showRequests, toggleRequests] = useState(false);
   const [data, setData] = useState(initialData);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(initialData === null);
@@ -221,6 +224,7 @@ export function MemberLoansPage({
                 </div>
               </section>
 
+              <MonthlyBalances loan snapshots={data?.statement?.snapshots} onStatement={() => setPage?.("my-statement")} />
               <section className="member-mobile-section">
                 <div className="member-mobile-section-head">
                   <h2>Loan Ledger</h2>
@@ -230,7 +234,7 @@ export function MemberLoansPage({
                   {entries.length ? entries.map((entry) => (
                     <MobileListCard
                       key={entry.id}
-                      title={titleCase(entry.transaction_type)}
+                      title={titleCase(entry.transaction_type) + (entry.reversed ? " · Reversed" : "")}
                       subtitle={entry.description || entry.reference || "-"}
                       meta={dateTime(entry.posted_at || entry.transaction_date)}
                       value={money(entry.amount)}
@@ -274,13 +278,20 @@ export function MemberLoansPage({
               </div>
             </section>
 
-            <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
+            <MonthlyBalances loan snapshots={data?.statement?.snapshots} onStatement={() => setPage?.("my-statement")} />
+              <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
               <div className="panel-head mb-3 flex items-center justify-between gap-3">
                 <h2 className="m-0 text-lg font-extrabold text-charcoal">Loan Ledger</h2>
                 <Badge text={`${entries.length} records`} tone="blue" />
               </div>
               <LedgerRows entries={entries} />
             </section>
+          </div>
+          <div className="my-4">
+            <Button variant="secondary" aria-expanded={showRequests} onClick={() => toggleRequests(!showRequests)}>
+              {showRequests ? "Hide loan requests" : "View loan requests"}
+            </Button>
+            {showRequests && <LoanActivity memberId={activeMembership.id} api={memberApi} />}
           </div>
         </>
       )}

@@ -1,3 +1,4 @@
+import { MonthlyBalances } from "../../components/ui/MonthlyBalances.jsx";
 import { financialError, financialMessages } from "../../utils/financialFeedback.js";
 import { FinancialReview } from "../../components/ui/FinancialReview.jsx";
 import { TransactionFeedback } from "../../components/ui/index.jsx";
@@ -128,17 +129,24 @@ function SavingsDetail({ detail }) {
         <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><strong className="text-xs font-black uppercase text-charcoal/70">Social Fund</strong><span className="text-sm font-extrabold text-charcoal">{money(totals.social_fund_paid)}</span></div>
         <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><strong className="text-xs font-black uppercase text-charcoal/70">Membership Fee</strong><span className="text-sm font-extrabold text-charcoal">{money(totals.membership_fee_paid)}</span></div>
       </div>
+      <MonthlyBalances snapshots={detail?.snapshots} />
       <DataTable
         columns={["Date", "Type", "Amount", "Description", "Reference"]}
         rows={transactions.map((item) => [
           dateOnly(item.posted_at),
-          item.transaction_type,
+          item.reversed ? item.transaction_type + " · Reversed" : item.transaction_type,
           money(item.amount),
           item.description || "-",
           item.reference || item.id,
         ])}
         empty="No savings ledger transactions found."
       />
+      <h3 className="my-3 font-bold">Once per cycle · Contributions</h3>
+      {detail.contributions == null ? <p>Contribution history unavailable.</p> :
+        <DataTable columns={["Date", "Contribution", "Amount", "Status", "Reference"]}
+          rows={detail.contributions.map(item => [dateOnly(item.paid_at), contributionLabel(item.contribution_type),
+            money(item.amount), item.status, item.ledger_transaction_id || item.id])}
+          empty="No contributions recorded." />}
     </section>
   );
 }
@@ -247,6 +255,7 @@ export function SavingsContributionPage({
     if (initialContext === undefined) loadContext();
   }, []);
 
+  const [contributionReview, setContributionReview] = useState("");
   const [reviewSavings, setReviewSavings] = useState(false);
   function reviewDeposit(event) {
     event.preventDefault();
@@ -301,10 +310,10 @@ export function SavingsContributionPage({
     setError("");
     try {
       const [ledger, contributions] = await Promise.all([
-        savingsApi(`/savings/member/${cycleMemberId}`),
-        savingsApi(`/savings/contributions/member/${cycleMemberId}`).catch(() => ({ data: [] })),
+        savingsApi(`/savings/member/${cycleMemberId}?monthly=1`),
+        savingsApi(`/savings/contributions/member/${cycleMemberId}`).catch(() => null),
       ]);
-      setDetail({ ...ledger, contributions: contributions.data || [] });
+      setDetail({ ...ledger, contributions: contributions?.data ?? null });
       setSelectedMemberId(cycleMemberId);
       setActiveTab("ledger");
     } catch (err) {
@@ -377,6 +386,12 @@ export function SavingsContributionPage({
                 {selectedMember ? <Badge text={`Remaining ${money(selectedMember.savings_cap_remaining)}`} tone={Number(selectedMember.savings_cap_remaining) <= 0 ? "red" : "green"} /> : null}
               </div>
               <SelectedMemberCard member={selectedMember} />
+              {contributionReview && selectedMember && <FinancialReview action={contributionLabel(contributionReview)}
+                subject={memberName(selectedMember)} period={context.cycle.name}
+                amounts={[{label:"Once per cycle", value:contributionPayload({context, selectedMember, contributionType:contributionReview}).amount}]}
+                consequence="This records a separate contribution in the group ledger."
+                onCancel={() => setContributionReview("")}
+                onConfirm={async () => { await submitContribution(contributionReview); setContributionReview(""); }} />}
               {reviewSavings && selectedMember && <FinancialReview action="Savings deposit"
                 subject={memberName(selectedMember)}
                 period={context.cycle.name + " · Month " + context.cycleMonth.month_number}
@@ -409,7 +424,7 @@ export function SavingsContributionPage({
                     type="button"
                     variant="secondary"
                     disabled={!selectedMember || selectedMember.social_fund_paid}
-                    onClick={() => submitContribution("SOCIAL_FUND")}
+                    onClick={() => setContributionReview("SOCIAL_FUND")}
                     loading={busy === "SOCIAL_FUND"}
                   >
                     {selectedMember?.social_fund_paid ? "Social Fund Paid" : "Post Social Fund"}
@@ -418,7 +433,7 @@ export function SavingsContributionPage({
                     type="button"
                     variant="secondary"
                     disabled={!selectedMember || selectedMember.membership_fee_paid}
-                    onClick={() => submitContribution("MEMBERSHIP_FEE")}
+                    onClick={() => setContributionReview("MEMBERSHIP_FEE")}
                     loading={busy === "MEMBERSHIP_FEE"}
                   >
                     {selectedMember?.membership_fee_paid ? "Membership Paid" : "Post Membership Fee"}

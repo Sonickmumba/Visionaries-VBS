@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { PGlite } from "@electric-sql/pglite";
+import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import { workflowClient } from "./workflowClient.js";
 import { PassThrough, Readable } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -1594,3 +1597,86 @@ describe("API integration smoke tests", () => {
     expect(mocks.clientQuery.mock.calls[4][0]).toContain("INSERT INTO ledger_transactions");
   });
 });
+
+describe("UI8 read-only financial views", () => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  beforeEach(() => mocks.query.mockReset());
+
+  it.each(["/reviews/queues", "/expenses/summary?cycleMonthId="+id, "/loans/activity?cycleId="+id+"&view=active"])("keeps %s restricted", async path => {
+    const response = await inject({url:"/api"+path,headers:{"x-test-role":"MEMBER"}});
+    expect(response.status).toBe(403);
+    expect(mocks.query).not.toHaveBeenCalled();
+  });
+
+  it("limits repayment history before returning it", async () => {
+    mocks.query.mockResolvedValueOnce({rows:Array.from({length:26}, (_,i) => ({id:i}))});
+    const response = await inject({url:"/api/loans/activity?view=repayments&cycleId="+id});
+    expect(response.status).toBe(200);
+    expect(response.body.data).toHaveLength(25);
+    expect(response.body.hasMore).toBe(true);
+    expect(mocks.query).toHaveBeenCalledWith(expect.stringContaining("ORDER BY lt.posted_at DESC"),[id,26,0]);
+  });
+
+  it("groups only posted and pending expenses across the selected cycle", async () => {
+    mocks.query.mockResolvedValueOnce({rows:[]});
+    const response = await inject({url:"/api/expenses/summary?cycleMonthId="+id});
+    expect(response.status).toBe(200);
+    expect(mocks.query).toHaveBeenCalledWith(expect.stringContaining("status IN ('POSTED','PENDING')"),[id]);
+  });
+});
+
+it("reconciles UI8 read models in an isolated PostgreSQL database", async () => {
+  const db = new PGlite({ extensions: { pgcrypto } });
+  try {
+    const dir = new URL("../migrations/", import.meta.url);
+    for (const file of readdirSync(dir).filter(f => f.endsWith(".sql")).sort()) {
+      await db.exec(readFileSync(new URL(file, dir), "utf8"));
+    }
+    const id = async (sql, params = []) => (await db.query(sql + " RETURNING id", params)).rows[0].id;
+    const user = { id: await id("INSERT INTO users(email,password_hash,role) VALUES ('test@example.org','unused','ADMIN')") };
+    const cycleId = await id(`INSERT INTO cycles(name,start_date,end_date,status,savings_cap,
+      minimum_borrowing_amount,savings_interest_rate,loan_interest_rate,common_interest_rate,
+      declaration_start_day,declaration_end_day,payout_start_day,payout_end_day)
+      VALUES ('Test','2026-01-01','2026-12-31','ACTIVE',30000,20000,0.15,0.15,0.15,28,3,4,5)`);
+    const memberId = await id("INSERT INTO members(first_name,last_name) VALUES ('Test','Member')");
+    const cycleMemberId = await id("INSERT INTO cycle_members(cycle_id,member_id) VALUES ($1,$2)", [cycleId,memberId]);
+    const month = n => id(`INSERT INTO cycle_months(cycle_id,month_number,period_start,period_end,
+      declaration_window_start,declaration_window_end,payout_window_start,payout_window_end)
+      VALUES ($1,$2,'2026-01-01'::date+$2*31,'2026-01-30'::date+$2*31,
+      '2026-01-01','2026-01-02','2026-01-03','2026-01-04')`, [cycleId,n]);
+    const cycleMonthId = await month(1);
+
+    mocks.query.mockReset().mockImplementation((sql, params) => db.query(sql, params));
+    const ledger = (type, amount) => id(`INSERT INTO ledger_transactions
+      (cycle_id,cycle_month_id,cycle_member_id,transaction_type,amount,posted_by)
+      VALUES ($1,$2,$3,$4,$5,$6)`, [cycleId,cycleMonthId,cycleMemberId,type,amount,user.id]);
+    await ledger("LOAN_DISBURSEMENT", 100000);
+    await ledger("PRINCIPAL_REPAYMENT", 62500);
+    const fee = await ledger("GROUP_EXPENSE", 300);
+    await db.query(`INSERT INTO expenses(cycle_id,cycle_month_id,category_id,category_name,
+      expense_date,amount,description,payment_method,reference,status,created_by,decided_by,ledger_transaction_id)
+      SELECT $1,$2,id,name,'2026-02-01',300,'Fee','BANK','test','POSTED',$3,$3,$4
+      FROM expense_categories WHERE name='Transaction fees'`,[cycleId,cycleMonthId,user.id,fee]);
+    async function get(path) {
+      const result = await inject({url:"/api/"+path});
+      expect(result.status, path+" "+result.text.slice(0,120)).toBe(200);
+      return result.body;
+    }
+    const active = await get("loans/activity?view=active&cycleId="+cycleId);
+    expect(active.data[0].amount).toBe("37500.00");
+    const member = await get("loans/member/"+cycleMemberId+"?monthly=1");
+    expect(member.summary.outstanding_balance).toBe(active.data[0].amount);
+    expect(member.snapshots).toEqual([]);
+    expect((await get("loans/member/"+cycleMemberId+"/requests")).data).toEqual([]);
+    expect((await get("reviews/queues")).data.month_id).toBe(cycleMonthId);
+    expect((await get("expenses/summary?cycleMonthId="+cycleMonthId)).data).toEqual([
+      {category:"Transaction fees",month_total:"300.00",cycle_total:"300.00"}
+    ]);
+    await get("savings/contributions/member/"+cycleMemberId);
+    await get("penalties/member/"+cycleMemberId);
+    expect(mocks.query.mock.calls.every(([sql]) => /^\s*(SELECT|WITH)/i.test(sql))).toBe(true);
+  } finally {
+    mocks.query.mockReset();
+    await db.close();
+  }
+}, 30000);

@@ -1,3 +1,4 @@
+import { monthlyBalances } from "../../services/monthlyBalances.js";
 import { enqueueActivity } from "../../services/notificationOutbox.js";
 import { financialWrite, runIdempotent } from "../../services/idempotencyService.js";
 import express from "express";
@@ -211,9 +212,11 @@ savingsRouter.get("/member/:cycleMemberId", requireCycleMemberAccessFromParam(),
       [req.params.cycleMemberId]
     );
     const { rows } = await query(
-      `SELECT * FROM ledger_transactions
+      `SELECT lt.*, EXISTS (SELECT 1 FROM ledger_transactions rev
+         WHERE rev.reversed_transaction_id=lt.id) AS reversed
+       FROM ledger_transactions lt
        WHERE cycle_member_id = $1 AND transaction_type IN ('SAVINGS_DEPOSIT','SAVINGS_INTEREST','SOCIAL_FUND_PAYMENT','MEMBERSHIP_FEE_PAYMENT')
-       ORDER BY posted_at DESC`,
+       ORDER BY posted_at DESC, id DESC`,
       [req.params.cycleMemberId]
     );
     const totals = await query(
@@ -231,6 +234,7 @@ savingsRouter.get("/member/:cycleMemberId", requireCycleMemberAccessFromParam(),
     const savingsPrincipal = Number(totals.rows[0].savings_principal || 0);
     res.json({
       data: rows,
+      snapshots: req.query.monthly === "1" ? await monthlyBalances(req.params.cycleMemberId) : undefined,
       member: membership.rows[0] || null,
       totals: {
         ...totals.rows[0],
@@ -246,7 +250,9 @@ savingsRouter.get("/member/:cycleMemberId", requireCycleMemberAccessFromParam(),
 savingsRouter.get("/contributions/member/:cycleMemberId", requireCycleMemberAccessFromParam(), async (req, res, next) => {
   try {
     const { rows } = await query(
-      `SELECT cp.*, lt.transaction_type, lt.posted_at
+      `SELECT cp.*, lt.transaction_type, lt.posted_at, lt.id AS reference,
+         CASE WHEN EXISTS (SELECT 1 FROM ledger_transactions rev WHERE rev.reversed_transaction_id=lt.id)
+           THEN 'REVERSED' ELSE 'PAID' END AS status
        FROM contribution_payments cp
        LEFT JOIN ledger_transactions lt ON lt.id = cp.ledger_transaction_id
        WHERE cp.cycle_member_id = $1

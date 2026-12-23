@@ -74,6 +74,25 @@ expensesRouter.patch("/categories/:id", ...write(z.object({ name, active: z.bool
   return record(client, req, "UPDATE", rows[0], before, "expense_categories");
 }));
 
+// Keep totals independent of the register cursor and status filter.
+expensesRouter.get("/summary", async (req, res, next) => {
+  try {
+    const month = uuid.parse(req.query.cycleMonthId);
+    const { rows } = await query(`SELECT
+        CASE WHEN status='PENDING' THEN 'Pending'
+          WHEN lower(category_name)='bank charges' THEN 'Bank charges'
+          WHEN lower(category_name)='transaction fees' THEN 'Transaction fees'
+          ELSE 'Other posted costs' END AS category,
+        sum(amount) AS cycle_total,
+        coalesce(sum(amount) FILTER (WHERE cycle_month_id=$1),0) AS month_total
+      FROM expenses
+      WHERE cycle_id=(SELECT cycle_id FROM cycle_months WHERE id=$1)
+        AND status IN ('POSTED','PENDING')
+      GROUP BY 1`, [month]);
+    res.json({ data: rows });
+  } catch (error) { next(error); }
+});
+
 expensesRouter.get("/", async (req, res, next) => {
   try {
     const { cycleMonthId, status, cursor, limit } = z.object({

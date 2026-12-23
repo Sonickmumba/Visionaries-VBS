@@ -74,7 +74,7 @@ function screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout, us
     case "ledger":
       return <LedgerPage />;
     case "reports":
-      return <ReportsPage requestedReport={navigationIntent?.report} />;
+      return <ReportsPage setPage={setPage} requestedReport={navigationIntent?.report} />;
     case "shareout":
       return <ShareoutPage auditor={user.role === "AUDITOR"} readOnly={user.role === "AUDITOR"} />;
     case "audit":

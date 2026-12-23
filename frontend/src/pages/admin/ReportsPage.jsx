@@ -1,3 +1,4 @@
+import { schedules, scheduleFooter, reportGroups } from "./reportSchedules.js";
 import { MoneyDisplay } from "../../components/ui/FinancialReview.jsx";
 import { combinedDisplayAmount, exactMoney, hasAmount, isMoneyText, money } from "../../utils/money.js";
 import { PeriodFields, usePeriod, PeriodSummary, periodCaption } from "../../contexts/FinancialPeriod.jsx";
@@ -17,7 +18,6 @@ import {
   SearchableSelect,
   Input,
   Skeleton,
-  Tabs,
 } from "../../components/ui/index.jsx";
 import { Page } from "../../layouts/AppLayouts.jsx";
 import { buildCsv, escapeHtml } from "../../utils/exportSafety.js";
@@ -43,6 +43,7 @@ function initials(row) {
 }
 
 export const REPORT_DEFINITIONS = {
+  ...schedules,
   "cycle-summary": {
     label: "Cycle Summary",
     mode: "center",
@@ -117,6 +118,8 @@ export const REPORT_DEFINITIONS = {
 };
 
 const REPORT_GUIDE = {
+  "loan-schedule": ["Saved month-end balances", "Common interest and penalties show payments. New loans include top-ups and converted penalties. Expenses are separate."],
+  "savings-schedule": ["Saved month-end balances", "Review posted amounts here. Details and exports include stored exact amounts where available."],
   "cycle-summary": ["Cycle health", "Month-by-month savings, loans, charges, and status for transparent leadership review."],
   "member-statements": ["Member transparency", "Open each member's full financial position without giving approval permissions."],
   "monthly-pool": ["Pool movement", "Track contributions, issued loans, unborrowed money, and common-interest pool by month."],
@@ -157,11 +160,11 @@ export function reportTotals({ rows = [], totals = {} }) {
   }
   return {
     savings: summary([["savings_principal"], ["principalDeposited"], ["savings"]],
-      ["principal_deposited", "savings_principal", "total_savings_deposits"]),
-    loans: summary([["loans_issued"], ["cumulativeBorrowed"], ["loansIssued"], ["groupSurplusShare"], ["closingBalance"]],
-      ["cumulative_borrowed", "total_loans_issued", "group_surplus_share", "closing_balance"]),
+      ["principal_deposited", "savings_principal", "total_savings_deposits", "savings_deposit", "savings_amount"]),
+    loans: summary([["loans_issued"], ["cumulativeBorrowed"], ["loansIssued"]],
+      ["cumulative_borrowed", "total_loans_issued", "issued", "borrowed"]),
     charges: summary([["common_interest", "penalties"], ["commonInterest", "assessed"], ["deductions"]],
-      ["common_interest_pool", "calculated_charge", "final_charge", "amount_assessed", "total_common_interest_charged", "total_penalties_assessed", "total_deductions"]),
+      [rows.some(row => Object.hasOwn(row, "total_common_interest_charged")) ? "total_common_interest_charged" : "common_interest_pool", "final_charge", "amount_assessed", "total_penalties_assessed", "total_deductions"]),
   };
 }
 
@@ -174,6 +177,11 @@ export function formatReportValue(key, value, formatAmount = money) {
 }
 
 export function buildReportRows(rows, report, onSelect, formatAmount = money) {
+  if (schedules[report]) return rows.map(row => schedules[report].columns.map(column => {
+    const value = reportValue(row, report, column);
+    if (column === "Date") return dateOnly(value);
+    return ["Member", "Category", "Status"].includes(column) ? value : formatAmount(value);
+  }));
   if (report === "member-statements") {
     return rows.map((row) => [
       <><strong>{memberName(row)}</strong><br /><span className="muted">{row.member_code}</span></>,
@@ -318,13 +326,17 @@ function reportValue(row, report, column) {
 
 // Export raw fields directly. JSX, shortened references and rounded displays stay in the UI.
 export function rawReportRows(rows, report) {
-  const columns = REPORT_DEFINITIONS[report].columns.filter(name => name !== "Action");
+  const columns = exportColumns(report);
   return rows.map(row => columns.map(column => reportValue(row, report, column) ?? ""));
+}
+
+function exportColumns(report) {
+  return [...REPORT_DEFINITIONS[report].columns.filter(name => name !== "Action"), ...Object.keys(schedules[report]?.extra || {})];
 }
 
 function downloadCsv(filename, headers, rows) {
   const csv = buildCsv([headers, ...rows]);
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -348,7 +360,9 @@ function openPrintableReport({ title, subtitle, metrics, columns, rows }) {
           .metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:20px}
           .metric{border:1px solid #E6E8EB;border-radius:8px;padding:10px}
           .metric span{display:block;color:#1F2933;font-size:12px}.metric strong{font-size:18px}
-          table{width:100%;border-collapse:collapse;font-size:12px} th,td{border:1px solid #E6E8EB;padding:8px;text-align:left} th{background:#E6E8EB}
+          @page{size:landscape;margin:8mm}
+          table{width:100%;border-collapse:collapse;font-size:10px;table-layout:fixed;overflow-wrap:anywhere}
+          tr{break-inside:avoid} th,td{border:1px solid #E6E8EB;padding:3px;text-align:left} th{background:#E6E8EB}
         </style>
       </head>
       <body>
@@ -378,13 +392,13 @@ function ReportsHero({ definition, data, totals, rows, eyebrow = "Reports Center
       <div>
         <span className="text-xs font-black uppercase text-cream">{eyebrow}</span>
         <h2 className="my-1 text-[25px] font-extrabold leading-tight text-cream">{definition.label}</h2>
-        <p className="m-0 text-sm font-extrabold text-cream/85">{data?.cycle?.name || "Visionaries Village Banking"}{data?.cycleMonth ? ` · Month ${data.cycleMonth.month_number}` : " · cycle-wide view"}</p>
+        <p className="m-0 text-sm font-extrabold text-cream/85">{data?.cycle?.name || "Visionaries Village Banking"}{definition.supportsMonth && data?.cycleMonth ? ` · Month ${data.cycleMonth.month_number}` : " · cycle-wide view"}</p>
         {note ? <p className="reports-hero-note mt-2 text-[13px] font-extrabold text-cream/85">{note}</p> : null}
       </div>
       <div className="reports-hero-stat grid min-w-40 content-center gap-1 rounded-mobile border border-cream/20 bg-white/10 p-3 backdrop-blur">
         <span className="text-xs font-black uppercase text-cream">Rows</span>
         <strong className="break-words text-[24px] font-extrabold text-cream">{rows.length}</strong>
-        <small className="text-xs font-extrabold text-cream/85">{money(totals.savings)} savings</small>
+        <small className="text-xs font-extrabold text-cream/85">{totals.savings == null ? "Matching records" : money(totals.savings) + " savings"}</small>
       </div>
     </section>
   );
@@ -462,10 +476,8 @@ function ReportDetail({ selectedRow, definition, definitionKey, onClose }) {
         <Badge text={definition.label} tone="blue" />
       </div>
       <div className="detail-grid reports-detail-grid grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-        {Object.entries(selectedRow)
-          .filter(([key]) => !["id", "cycle_id", "cycle_month_id", "cycle_member_id", "member_id"].includes(key))
-          .filter(([key], index) => index < 16 || Object.values(keyMap[definitionKey]).includes(key))
-          .map(([key, value]) => <DetailValue key={key} label={titleCase(key)} value={formatReportValue(key, value, exactMoney)} />)}
+        {exportColumns(definitionKey).map(column =>
+          <DetailValue key={column} label={column} value={formatReportValue(columnKeyForReport(column, definitionKey), reportValue(selectedRow, definitionKey, column), exactMoney)} />)}
       </div>
       <div className="button-row flex flex-wrap items-center gap-2.5">
         <Button type="button" variant="secondary" onClick={onClose}>Close Detail</Button>
@@ -584,7 +596,7 @@ const keyMap = {
     },
   };
 function columnKeyForReport(column, report) {
-  return keyMap[report]?.[column] || column.toLowerCase().replaceAll(" ", "_");
+  return schedules[report]?.fields[column] || schedules[report]?.extra[column] || keyMap[report]?.[column] || column.toLowerCase().replaceAll(" ", "_");
 }
 
 const compareText = new Intl.Collator("en", {numeric:true, sensitivity:"base"});
@@ -592,22 +604,20 @@ const compareText = new Intl.Collator("en", {numeric:true, sensitivity:"base"});
 export function matchReportRows(rows, report, query, sort) {
   const term = query.trim().toLowerCase();
   const matches = term ? rows.filter(row => [row.first_name, row.last_name, row.member_code,
-    row.status, row.month_status, row.compliance_status, row.penalty_type, row.month_number && "Month " + row.month_number]
+    row.category_name, row.closing_status, row.status, row.month_status, row.compliance_status, row.penalty_type, row.month_number && "Month " + row.month_number]
     .join(" ").toLowerCase().includes(term)) : rows;
   if (!sort) return matches;
   const [direction, column] = sort.split(":");
   const sign = direction === "asc" ? 1 : -1;
   return matches.map(row => ({ row, value:reportValue(row, report, column) })).sort((a,b) => {
-    if (column === "Member") return sign * compareText.compare(a.value,b.value);
+    if (["Member", "Category", "Date"].includes(column)) return sign * compareText.compare(a.value,b.value);
     if (!hasAmount(a.value) || !hasAmount(b.value)) return Number(hasAmount(b.value)) - Number(hasAmount(a.value));
     return sign * (Number(a.value) - Number(b.value));
   }).map(item => item.row);
 }
 
-function ReportSchedule({ rows, report, onSelect, selected }) {
+function ReportSchedule({ rows: matches, report, onSelect, selected, query, setQuery, sort, setSort, footer }) {
   const definition = REPORT_DEFINITIONS[report];
-  const [query, setQuery] = useState("");
-  const [sort, setSort] = useState("");
   const [page, setPage] = useState(1);
   const [compact, setCompact] = useState(() => typeof window !== "undefined" && window.matchMedia?.("(max-width: 767px)")?.matches);
   const [compare, setCompare] = useState(false);
@@ -617,7 +627,7 @@ function ReportSchedule({ rows, report, onSelect, selected }) {
     media?.addEventListener("change", change);
     return () => media?.removeEventListener("change", change);
   }, []);
-  const matches = useMemo(() => matchReportRows(rows, report, query, sort), [rows, report, query, sort]);
+
   const start = (page - 1) * 50;
   const visible = matches.slice(start, start + 50);
   const cells = buildReportRows(visible, report, onSelect);
@@ -639,7 +649,7 @@ function ReportSchedule({ rows, report, onSelect, selected }) {
         {compare ? "Show cards" : "Compare in table"}
       </Button>}
     </div>
-    <p role="status">{matches.length ? (start + 1) + "–" + (start + visible.length) : "0"} of {matches.length} matching records · Totals and exports cover all {rows.length} report rows.</p>
+    <p role="status">{matches.length ? (start + 1) + "–" + (start + visible.length) : "0"} of {matches.length} matching records · Totals and exports cover all {matches.length} report rows.</p>
     {matches.length > 50 && <Pagination page={page} totalPages={Math.ceil(matches.length / 50)} onPageChange={setPage} />}
     {!matches.length ? <EmptyState title="No matching records" message="Try another name, month or status." />
       : compact && !compare ? <ReportCards rows={visible} cells={cells} report={report} definition={definition} onSelect={onSelect} />
@@ -647,10 +657,16 @@ function ReportSchedule({ rows, report, onSelect, selected }) {
           selectedIndex={visible.indexOf(selected)} rows={hasAction ? cells : cells.map((cellsForRow, index) => [
             ...cellsForRow, <Button type="button" variant="secondary" size="sm" onClick={() => onSelect(visible[index])}>View Details</Button>,
           ])} />}
+    {footer.length > 0 && <section className="mt-4 rounded-app bg-cream p-3">
+      <h3>Totals for all matching records</h3>
+      <div className="grid gap-3 md:grid-cols-3">{exportColumns(report).map((label, index) =>
+        index && footer[index] ? <DetailValue key={label} label={label} value={footer[index]} /> : null)}</div>
+    </section>}
   </>;
 }
 
 export function ReportsPage({
+  setPage,
   reportsApi = api,
   initialData = null,
   initialCycles = undefined,
@@ -669,9 +685,14 @@ export function ReportsPage({
   const [loading, setLoading] = useState(initialData === null);
   const [error, setError] = useState("");
 
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState("");
   const requestNumber = React.useRef(0);
   async function loadReport(nextReport = report) {
     const request = ++requestNumber.current;
+    setSelectedRow(null);
+    setQuery("");
+    setSort("");
     setLoading(true);
     setError("");
     try {
@@ -697,32 +718,33 @@ export function ReportsPage({
   function changeReport(value) {
     if (remembered) remembered.current = value;
     setReport(value);
-    if (!REPORT_DEFINITIONS[value].supportsMember) setSelectedMember("");
+    setSelectedMember("");
     setSelectedRow(null);
 
   }
 
+  function exportRows() {
+    const values = rawReportRows(rows, report);
+    if (footer.length) values.push(footer);
+    return values;
+  }
+
   function exportCsv() {
-    const definition = REPORT_DEFINITIONS[report];
-    const headers = definition.columns.filter((column) => column !== "Action");
-    downloadCsv(`village-bank-${report}.csv`, headers, rawReportRows(data?.rows || [], report));
+    downloadCsv(`village-bank-${report}.csv`, exportColumns(report), exportRows());
   }
 
   function downloadPdf() {
-    const definition = REPORT_DEFINITIONS[report];
-    const rows = data?.rows || [];
-    const totals = reportTotals({ rows, totals: data?.totals || {} });
     openPrintableReport({
       title: definition.label,
-      subtitle: `${data?.cycle?.name || "Visionaries Village Banking"}${data?.cycleMonth ? ` - Month ${data.cycleMonth.month_number}` : ""}`,
+      subtitle: `${data?.cycle?.name || "Visionaries Village Banking"}${definition.supportsMonth && data?.cycleMonth ? ` - Month ${data.cycleMonth.month_number}` : ""}`,
       metrics: [
         { label: "Rows", value: rows.length },
         { label: "Savings", value: money(totals.savings) },
         { label: "Loans", value: money(totals.loans) },
         { label: "Charges", value: money(totals.charges) },
-      ],
-      columns: definition.columns.filter((column) => column !== "Action"),
-      rows: rawReportRows(rows, report),
+      ].filter(metric => metric.value !== "—"),
+      columns: exportColumns(report),
+      rows: exportRows(),
     });
   }
 
@@ -737,15 +759,17 @@ export function ReportsPage({
     if (!requestedReport || !REPORT_DEFINITIONS[requestedReport] || requestedReport === report) return;
     if (remembered) remembered.current = requestedReport;
     setReport(requestedReport);
-    if (!REPORT_DEFINITIONS[requestedReport].supportsMember) setSelectedMember("");
+    setSelectedMember("");
     setSelectedRow(null);
 
   }, [requestedReport]);
 
-  const rows = loading ? [] : data?.rows || [];
+  const source = loading ? null : data?.rows;
   const members = data?.members || [];
   const definition = REPORT_DEFINITIONS[report];
-  const totals = useMemo(() => reportTotals({ rows: data?.rows || [], totals: data?.totals || {} }), [data]);
+  const rows = useMemo(() => matchReportRows(source || [], report, query, sort), [source, report, query, sort]);
+  const footer = useMemo(() => scheduleFooter(rows, definition), [rows, definition]);
+  const totals = useMemo(() => reportTotals({ rows, totals: query.trim() ? {} : data?.totals || {} }), [rows, query, data]);
   const amountState = loading ? "loading" : error ? "failed" : undefined;
 
   return (
@@ -755,8 +779,8 @@ export function ReportsPage({
       actions={(
         <>
           <Button type="button" icon={RefreshCw} onClick={() => loadReport()} loading={loading}>Run Report</Button>
-          <Button type="button" variant="secondary" icon={Printer} disabled={loading || !data} onClick={downloadPdf}>Download PDF</Button>
-          <Button type="button" variant="secondary" icon={Download} disabled={loading || !data} onClick={exportCsv}>Export CSV</Button>
+          <Button type="button" variant="secondary" icon={Printer} disabled={loading || !rows.length} onClick={downloadPdf}>Download PDF</Button>
+          <Button type="button" variant="secondary" icon={Download} disabled={loading || !rows.length} onClick={exportCsv}>Export CSV</Button>
         </>
       )}
     >
@@ -767,19 +791,21 @@ export function ReportsPage({
 
       <div className="admin-mobile-action-row reports-mobile-actions-row mobile-only flex gap-2" aria-label="Reports quick actions">
         <Button type="button" icon={RefreshCw} onClick={() => loadReport()} loading={loading}>Run Report</Button>
-        <Button type="button" variant="secondary" icon={Printer} disabled={loading || !data} onClick={downloadPdf}>PDF</Button>
-        <Button type="button" variant="secondary" icon={Download} disabled={loading || !data} onClick={exportCsv}>CSV</Button>
+        <Button type="button" variant="secondary" icon={Printer} disabled={loading || !rows.length} onClick={downloadPdf}>PDF</Button>
+        <Button type="button" variant="secondary" icon={Download} disabled={loading || !rows.length} onClick={exportCsv}>CSV</Button>
       </div>
 
       <div className="reports-workspace">
         <aside className="reports-workspace-nav" aria-label="Report center navigation">
           <span className="workspace-nav-label">Report center</span>
-          <Tabs
-            active={report}
-            onChange={changeReport}
-            label="Report tabs"
-            tabs={Object.entries(REPORT_DEFINITIONS).map(([id, item]) => ({ id, label: item.label }))}
-          />
+          {Object.entries(reportGroups).map(([group, ids]) => <section key={group} className="mb-3">
+            <h3 className="my-2 text-sm font-bold text-forest">{group}</h3>
+            <div className="flex flex-wrap gap-2 lg:flex-col">
+              {ids.map(id => <Button key={id} aria-pressed={id === report} variant={id === report ? "primary" : "secondary"}
+                onClick={() => changeReport(id)}>{id === "shareout" && readOnlyNote ? "My shareout" : REPORT_DEFINITIONS[id].label}</Button>)}
+              {group === "Reconciliation" && setPage && <Button variant="secondary" onClick={() => setPage("ledger")}>Ledger</Button>}
+            </div>
+          </section>)}
         </aside>
 
         <div className="reports-workspace-main">
@@ -787,22 +813,25 @@ export function ReportsPage({
       <section className="panel reports-filters mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
         <div className="form-grid three grid gap-3 md:grid-cols-3">
           <PeriodFields period={workspace} report={definition} />
-          <SearchableSelect
+          {definition.supportsMember && (report !== "shareout" || members.length > 0) && <SearchableSelect
             label="Member"
             value={selectedMember}
             onChange={setSelectedMember}
             placeholder={definition.supportsMember ? "All members" : "Not required"}
             disabled={!definition.supportsMember}
             options={members.map((member) => ({ value: member.cycle_member_id, label: `${member.first_name} ${member.last_name}` }))}
-          />
+          />}
         </div>
           </section>
 
+          {report === "cycle-summary" && <p className="muted">{query.trim()
+            ? "Filtered totals use monthly summaries. Common interest shows the pool."
+            : "Cycle totals use active ledger entries. Monthly rows show closing summaries and common interest pools."}</p>}
           <div className="metrics reports-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            <Card title="Report Rows" value={loading || error ? "—" : rows.length} note={definition.label} icon={FileBarChart} />
-            <Card title="Savings" value={<MoneyDisplay value={totals.savings} state={amountState} />} note="Principal or monthly total" icon={PiggyBank} />
-            <Card title="Loans" value={<MoneyDisplay value={totals.loans} state={amountState} />} note="Issued or borrowed" tone="blue" icon={Banknote} />
-            <Card title="Charges" value={<MoneyDisplay value={totals.charges} state={amountState} />} note="Common interest + penalties" tone="amber" icon={Scale} />
+            <Card title="Report Rows" value={loading || error ? "—" : rows.length} note={query.trim() ? "Matching records" : definition.label} icon={FileBarChart} />
+            {totals.savings != null && <Card title="Savings" value={<MoneyDisplay value={totals.savings} state={amountState} />} note="Principal or monthly total" icon={PiggyBank} />}
+            {totals.loans != null && <Card title="Loans" value={<MoneyDisplay value={totals.loans} state={amountState} />} note="Issued or borrowed" tone="blue" icon={Banknote} />}
+            {totals.charges != null && <Card title="Charges" value={<MoneyDisplay value={totals.charges} state={amountState} />} note="Reported charges or deductions" tone="amber" icon={Scale} />}
           </div>
 
           <Modal
@@ -824,8 +853,8 @@ export function ReportsPage({
               <h2 className="m-0 text-lg font-extrabold text-charcoal">{definition.label}</h2>
               <Badge text={data?.cycle?.name || "Cycle context"} tone="blue" />
             </div>
-            {loading ? <Skeleton lines={8} /> : rows.length ? (
-              <ReportSchedule key={report} rows={rows} report={report} onSelect={setSelectedRow} selected={selectedRow} />
+            {loading ? <Skeleton lines={8} /> : source?.length ? (
+              <ReportSchedule query={query} setQuery={setQuery} sort={sort} setSort={setSort} footer={footer} key={report} rows={rows} report={report} onSelect={setSelectedRow} selected={selectedRow} />
             ) : (
               <EmptyState title="No report rows" message="Run another report, change filters, or post financial transactions first." />
             )}

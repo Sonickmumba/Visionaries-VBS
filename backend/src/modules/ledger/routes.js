@@ -42,6 +42,26 @@ ledgerRouter.get("/", async (req, res, next) => {
       params.push(req.query.dateTo);
       where.push(`lt.transaction_date <= $${params.length}`);
     }
+    if (req.query.cycleName) {
+      params.push(String(req.query.cycleName).trim());
+      where.push(`lt.cycle_id IN (SELECT id FROM cycles WHERE lower(name)=lower($${params.length}))`);
+    }
+    if (req.query.monthNumber) {
+      const month = Number(req.query.monthNumber);
+      if (!Number.isSafeInteger(month) || month < 1 || month > 2147483647) {
+        return res.status(400).json({ message: "Enter a positive month number" });
+      }
+      params.push(month);
+      where.push(`lt.cycle_month_id IN (SELECT id FROM cycle_months WHERE month_number=$${params.length})`);
+    }
+    if (req.query.search) {
+      params.push("%" + String(req.query.search).trim().slice(0, 100) + "%");
+      const term = "$" + params.length;
+      where.push(`(lt.id::text ILIKE ${term} OR lt.source_id::text ILIKE ${term}
+        OR lt.reversed_transaction_id::text ILIKE ${term} OR lt.description ILIKE ${term}
+        OR lt.cycle_member_id IN (SELECT cm.id FROM cycle_members cm JOIN members m ON m.id=cm.member_id
+          WHERE concat_ws(' ',m.first_name,m.last_name,m.member_code) ILIKE ${term}))`);
+    }
     const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
     const pagination = getPagination(req.query, { defaultLimit: 50, maxLimit: 500 });
     const total = await query(
@@ -50,7 +70,7 @@ ledgerRouter.get("/", async (req, res, next) => {
     );
     params.push(pagination.limit, pagination.offset);
     const { rows } = await query(
-      `SELECT lt.*, m.first_name, m.last_name, m.member_code,
+      `SELECT lt.*, EXISTS(SELECT 1 FROM ledger_transactions rev WHERE rev.reversed_transaction_id=lt.id) AS reversed, m.first_name, m.last_name, m.member_code,
         c.name AS cycle_name,
         cmn.month_number,
         cmn.status AS cycle_month_status
@@ -60,7 +80,7 @@ ledgerRouter.get("/", async (req, res, next) => {
        LEFT JOIN cycle_members cm ON cm.id = lt.cycle_member_id
        LEFT JOIN members m ON m.id = cm.member_id
        ${whereSql}
-       ORDER BY lt.posted_at DESC LIMIT $${params.length - 1} OFFSET $${params.length}`,
+       ORDER BY lt.posted_at DESC, lt.id DESC LIMIT $${params.length - 1} OFFSET $${params.length}`,
       params
     );
     res.json({ data: rows, pagination: paginationMeta({ ...pagination, total: total.rows[0].total }) });

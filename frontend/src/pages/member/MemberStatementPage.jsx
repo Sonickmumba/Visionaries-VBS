@@ -14,6 +14,8 @@ import {
   MobileMetricCard,
   MobileScreenShell,
   Modal,
+  Input,
+  Pagination,
   Select,
   Skeleton,
 } from "../../components/ui/index.jsx";
@@ -38,12 +40,17 @@ function transactionTone(type) {
   return "gray";
 }
 
+function activity(tx) {
+  const status = tx.is_reversal ? "Reversal" : tx.reversed_by ? "Reversed original" : "";
+  return [status, tx.description || titleCase(tx.transaction_type), tx.id].filter(Boolean).join(" · ");
+}
+
 function statementRows(transactions = [], onView) {
   return transactions.map((tx) => [
     dateTime(tx.posted_at || tx.transaction_date),
     <Badge text={titleCase(tx.transaction_type)} tone={transactionTone(tx.transaction_type)} />,
     money(tx.amount),
-    tx.description || "-",
+    activity(tx),
     tx.source_table || "-",
     <Button type="button" size="sm" variant="secondary" icon={Eye} onClick={() => onView?.(tx)}>View</Button>,
   ]);
@@ -138,6 +145,7 @@ function TransactionDetail({ transaction }) {
       <DetailValue label="Source Table" value={transaction.source_table || "-"} />
       <DetailValue label="Source ID" value={transaction.source_id || "-"} />
       <DetailValue label="Reference" value={transaction.reference_number || transaction.id || "-"} />
+      <DetailValue label="Linked correction" value={transaction.reversed_by || transaction.reversed_transaction_id || "—"} />
       <DetailValue label="Description" value={transaction.description || "-"} />
     </div>
   );
@@ -148,7 +156,7 @@ function monthLabel(month) {
 }
 
 function downloadCsv(filename, rows) {
-  const headers = ["Date", "Type", "Amount", "Description", "Source", "Source ID"];
+  const headers = ["Date", "Type", "Amount", "Description", "Source", "Source ID", "Reference", "Raw type", "Transaction date", "Linked correction"];
   const csv = buildCsv([headers, ...rows]);
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -171,7 +179,14 @@ export function MemberStatementPage({
   const [loading, setLoading] = useState(initialData === null);
   const [monthLoading, setMonthLoading] = useState(false);
 
+  const monthRequest = React.useRef(0);
+  const [search, setSearch] = useState("");
+  const [page, setPageNumber] = useState(1);
+  const [corrections, setCorrections] = useState(false);
+
   async function load(monthId = selectedMonthId) {
+    monthRequest.current++;
+    setMonthLoading(false);
     setLoading(true);
     setError("");
     try {
@@ -184,6 +199,11 @@ export function MemberStatementPage({
   }
 
   async function loadMonth(monthId) {
+    const request = ++monthRequest.current;
+    setPageNumber(1);
+    setSelectedTransaction(null);
+    setData(current => ({ ...current, selectedStatement: null }));
+    setMonthLoading(false);
     setSelectedMonthId(monthId);
     setError("");
     if (!data?.activeMembership) return;
@@ -194,11 +214,13 @@ export function MemberStatementPage({
     setMonthLoading(true);
     try {
       const response = await memberApi(`/reports/member-statement/${data.activeMembership.id}?cycleMonthId=${encodeURIComponent(monthId)}`);
+      if (request !== monthRequest.current) return;
       setData((current) => ({ ...current, selectedStatement: response.data }));
     } catch (err) {
+      if (request !== monthRequest.current) return;
       setError(err.message || "Month statement could not load.");
     } finally {
-      setMonthLoading(false);
+      if (request === monthRequest.current) setMonthLoading(false);
     }
   }
 
@@ -211,14 +233,25 @@ export function MemberStatementPage({
   const focusedStatement = selectedMonthId ? data?.selectedStatement : statement;
   const cycleTotals = useMemo(() => memberDashboardTotals({ activeMembership, statement }), [activeMembership, statement]);
   const focusedTotals = useMemo(() => memberDashboardTotals({ activeMembership, statement: focusedStatement }), [activeMembership, focusedStatement]);
-  const transactions = focusedStatement?.transactions || [];
+  const transactions = useMemo(() => {
+    const records = (corrections ? focusedStatement?.corrections : focusedStatement?.transactions) || [];
+    const term = search.trim().toLowerCase();
+    return !term ? records : records.filter(tx => [tx.id, tx.source_id, tx.transaction_date, tx.description,
+      tx.reversed_by, tx.reversed_transaction_id, titleCase(tx.transaction_type)].join(" ").toLowerCase().includes(term));
+  }, [focusedStatement, corrections, search]);
+  const pages = Math.max(1, Math.ceil(transactions.length / 50));
+  const currentPage = Math.min(page, pages);
+  const visible = transactions.slice((currentPage - 1) * 50, currentPage * 50);
   const snapshots = focusedStatement?.snapshots || [];
   const selectedMonth = (data?.months || []).find((month) => month.id === selectedMonthId);
 
   function exportStatement() {
     downloadCsv(
       selectedMonth ? `member-statement-month-${selectedMonth.month_number}.csv` : "member-statement-cycle.csv",
-      buildStatementCsvRows(transactions),
+      buildStatementCsvRows(transactions).map((row, index) => {
+        const tx = transactions[index];
+        return [...row, tx.id, tx.transaction_type, tx.transaction_date, tx.reversed_by || tx.reversed_transaction_id];
+      }),
     );
   }
 
@@ -240,6 +273,15 @@ export function MemberStatementPage({
         <EmptyState title="No active cycle membership" message="Ask an administrator to enroll you into a cycle before statements can appear." />
       ) : (
         <>
+          <section className="panel grid gap-3">
+            <Input type="search" label="Find a transaction by date, type or reference" value={search}
+              onChange={value => { setSearch(value); setPageNumber(1); }} />
+            <Button variant="secondary" onClick={() => { setCorrections(!corrections); setPageNumber(1); }}>
+              {corrections ? "Return to active transactions" : "Show reversed entries"}
+            </Button>
+            <p role="status">{transactions.length} matching {corrections ? "correction records excluded from totals" : "active records"} · CSV includes all matches. Summary balances stay unchanged.</p>
+            {pages > 1 && <Pagination page={currentPage} totalPages={pages} onPageChange={setPageNumber} />}
+          </section>
           <div className="member-statement-mobile">
             <MobileScreenShell>
               <MemberStatementMobileHero
@@ -309,11 +351,11 @@ export function MemberStatementPage({
                   <Badge text={`${transactions.length} records`} tone="blue" />
                 </div>
                 <div className="member-mobile-list">
-                  {transactions.length ? transactions.map((tx) => (
+                  {transactions.length ? visible.map((tx) => (
                     <MobileListCard
                       key={tx.id || `${tx.transaction_type}-${tx.posted_at}`}
-                      title={titleCase(tx.transaction_type)}
-                      subtitle={tx.description || tx.source_table || "-"}
+                      title={activity(tx)}
+                      subtitle={titleCase(tx.transaction_type)}
                       meta={dateTime(tx.posted_at || tx.transaction_date)}
                       value={money(tx.amount)}
                       status={{ label: tx.source_table || "Ledger", tone: transactionTone(tx.transaction_type) }}
@@ -406,7 +448,7 @@ export function MemberStatementPage({
             </div>
             <DataTable
               columns={["Date", "Type", "Amount", "Description", "Source", "Action"]}
-              rows={statementRows(transactions, setSelectedTransaction)}
+              rows={statementRows(visible, setSelectedTransaction)}
               empty={monthLoading ? "Loading statement..." : "No statement transactions found."}
             />
           </section>

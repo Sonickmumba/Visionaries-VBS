@@ -327,3 +327,10 @@
 @media (max-width: 480px) {
   .reports-mobile-cards .reports-card-values { grid-template-columns: minmax(0, 1fr); }
 }
+
+@media (min-width: 1024px) {
+  .reports-page .reports-workspace-nav {
+    max-height: calc(100dvh - 110px);
+    overflow-y: auto;
+  }
+}

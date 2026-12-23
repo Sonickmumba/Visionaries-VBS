@@ -1413,9 +1413,16 @@ describe("API integration smoke tests", () => {
     expect(response.body.error).toBe("You can only access your own cycle records");
   });
 
+  it("rejects group reports outside the member's cycle", async () => {
+    mocks.query.mockResolvedValueOnce({rows:[{id:"cycle"}]}).mockResolvedValueOnce({rows:[]});
+    const response = await inject({url:"/api/reports/center?report=loan-schedule", headers:{"x-test-role":"MEMBER"}});
+    expect(response.status).toBe(403);
+  });
+
   it("allows members to open the read-only reports center for all cycle members", async () => {
     mocks.query
       .mockResolvedValueOnce({ rows: [{ id: "11111111-1111-4111-8111-111111111111", name: "Main Cycle", minimum_borrowing_amount: 20000 }] })
+      .mockResolvedValueOnce({ rows: [{ id: "33333333-3333-4333-8333-333333333333" }] })
       .mockResolvedValueOnce({ rows: [{ id: "22222222-2222-4222-8222-222222222222", month_number: 1, status: "OPEN" }] })
       .mockResolvedValueOnce({
         rows: [
@@ -1446,6 +1453,7 @@ describe("API integration smoke tests", () => {
     mocks.query
       .mockResolvedValueOnce({ rows: [{ id: "11111111-1111-4111-8111-111111111111", name: "Main Cycle" }] })
       .mockResolvedValueOnce({ rows: [{ id: "22222222-2222-4222-8222-222222222222", month_number: 1 }] })
+      .mockResolvedValueOnce({rows:[{id:"member-1"}]})
       .mockResolvedValueOnce({
         rows: [{
           id: "penalty-1",
@@ -1463,7 +1471,8 @@ describe("API integration smoke tests", () => {
 
     expect(response.status).toBe(200);
     expect(response.body.data.rows).toHaveLength(1);
-    expect(mocks.query.mock.calls[2][0]).not.toContain("m.user_id");
+    expect(mocks.query.mock.calls[2][0]).toContain("m.user_id");
+    expect(mocks.query.mock.calls[3][0]).not.toContain("m.user_id");
   });
 
   it("returns member statements with month filters and reversal-aware ledger totals", async () => {
@@ -1721,6 +1730,27 @@ it("previews, closes and locks only a disposable UI9 cycle", async () => {
     expect(receipt.run.status).toBe("APPROVED");
     expect((await db.query("SELECT status,locked_by FROM cycle_months WHERE id=$1",[cycleMonthId])).rows[0])
       .toEqual({status:"LOCKED",locked_by:user.id});
+    for (const report of ["savings-schedule","loan-schedule","expenses","allocations"]) {
+      const result = await inject({url:"/api/reports/center?" + new URLSearchParams({cycleId,cycleMonthId,report})});
+      expect(result.status,report).toBe(200);
+      const rows = result.body.data.rows;
+      if (report === "savings-schedule") {
+        expect(rows[0]).toMatchObject({savings_deposit:"10000.00",savings_interest:"1500.00",accumulated_savings_carried_forward:"11500.00"});
+        expect(rows[0].exact_accumulated_savings).toMatch(/^11500[.]0+$/);
+      } else if (report === "loan-schedule") expect(Number(rows[0].loan_carried_forward)).toBe(0);
+      else expect(rows).toEqual([]);
+    }
+    const ledger = await inject({url:"/api/ledger?cycleName=Test&monthNumber=1&search=Member&transactionType=SAVINGS_INTEREST"});
+    expect(ledger.status).toBe(200);
+    expect(ledger.body.data).toMatchObject([{amount:"1500.00",reversed:false}]);
+    const reference = ledger.body.data[0].id;
+    const audit = await inject({url:"/api/audit?section=reversals&search="+reference});
+    expect(audit.status).toBe(200);
+    expect(audit.body.reversals).toEqual([]);
+    for (const report of ["cycle-summary","monthly-pool","member-statements","loans","savings","declarations","penalties","common-interest"]) {
+      const result = await inject({url:"/api/reports/center?" + new URLSearchParams({cycleId,cycleMonthId,report})});
+      expect(result.status,report).toBe(200);
+    }
     await expect(close()).rejects.toThrow(/locked/);
     const entries = await db.query("SELECT amount FROM ledger_transactions WHERE cycle_month_id=$1 AND transaction_type='SAVINGS_INTEREST'",[cycleMonthId]);
     expect(entries.rows).toEqual([{amount:"1500.00"}]);

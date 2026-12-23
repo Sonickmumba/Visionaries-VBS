@@ -1,3 +1,4 @@
+import { combinedDisplayAmount } from "../../utils/money.js";
 import { financialError, financialMessages } from "../../utils/financialFeedback.js";
 import { AdminButton, WorkspaceRole } from "../../contexts/WorkspaceRole.jsx";
 import { TransactionFeedback } from "../../components/ui/index.jsx";
@@ -33,7 +34,7 @@ export const LEDGER_TRANSACTION_TYPES = [
   "LOAN_DISBURSEMENT",
   "LOAN_TOP_UP",
   "PRINCIPAL_REPAYMENT",
-  "LOAN_INTEREST_PAYMENT",
+  "LOAN_INTEREST_REPAYMENT",
   "LOAN_INTEREST_ASSESSMENT",
   "COMMON_INTEREST_ASSESSMENT",
   "COMMON_INTEREST_PAYMENT",
@@ -42,6 +43,7 @@ export const LEDGER_TRANSACTION_TYPES = [
   "GROUP_EXPENSE",
   "CONVERTED_PENALTY_LOAN",
   "ADMIN_ADJUSTMENT",
+  "REVERSAL",
 ];
 
 function titleCase(value) {
@@ -59,6 +61,11 @@ function initials(item) {
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase())
     .join("") || "G";
+}
+
+function reversalLabel(tx) {
+  if (tx.is_reversal) return "Reversal";
+  return tx.reversed ? "Reversed original" : "";
 }
 
 function ledgerTone(transaction) {
@@ -100,7 +107,7 @@ export async function reverseLedgerTransaction({ transaction, reason, ledgerApi 
 }
 
 export function exportLedgerCsv(transactions = []) {
-  const header = ["Date", "Member", "Code", "Type", "Amount", "Cycle", "Month", "Source", "Description"];
+  const header = ["Date", "Member", "Code", "Type", "Amount", "Cycle", "Month", "Source", "Description", "Reference", "Reversal status", "Original"];
   const rows = transactions.map((tx) => [
     dateOnly(tx.transaction_date),
     memberName(tx),
@@ -110,7 +117,7 @@ export function exportLedgerCsv(transactions = []) {
     tx.cycle_name || "",
     tx.month_number ? `Month ${tx.month_number}` : "",
     [tx.source_table, tx.source_id].filter(Boolean).join(":"),
-    tx.description || "",
+    tx.description || "", tx.id, reversalLabel(tx), tx.reversed_transaction_id || "",
   ]);
   return buildCsv([header, ...rows]);
 }
@@ -155,6 +162,7 @@ function LedgerCards({ transactions, selected, onOpen }) {
             </div>
             <Badge text={titleCase(tx.transaction_type)} tone={ledgerTone(tx)} />
           </div>
+          <p className="break-words">{tx.description} · {tx.id} <strong>{reversalLabel(tx)}</strong></p>
           <div className="ledger-audit-card-values grid grid-cols-2 gap-2.5">
             <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Amount</span><strong className="break-words text-base font-extrabold text-charcoal">{money(tx.amount)}</strong></div>
             <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Date</span><strong className="break-words text-base font-extrabold text-charcoal">{dateOnly(tx.transaction_date)}</strong></div>
@@ -220,11 +228,12 @@ function LedgerDetail({
         <div className="ledger-detail-entries">
           <DataTable
             caption="Group ledger · Debits and credits are separate account entries, not changes to a member’s balance."
-            columns={["Account", "Debit", "Credit", "Memo"]}
+            columns={["Account", "Debit", "Credit", "Debit − credit", "Memo"]}
             rows={entries.map((entry) => [
               titleCase(entry.account_type),
               money(entry.debit),
               money(entry.credit),
+              money(combinedDisplayAmount(entry.debit, entry.credit, true)),
               entry.memo || "-",
             ])}
             empty="No ledger entries found for this transaction."
@@ -278,17 +287,23 @@ export function LedgerPage({
   const [detailLoading, setDetailLoading] = useState(false);
   const [reversing, setReversing] = useState(false);
 
-  async function loadLedger(nextFilters = filters, page = pagination.page || 1) {
+  const requestNumber = React.useRef(0);
+  const [appliedFilters, setAppliedFilters] = useState(filters);
+  async function loadLedger(nextFilters = appliedFilters, page = pagination.page || 1) {
+    const current = ++requestNumber.current;
     setLoading(true);
     setError("");
     try {
       const response = await ledgerApi(ledgerQuery({ filters: nextFilters, page }));
+      if (current !== requestNumber.current) return;
+      setAppliedFilters(nextFilters);
       setTransactions(response.data || []);
       setPagination(response.pagination || { page, totalPages: 1, total: response.data?.length || 0 });
     } catch (err) {
+      if (current !== requestNumber.current) return;
       setError(financialMessages[financialError(err, "calculation")]);
     } finally {
-      setLoading(false);
+      if (current === requestNumber.current) setLoading(false);
     }
   }
 
@@ -310,6 +325,8 @@ export function LedgerPage({
   }
 
   async function reverseSelected() {
+    if (!Object.keys(validateLedgerReversal({transaction: selected, reason: reversalReason})).length &&
+        !window.confirm(`Reverse ${money(selected.amount)} for ${memberName(selected)}?\n${selected.id}\nReason: ${reversalReason}`)) return;
     setReversing(true);
     setMessage("");
     setError("");
@@ -368,7 +385,7 @@ export function LedgerPage({
         <>
           <Button type="button" icon={RefreshCw} onClick={() => loadLedger(filters, 1)} loading={loading}>Apply Filters</Button>
           <Button type="button" variant="secondary" onClick={clearFilters}>Clear Filters</Button>
-          <Button type="button" variant="secondary" icon={Download} onClick={downloadCsv}>Export CSV</Button>
+          <Button type="button" variant="secondary" icon={Download} onClick={downloadCsv} disabled={loading || Boolean(error) || !transactions.length}>Export CSV · current page</Button>
         </>
       )}
     >
@@ -380,7 +397,7 @@ export function LedgerPage({
       <div className="admin-mobile-action-row ledger-mobile-actions-row mobile-only flex gap-2" aria-label="Ledger quick actions">
         <Button type="button" icon={RefreshCw} onClick={() => loadLedger(filters, 1)} loading={loading}>Apply</Button>
         <Button type="button" variant="secondary" onClick={clearFilters}>Clear</Button>
-        <Button type="button" variant="secondary" icon={Download} onClick={downloadCsv}>Export</Button>
+        <Button type="button" variant="secondary" icon={Download} onClick={downloadCsv} disabled={loading || Boolean(error) || !transactions.length}>Export</Button>
       </div>
 
       <section className="panel ledger-filters mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
@@ -392,6 +409,9 @@ export function LedgerPage({
             placeholder="All transaction types"
             options={LEDGER_TRANSACTION_TYPES.map((type) => ({ value: type, label: titleCase(type) }))}
           />
+          <Field label="Member, description or reference" value={filters.search || ""} onChange={value => updateFilter("search", value)} />
+          <Field label="Cycle name" value={filters.cycleName || ""} onChange={value => updateFilter("cycleName", value)} />
+          <Field label="Month number" type="number" value={filters.monthNumber || ""} onChange={value => updateFilter("monthNumber", value)} />
           <Field label="Date from" type="date" value={filters.dateFrom} onChange={(value) => updateFilter("dateFrom", value)} />
           <Field label="Date to" type="date" value={filters.dateTo} onChange={(value) => updateFilter("dateTo", value)} />
         </div>
@@ -437,8 +457,9 @@ export function LedgerPage({
             <LedgerCards transactions={transactions} selected={selected} onOpen={openTransaction} />
             <div className="ledger-audit-desktop-table">
               <DataTable
-                columns={["Date", "Member", "Type", "Amount", "Cycle Month", "Source", "Action"]}
+                columns={["Activity", "Date", "Member", "Type", "Amount", "Cycle Month", "Source", "Action"]}
                 rows={transactions.map((tx) => [
+                  <div className="break-words">{tx.description || titleCase(tx.transaction_type)} <strong>{reversalLabel(tx)}</strong><br />{tx.id}</div>,
                   dateOnly(tx.transaction_date),
                   <><strong>{memberName(tx)}</strong><br /><span className="muted">{tx.member_code || "Group transaction"}</span></>,
                   <Badge text={titleCase(tx.transaction_type)} tone={ledgerTone(tx)} />,
@@ -456,7 +477,7 @@ export function LedgerPage({
               page={pagination.page || 1}
               totalPages={pagination.totalPages || 1}
               disabled={loading}
-              onPageChange={(page) => loadLedger(filters, page)}
+              onPageChange={(page) => loadLedger(appliedFilters, page)}
             />
           </>
         ) : (

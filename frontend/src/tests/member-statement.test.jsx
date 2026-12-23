@@ -145,7 +145,7 @@ describe("member statement screens", () => {
     expect(desktopClose).toBeGreaterThan(desktopStart);
     expect(modalIndex).toBeGreaterThan(desktopClose);
     expect(source).toContain("onAction={() => setSelectedTransaction(tx)}");
-    expect(source).toContain("statementRows(transactions, setSelectedTransaction)");
+    expect(source).toContain("statementRows(visible, setSelectedTransaction)");
   });
 
   it("renders an empty state without active membership", () => {

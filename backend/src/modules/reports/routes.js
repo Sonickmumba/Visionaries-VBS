@@ -342,13 +342,11 @@ reportsRouter.get("/member-statement/:cycleMemberId", requireCycleMemberAccessFr
     const cycleMonthFilter = req.query.cycleMonthId ? " AND lt.cycle_month_id = $2" : "";
     const transactionParams = req.query.cycleMonthId ? [req.params.cycleMemberId, req.query.cycleMonthId] : [req.params.cycleMemberId];
     const transactions = await query(
-      `SELECT lt.*
+      `SELECT lt.*, rev.id AS reversed_by
        FROM ledger_transactions lt
        LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id = lt.id
        WHERE lt.cycle_member_id = $1${cycleMonthFilter}
-         AND lt.is_reversal = FALSE
-         AND rev.id IS NULL
-       ORDER BY lt.posted_at DESC`,
+       ORDER BY lt.posted_at DESC, lt.id DESC`,
       transactionParams
     );
     const snapshots = await query(
@@ -378,8 +376,9 @@ reportsRouter.get("/member-statement/:cycleMemberId", requireCycleMemberAccessFr
       transactionParams
     );
     const financialPosition = await getCycleFinancialPosition(member.rows[0]?.cycle_id || null, req.query.cycleMonthId || null);
-    const data = { member: member.rows[0] || null, totals: totals.rows[0], financialPosition, transactions: transactions.rows, snapshots: snapshots.rows };
-    return sendReport(req, res, { data }, { filename: "member-statement", rows: transactions.rows });
+    const data = { member: member.rows[0] || null, totals: totals.rows[0], financialPosition, transactions: transactions.rows.filter(row => !row.is_reversal && !row.reversed_by),
+      corrections: transactions.rows.filter(row => row.is_reversal || row.reversed_by), snapshots: snapshots.rows };
+    return sendReport(req, res, { data }, { filename: "member-statement", rows: data.transactions });
   } catch (error) {
     next(error);
   }
@@ -705,6 +704,7 @@ reportsRouter.get("/converted-penalties", async (req, res, next) => {
   try {
     const { cycle, cycleMonth } = await resolveReportContext(req);
     if (!cycle) return res.json({ data: { cycle: null, cycleMonth: null, rows: [], totals: {} } });
+    await ensureCycleMemberAccessForReport(req, cycle.id);
     if (req.query.cycleMemberId) await ensureCycleMemberAccess(req, req.query.cycleMemberId);
     const params = [cycle.id];
     let where = "WHERE p.cycle_id = $1 AND p.status = 'CONVERTED_TO_LOAN'";
@@ -743,6 +743,7 @@ reportsRouter.get("/cycle-closing", async (req, res, next) => {
   try {
     const { cycle, cycleMonth } = await resolveReportContext(req);
     if (!cycle) return res.json({ data: { cycle: null, cycleMonth: null, rows: [], totals: {} } });
+    await ensureCycleMemberAccessForReport(req, cycle.id);
     const params = [cycle.id];
     let where = "WHERE cmn.cycle_id = $1";
     if (req.query.cycleMonthId || cycleMonth?.id) {
@@ -878,6 +879,7 @@ reportsRouter.get("/center", async (req, res, next) => {
     const cycle = cycleResult.rows[0];
     if (!cycle) return res.json({ data: { report, cycle: null, cycleMonth: null, members: [], rows: [], totals: {} } });
 
+    await ensureCycleMemberAccessForReport(req, cycle.id);
     const monthResult = req.query.cycleMonthId
       ? await query("SELECT * FROM cycle_months WHERE id = $1 AND cycle_id = $2", [req.query.cycleMonthId, cycle.id])
       : await query(
@@ -886,26 +888,62 @@ reportsRouter.get("/center", async (req, res, next) => {
            ORDER BY month_number LIMIT 1`,
           [cycle.id]
         );
+    if (req.query.cycleMonthId && !monthResult.rows.length) {
+      return res.status(400).json({ message: "Month does not belong to this cycle" });
+    }
     const cycleMonth = monthResult.rows[0] || (await query(
       "SELECT * FROM cycle_months WHERE cycle_id = $1 ORDER BY month_number LIMIT 1", [cycle.id]
     )).rows[0] || null;
 
-    const members = await query(
+    const members = report === "member-statements" ? await query(
       `SELECT cm.id AS cycle_member_id, cm.status AS cycle_member_status,
         m.id AS member_id, m.member_code, m.first_name, m.last_name
-       FROM cycle_members cm
-       JOIN members m ON m.id = cm.member_id
-       WHERE cm.cycle_id = $1
-       ORDER BY m.first_name, m.last_name`,
+       FROM cycle_members cm JOIN members m ON m.id = cm.member_id
+       WHERE cm.cycle_id = $1 ORDER BY m.first_name, m.last_name`,
       [cycle.id]
-    );
+    ) : { rows: [] };
 
     let rows = [];
     let totals = {};
     const monthId = cycleMonth?.id || null;
     const selectedMemberId = req.query.cycleMemberId || null;
 
-    if (report === "member-statements") {
+    if (report === "savings-schedule" || report === "loan-schedule") {
+      const fields = report === "savings-schedule"
+        ? `s.savings_brought_forward, s.savings_deposit, s.savings_interest,
+           s.savings_brought_forward + s.savings_deposit AS total_savings,
+           s.accumulated_savings_carried_forward, s.exact_savings_interest, s.exact_accumulated_savings`
+        : `s.loan_brought_forward, s.loan_interest_assessed, s.interest_repaid, s.principal_repaid,
+           s.common_interest_paid, s.penalties_paid, s.penalties_assessed, s.common_interest_charge,
+           s.interest_repaid + s.principal_repaid + s.common_interest_paid + s.penalties_paid AS actual_paid,
+           s.loan_carried_forward - s.new_loan_amount - s.top_up_amount - s.converted_penalty_loan_amount AS outstanding,
+           s.new_loan_amount + s.top_up_amount + s.converted_penalty_loan_amount AS issued,
+           s.converted_penalty_loan_amount, s.loan_carried_forward, s.exact_loan_interest, s.exact_loan_balance`;
+      rows = (await query(
+        `SELECT m.member_code, m.first_name, m.last_name, ${fields}
+         FROM member_monthly_snapshots s
+         JOIN monthly_closing_runs r ON r.id=s.monthly_closing_run_id AND r.status='APPROVED'
+         JOIN cycle_members cm ON cm.id=s.cycle_member_id
+         JOIN members m ON m.id=cm.member_id
+         WHERE s.cycle_id=$1 AND s.cycle_month_id=$2
+         ORDER BY m.first_name, m.last_name, m.member_code`, [cycle.id, monthId]
+      )).rows;
+    } else if (report === "expenses") {
+      rows = (await query(
+        `SELECT expense_date, category_name, amount, status FROM expenses
+         WHERE cycle_id=$1 AND cycle_month_id=$2 AND status='POSTED' ORDER BY expense_date, id`,
+        [cycle.id, monthId]
+      )).rows;
+    } else if (report === "allocations") {
+      rows = (await query(
+        `SELECT m.member_code, m.first_name, m.last_name, ms.accumulated_savings,
+           ms.group_surplus_share, ms.total_deductions, ms.net_shareout
+         FROM member_shareouts ms JOIN members m ON m.id=ms.member_id
+         WHERE ms.shareout_id=(SELECT id FROM cycle_shareouts WHERE cycle_id=$1 AND status='POSTED'
+           ORDER BY generated_at DESC LIMIT 1)
+         ORDER BY m.first_name, m.last_name, m.member_code`, [cycle.id]
+      )).rows;
+    } else if (report === "member-statements") {
       const params = [cycle.id];
       const memberWhere = selectedMemberId ? "AND cm.id = $2" : "";
       if (selectedMemberId) params.push(selectedMemberId);
@@ -1030,7 +1068,7 @@ reportsRouter.get("/center", async (req, res, next) => {
       )).rows;
     } else if (report === "penalties") {
       rows = (await query(
-        `SELECT p.*, pt.name AS penalty_type, m.member_code, m.first_name, m.last_name, cmn.month_number,
+        `SELECT p.amount_assessed, p.amount_paid, p.status, pt.name AS penalty_type, m.member_code, m.first_name, m.last_name, cmn.month_number,
           (p.amount_assessed - p.amount_paid) AS outstanding_amount
          FROM penalties p
          JOIN penalty_types pt ON pt.id = p.penalty_type_id

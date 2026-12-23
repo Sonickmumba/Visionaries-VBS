@@ -1680,3 +1680,53 @@ it("reconciles UI8 read models in an isolated PostgreSQL database", async () => 
     await db.close();
   }
 }, 30000);
+
+it("previews, closes and locks only a disposable UI9 cycle", async () => {
+  const db = new PGlite({ extensions: { pgcrypto } });
+  try {
+    const dir = new URL("../migrations/", import.meta.url);
+    for (const file of readdirSync(dir).filter(f => f.endsWith(".sql")).sort()) {
+      await db.exec(readFileSync(new URL(file, dir), "utf8"));
+    }
+    const id = async (sql, params = []) => (await db.query(sql + " RETURNING id", params)).rows[0].id;
+    const user = { id: await id("INSERT INTO users(email,password_hash,role) VALUES ('test@example.org','unused','ADMIN')") };
+    const cycleId = await id(`INSERT INTO cycles(name,start_date,end_date,status,savings_cap,
+      minimum_borrowing_amount,savings_interest_rate,loan_interest_rate,common_interest_rate,
+      declaration_start_day,declaration_end_day,payout_start_day,payout_end_day)
+      VALUES ('Test','2026-01-01','2026-12-31','ACTIVE',30000,20000,0.15,0.15,0.15,28,3,4,5)`);
+    const memberId = await id("INSERT INTO members(first_name,last_name) VALUES ('Test','Member')");
+    const cycleMemberId = await id("INSERT INTO cycle_members(cycle_id,member_id) VALUES ($1,$2)", [cycleId,memberId]);
+    const month = n => id(`INSERT INTO cycle_months(cycle_id,month_number,period_start,period_end,
+      declaration_window_start,declaration_window_end,payout_window_start,payout_window_end)
+      VALUES ($1,$2,'2026-01-01'::date+$2*31,'2026-01-30'::date+$2*31,
+      '2026-01-01','2026-01-02','2026-01-03','2026-01-04')`, [cycleId,n]);
+    const cycleMonthId = await month(1);
+
+    mocks.query.mockReset().mockImplementation((sql, params) => db.query(sql, params));
+
+    const {postLedger} = await import("../src/services/ledgerService.js");
+    const {executeClosing} = await import("../src/services/executeClosing.js");
+    const body = {cycleId,cycleMonthId,allocationMethod:"ALL_MEMBERS_EQUAL",lock:true};
+    await postLedger(db, {
+      cycleId,cycleMonthId,cycleMemberId,transactionType:"SAVINGS_DEPOSIT",amount:10000,postedBy:user.id,
+      entries:[{accountType:"CASH_POOL",debit:10000},{accountType:"SAVINGS_PRINCIPAL",credit:10000}],
+    });
+    const response = await inject({url:"/api/monthly-closing/preview?" + new URLSearchParams(body)});
+    expect(response.status).toBe(200);
+    expect(response.body.data.totals).toMatchObject({openingSavings:0,closingSavings:11500,savingsInterest:1500,openingLoans:0,closingLoans:0});
+    expect(response.body.data.checks).toMatchObject({negative:0,pool:1500,posted:"0"});
+    expect(mocks.query.mock.calls.every(([sql]) => /^\s*(SELECT|WITH)/i.test(sql))).toBe(true);
+    const close = () => db.transaction(client => executeClosing(client,{user,body}));
+    const receipt = await close();
+    expect(receipt.run.status).toBe("APPROVED");
+    expect((await db.query("SELECT status,locked_by FROM cycle_months WHERE id=$1",[cycleMonthId])).rows[0])
+      .toEqual({status:"LOCKED",locked_by:user.id});
+    await expect(close()).rejects.toThrow(/locked/);
+    const entries = await db.query("SELECT amount FROM ledger_transactions WHERE cycle_month_id=$1 AND transaction_type='SAVINGS_INTEREST'",[cycleMonthId]);
+    expect(entries.rows).toEqual([{amount:"1500.00"}]);
+    expect((await db.query("SELECT * FROM ledger_discrepancies")).rows).toEqual([]);
+  } finally {
+    mocks.query.mockReset();
+    await db.close();
+  }
+},30000);

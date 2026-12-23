@@ -73,7 +73,7 @@ it("cancels closing without a request and locks duplicate clicks during an uncer
   await click("Cancel");
   expect(closingApi).not.toHaveBeenCalled();
   await click("Run Closing");
-  const confirm = button("Confirm monthly closing");
+  const confirm = button("Close Month 4");
   await act(async () => {confirm.click(); confirm.click();});
   expect(closingApi).toHaveBeenCalledTimes(1);
   await act(async () => reject(new Error("private provider diagnostic")));
@@ -125,7 +125,7 @@ it.each(["PENDING","REJECTED","FAILED","APPROVED"])("requires an approved closin
   const closingApi = vi.fn(async path => ({data:path.endsWith("/run") ? {run:{id:"run",status},summary:{},snapshots:[]} : preview}));
   await render(<MonthlyClosingPage {...period} closingApi={closingApi} initialPreview={preview} />);
   await click("Run Closing");
-  await click("Confirm monthly closing");
+  await click("Close Month 4");
   expect(document.body.textContent.includes("Monthly closing approved.")).toBe(status === "APPROVED");
 });
 

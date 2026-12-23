@@ -11,7 +11,7 @@ export function MoneyDisplay({ value, state, exact = false }) {
 }
 
 // All figures belong to the caller's preview. Never infer a new balance here.
-export function FinancialReview({ action, subject, period, amounts = [], consequence, onCancel, onConfirm }) {
+export function FinancialReview({ variant = "danger", confirmLabel, progress, action, subject, period, amounts = [], consequence, onCancel, onConfirm }) {
   const locked = useRef(false);
   const [busy, setBusy] = useState(false);
   async function confirm() {
@@ -28,7 +28,7 @@ export function FinancialReview({ action, subject, period, amounts = [], consequ
   return <Modal open title={action} periodLabel={period} onClose={() => { if (!locked.current) onCancel(); }}
     footer={<>
       <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>Cancel</Button>
-      <Button type="button" variant="danger" loading={busy} disabled={busy} onClick={confirm}>Confirm {action.toLowerCase()}</Button>
+      <Button type="button" variant={variant} loading={busy} disabled={busy} onClick={confirm}>{confirmLabel || "Confirm " + action.toLowerCase()}</Button>
     </>}>
     <strong>{subject}</strong>
     <dl className="financial-breakdown">
@@ -40,6 +40,6 @@ export function FinancialReview({ action, subject, period, amounts = [], consequ
       </div>)}
     </dl>
     <p>{consequence}</p>
-    {busy && <p role="status">{financialMessages.processing}</p>}
+    {busy && <p role="status">{progress || financialMessages.processing}</p>}
   </Modal>;
 }

@@ -70,7 +70,7 @@ function screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout, us
     case "expenses":
       return <ExpensesPage initialStatus={navigationIntent?.status} user={user} />;
     case "closing":
-      return <MonthlyClosingPage />;
+      return <MonthlyClosingPage reviewer={user} />;
     case "ledger":
       return <LedgerPage />;
     case "reports":

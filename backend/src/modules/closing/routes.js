@@ -1,3 +1,4 @@
+import { buildCommonInterestPreview } from "../../services/commonInterestService.js";
 import { decimal } from "../../services/precision.js";
 import { executeClosing } from "../../services/executeClosing.js";
 import { drainClosings, enqueueClosing, readClosingJob } from "../../services/closingJobs.js";
@@ -15,6 +16,27 @@ import {
 
 export const closingRouter = express.Router();
 closingRouter.use(requireAuth, requireRole("ADMIN"));
+
+// Read-only supplementary checks. Keep the member-level allocation schedule
+// on the common-interest page instead of transferring a second roster.
+async function readiness(cycleId, cycleMonthId, allocationMethod) {
+  const [expenses, interest] = await Promise.allSettled([
+    query(`SELECT coalesce(sum(amount) FILTER (WHERE status='POSTED'),0) AS posted,
+        coalesce(sum(amount) FILTER (WHERE status='PENDING'),0) AS pending,
+        (SELECT common_interest_pool FROM common_interest_runs WHERE cycle_month_id=$1) AS existing_pool
+      FROM expenses WHERE cycle_month_id=$1 AND cycle_id=$2 AND status IN ('PENDING','POSTED')`,
+      [cycleMonthId, cycleId]),
+    buildCommonInterestPreview({ query }, { cycleId, cycleMonthId, allocationMethod }),
+  ]);
+  const checks = expenses.value?.rows[0] ?? {};
+  if (!interest.value) return checks;
+  const { allocations, commonInterestPool } = interest.value;
+  return {
+    ...checks, pool:commonInterestPool,
+    negative:allocations.filter(item => item.charge < 0 || item.assignedBase < 0).length,
+    charges:allocations.reduce((sum, item) => sum.plus(item.charge), decimal(0)).toFixed(),
+  };
+}
 
 closingRouter.get("/preview", async (req, res, next) => {
   try {
@@ -48,6 +70,7 @@ closingRouter.get("/preview", async (req, res, next) => {
     if (!cycleMonthId) return res.json({ data: { cycle, cycleMonth: null, members: [], totals: {} } });
 
     const cycleMonth = (await query("SELECT * FROM cycle_months WHERE id = $1", [cycleMonthId])).rows[0];
+    if (!cycleMonth || cycleMonth.cycle_id !== cycle.id) return res.json({ data: null });
     const penaltyType = (await query("SELECT * FROM penalty_types WHERE cycle_id = $1 AND code = 'FAILURE_TO_DECLARE' LIMIT 1", [cycle.id])).rows[0];
     const activeMembers = await query(
       `SELECT cm.id AS cycle_member_id, m.first_name, m.last_name, m.member_code, d.status AS declaration_status
@@ -74,6 +97,8 @@ closingRouter.get("/preview", async (req, res, next) => {
         ...member,
         declarationStatus: calculation.declarationStatus,
         exact: calculation.exact,
+        savingsBroughtForward: calculation.savingsBroughtForward,
+        accumulatedSavingsCarriedForward: calculation.accumulatedSavingsCarriedForward,
         savingsDeposit: calculation.savingsDeposit,
         savingsInterest: calculation.savingsInterest,
         loanBroughtForward: calculation.loanBroughtForward,
@@ -92,19 +117,28 @@ closingRouter.get("/preview", async (req, res, next) => {
     }
 
     const totals = members.reduce((acc, member) => ({
+      openingSavings: decimal(acc.openingSavings).plus(member.savingsBroughtForward).toNumber(),
+      closingSavings: decimal(acc.closingSavings).plus(member.accumulatedSavingsCarriedForward).toNumber(),
+      openingLoans: decimal(acc.openingLoans).plus(member.loanBroughtForward).toNumber(),
+      closingLoans: decimal(acc.closingLoans).plus(member.loanCarriedForward).toNumber(),
       declared: acc.declared + (member.declarationStatus === "MISSED" ? 0 : 1),
       missed: acc.missed + (member.declarationStatus === "MISSED" ? 1 : 0),
       savingsDeposit: decimal(acc.savingsDeposit).plus(member.savingsDeposit).toNumber(),
       savingsInterest: decimal(acc.savingsInterest).plus(member.savingsInterest).toNumber(),
       loanInterest: decimal(acc.loanInterest).plus(member.loanInterest).toNumber(),
       penalties: decimal(acc.penalties).plus(member.penaltyAmount).toNumber(),
-    }), { declared: 0, missed: 0, savingsDeposit: 0, savingsInterest: 0, loanInterest: 0, penalties: 0 });
+    }), { openingSavings: 0, closingSavings: 0, openingLoans: 0, closingLoans: 0, declared: 0, missed: 0, savingsDeposit: 0, savingsInterest: 0, loanInterest: 0, penalties: 0 });
 
     const exactTotals = {};
     for (const field of ["savingsInterest", "accumulatedSavings", "loanInterest", "loanBalance"]) {
       exactTotals[field] = members.reduce((sum, member) => sum.plus(member.exact[field]), decimal(0)).toFixed();
     }
-    res.json({ data: { cycle, cycleMonth, members, totals, exactTotals } });
+    const checks = req.query.allocationMethod
+      ? await readiness(cycle.id, cycleMonthId, req.query.allocationMethod) : undefined;
+    res.set("Cache-Control", "no-store").json({ data: {
+      checks,
+      cycle, cycleMonth, members, totals, exactTotals, generatedAt: new Date().toISOString(),
+    } });
   } catch (error) {
     next(error);
   }

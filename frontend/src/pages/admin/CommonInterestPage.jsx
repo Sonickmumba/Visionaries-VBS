@@ -1,5 +1,7 @@
+import { eligibility, methods, reconcile, interestWarning } from "./interestReview.js";
+import { FinancialReview } from "../../components/ui/FinancialReview.jsx";
 import { AdminButton } from "../../contexts/WorkspaceRole.jsx";
-import { money } from "../../utils/money.js";
+import { money, exactMoney } from "../../utils/money.js";
 import { PeriodFields, usePeriod } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { BadgeDollarSign, Banknote, Calculator, Coins, RefreshCw, Scale } from "lucide-react";
@@ -12,6 +14,7 @@ import {
   DataTable,
   EmptyState,
   Modal,
+  Pagination,
   Select,
   Skeleton,
   Tabs,
@@ -22,11 +25,7 @@ import "../../styles/common-interest.css";
 const percent = (value) => `${(Number(value || 0) * 100).toLocaleString(undefined, { maximumFractionDigits: 2 })}%`;
 const dateOnly = (value) => value ? String(value).slice(0, 10) : "-";
 
-export const ALLOCATION_METHODS = [
-  { value: "ONLY_NON_BORROWERS_EQUAL", label: "Only non-borrowers equal" },
-  { value: "NON_BORROWERS_AND_BELOW_MINIMUM_PROPORTIONAL", label: "Shortfall proportional" },
-  { value: "ALL_MEMBERS_EQUAL", label: "All members equal" },
-];
+export const ALLOCATION_METHODS = methods;
 
 function memberName(item) {
   return `${item?.first_name || ""} ${item?.last_name || ""}`.trim() || "Member";
@@ -139,7 +138,7 @@ function AllocationCards({ allocations, selectedAllocation, onSelect }) {
   );
 }
 
-function ComplianceCards({ members }) {
+function ComplianceCards({ members, method }) {
   if (!members.length) return null;
   return (
     <div className="common-interest-mobile-cards grid gap-3" aria-label="Mobile borrowing compliance cards">
@@ -153,6 +152,7 @@ function ComplianceCards({ members }) {
             </div>
             <Badge text={member.status} tone={statusTone(member.status)} />
           </div>
+          <p>{eligibility(member, method)}</p>
           <div className="common-interest-card-values grid grid-cols-2 gap-2.5">
             <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Borrowed</span><strong className="break-words text-base font-extrabold text-charcoal">{money(member.cumulativeBorrowed)}</strong></div>
             <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Shortfall</span><strong className="break-words text-base font-extrabold text-charcoal">{money(member.shortfall)}</strong></div>
@@ -173,7 +173,7 @@ function PostedRunCards({ allocations }) {
             <div className="common-interest-avatar grid h-11 w-11 place-items-center rounded-mobile bg-cream text-sm font-black text-emerald" aria-hidden="true">{initials(item)}</div>
             <div>
               <strong className="block break-words text-sm font-extrabold text-charcoal">{memberName(item)}</strong>
-              <span className="block break-words text-xs font-extrabold text-charcoal/70">Posted allocation</span>
+              <span className="block break-words text-xs font-extrabold text-charcoal/70">Original {money(item.calculated_charge)} · {item.override_id ? "Override " + item.override_id : "No override"}</span>
             </div>
             <Badge text={item.compliance_status} tone={statusTone(item.compliance_status)} />
           </div>
@@ -189,7 +189,7 @@ function PostedRunCards({ allocations }) {
   );
 }
 
-function AllocationDetail({ allocation, onClose }) {
+function AllocationDetail({ allocation, onClose, method, minimum }) {
   if (!allocation) return null;
   return (
     <section className="common-interest-detail grid gap-3.5">
@@ -202,6 +202,11 @@ function AllocationDetail({ allocation, onClose }) {
         </div>
         <Badge text={allocation.status || allocation.compliance_status} tone={statusTone(allocation.status || allocation.compliance_status)} />
       </div>
+      <p>{eligibility(allocation, method)} · Minimum borrowing {money(minimum)} · Preview only</p>
+      <dl className="financial-breakdown">
+        <div><dt>Unrounded base</dt><dd>{exactMoney(allocation.exactAssignedBase)}</dd></div>
+        <div><dt>Unrounded charge</dt><dd>{exactMoney(allocation.exactCharge)}</dd></div>
+      </dl>
       <div className="common-interest-detail-strip mb-0 grid gap-2.5 md:grid-cols-3">
         <DetailValue label="Assigned Base" value={money(allocation.assignedBase ?? allocation.assigned_base)} />
         <DetailValue label="Calculated Charge" value={money(allocation.charge ?? allocation.calculated_charge)} />
@@ -222,7 +227,9 @@ function AllocationDetail({ allocation, onClose }) {
   );
 }
 
-function RunDetail({ run }) {
+function RunDetail({ run, rows }) {
+  const summary = useMemo(() => reconcile(run?.allocations, true), [run]);
+  const warning = interestWarning(summary, run?.data?.common_interest_pool);
   if (!run?.data) return null;
   return (
     <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
@@ -241,16 +248,20 @@ function RunDetail({ run }) {
         <DetailValue label="Unborrowed Money" value={money(run.data.unborrowed_money)} />
         <DetailValue label="Common Interest Pool" value={money(run.data.common_interest_pool)} />
       </div>
-      <PostedRunCards allocations={run.allocations || []} />
+      <p className="my-3">Posted totals · Assigned base {money(summary.base)} · Final charges {money(summary.charges)}</p>
+      {warning && <Alert tone="warning" title="Review posted amounts">{warning}</Alert>}
+      <PostedRunCards allocations={rows} />
       <div className="common-interest-desktop-table">
         <DataTable
-          columns={["Member", "Status", "Borrowed", "Shortfall", "Assigned Base", "Charge"]}
-          rows={(run.allocations || []).map((item) => [
+          columns={["Member", "Status", "Borrowed", "Shortfall", "Assigned Base", "Original", "Override", "Final charge"]}
+          rows={rows.map((item) => [
             memberName(item),
             <Badge text={item.compliance_status} tone={statusTone(item.compliance_status)} />,
             money(item.cumulative_borrowed_amount),
             money(item.borrowing_shortfall),
             money(item.assigned_base),
+            money(item.calculated_charge),
+            item.override_id ? money(item.final_charge) + " · " + item.override_id : "None",
             money(item.final_charge),
           ])}
           empty="No posted allocations found for this run."
@@ -269,7 +280,11 @@ export function CommonInterestPage({
 }) {
   const workspace = usePeriod(initialCycles, initialCycleDetail, initialPreview);
   const { cycleId, cycleMonthId } = workspace;
-  const [allocationMethod, setAllocationMethod] = useState("NON_BORROWERS_AND_BELOW_MINIMUM_PROPORTIONAL");
+  const request = React.useRef(0);
+  const [page, changePage] = useState(1);
+  const [review, setReview] = useState(false);
+  const [runError, setRunError] = useState(false);
+  const [allocationMethod, setAllocationMethod] = useState(initialPreview?.allocationMethod || methods[1].value);
   const [preview, setPreview] = useState(initialPreview);
   const [run, setRun] = useState(initialRun);
   const [selectedAllocation, setSelectedAllocation] = useState(null);
@@ -281,70 +296,103 @@ export function CommonInterestPage({
   const [busy, setBusy] = useState("");
 
   async function loadPreview(nextMethod = allocationMethod) {
+    const ticket = ++request.current;
+    setReview(false);
+    setSelectedAllocation(null);
+    setRun(null);
+    setRunError(false);
+    setPreview(null);
+    changePage(1);
     setLoading(true);
     setErrors({});
     setError("");
     try {
       const response = await commonInterestApi(previewQuery({ cycleId, cycleMonthId, allocationMethod: nextMethod }));
-      if (response.data?.cycle?.id !== cycleId || response.data?.cycleMonth?.id !== cycleMonthId) {
+      if (ticket !== request.current) return;
+      if ((response.data?.allocationMethod && response.data.allocationMethod !== nextMethod) || response.data?.cycle?.id !== cycleId || response.data?.cycleMonth?.id !== cycleMonthId) {
         throw new Error("Preview unavailable for the selected period. Refresh before continuing.");
       }
       if (response.data.cycleMonth.status !== workspace.month?.status) workspace.refreshMonths?.();
       setPreview(response.data);
       setSelectedAllocation(null);
-      if (response.data?.cycleMonth?.id) await loadRun(response.data.cycleMonth.id);
+      if (response.data.existingRun) await loadRun(response.data.cycleMonth.id, ticket);
     } catch (err) {
+      if (ticket !== request.current) return;
       setPreview(null);
       setError(err.message || "Common-interest preview could not load.");
     } finally {
-      setLoading(false);
+      if (ticket === request.current) setLoading(false);
     }
   }
 
-  async function loadRun(monthId = cycleMonthId) {
+  async function loadRun(monthId, ticket) {
     if (!monthId) return;
     try {
       const response = await commonInterestApi(`/common-interest/runs/${monthId}`);
-      setRun(response);
+      if (ticket === request.current) {
+        setRun(response);
+        setRunError(!response.data);
+      }
     } catch {
-      setRun(null);
+      if (ticket === request.current) setRunError(true);
     }
   }
 
   useEffect(() => {
-    if (initialPreview === null) loadPreview();
-  }, [cycleMonthId]);
+    if (!cycleId || !cycleMonthId) {
+      setPreview(null);
+      setRun(null);
+      setLoading(false);
+    } else if (initialPreview === null) {
+      setMessage("");
+      loadPreview();
+    }
+    return () => { ++request.current; };
+  }, [cycleId, cycleMonthId]);
 
   function changeMethod(value) {
+    setMessage("");
     setAllocationMethod(value);
     loadPreview(value);
   }
 
   async function postAllocation() {
+    if (!canPost) return;
     setBusy("post");
     setErrors({});
     setMessage("");
     setError("");
     try {
-      const response = await postCommonInterestAllocation({ preview, allocationMethod, commonInterestApi });
+      await postCommonInterestAllocation({ preview, allocationMethod, commonInterestApi });
       setMessage("Common-interest allocation posted to ledger.");
-      setRun({ data: response.data?.run || null, allocations: response.data?.allocations || [] });
+
       await loadPreview();
       setActiveTab("run");
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
       else setError(err.message || "Common-interest allocation could not be posted.");
     } finally {
+      setReview(false);
       setBusy("");
     }
   }
 
   const totals = useMemo(() => ({
-    pool: preview?.totalPoolContributions || 0,
-    loans: preview?.totalLoansIssued || 0,
-    unborrowed: preview?.unborrowedMoney || 0,
-    poolCharge: preview?.commonInterestPool || 0,
+    pool: preview?.totalPoolContributions,
+    loans: preview?.totalLoansIssued,
+    unborrowed: preview?.unborrowedMoney,
+    poolCharge: preview?.commonInterestPool,
   }), [preview]);
+
+  const canPost = !busy && !loading && preview?.cycle?.id === cycleId && preview?.cycleMonth?.id === cycleMonthId
+    && Boolean(cycleMonthId) && !preview?.existingRun && preview?.cycleMonth?.status !== "LOCKED";
+  const method = methods.find(row => row.value === allocationMethod);
+  const summary = useMemo(() => reconcile(preview?.allocations), [preview]);
+  const warning = interestWarning(summary, preview?.commonInterestPool);
+  const members = preview?.members || [];
+  const eligible = useMemo(() => members.filter(row => eligibility(row, allocationMethod).startsWith("Eligible")).length, [members, allocationMethod]);
+  const source = (activeTab === "run" ? run?.allocations : activeTab === "compliance" ? members : preview?.allocations) || [];
+  const rows = source.slice((page - 1) * 50, page * 50);
 
   return (
     <Page
@@ -353,10 +401,16 @@ export function CommonInterestPage({
       actions={(
         <>
           <Button type="button" icon={RefreshCw} onClick={() => loadPreview()} loading={loading}>Calculate Preview</Button>
-          <AdminButton type="button" variant="danger" icon={Calculator} onClick={postAllocation} loading={busy === "post"} disabled={Boolean(preview?.existingRun)}>Post Allocation</AdminButton>
+          <AdminButton type="button" variant="primary" icon={Calculator} onClick={() => setReview(true)} loading={busy === "post"} disabled={!canPost}>Post Allocation</AdminButton>
         </>
       )}
     >
+      {review && preview && <FinancialReview action="Common interest" variant="primary"
+        period={preview.cycle.name + " · Month " + preview.cycleMonth.month_number}
+        subject={method.label + " · " + eligible + " eligible"}
+        amounts={[{label:"Interest pool", value:preview.commonInterestPool},{label:"Allocated", value:summary.charges}]}
+        consequence={warning || "This posts the member assessments to the ledger."}
+        onConfirm={postAllocation} onCancel={() => setReview(false)} />}
       {message ? <Alert tone="success" title="Common-interest action complete">{message}</Alert> : null}
       {error ? <Alert tone="danger" title="Common-interest action failed">{error}</Alert> : null}
       {errors.existingRun ? <Alert tone="warning" title="Already posted">{errors.existingRun}</Alert> : null}
@@ -365,7 +419,7 @@ export function CommonInterestPage({
 
       <div className="admin-mobile-action-row common-interest-mobile-actions-row mobile-only flex gap-2" aria-label="Common interest quick actions">
         <Button type="button" icon={RefreshCw} onClick={() => loadPreview()} loading={loading}>Preview</Button>
-        <AdminButton type="button" variant="danger" icon={Calculator} onClick={postAllocation} loading={busy === "post"} disabled={Boolean(preview?.existingRun)}>Post</AdminButton>
+        <AdminButton type="button" variant="primary" icon={Calculator} onClick={() => setReview(true)} loading={busy === "post"} disabled={!canPost}>Post</AdminButton>
       </div>
 
       <section className="panel common-interest-filters mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
@@ -374,7 +428,7 @@ export function CommonInterestPage({
           <Select
             label="Allocation Method"
             value={allocationMethod}
-            onChange={changeMethod}
+            disabled={Boolean(busy)} onChange={changeMethod}
             error={errors.allocationMethod}
             options={ALLOCATION_METHODS}
           />
@@ -383,7 +437,7 @@ export function CommonInterestPage({
 
       <div className="metrics common-interest-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <Card title="Pool Contributions" value={money(totals.pool)} note="Savings + fees + inflows" icon={Coins} />
-        <Card title="Loans Issued" value={money(totals.loans)} note="Current month payouts" tone="blue" icon={Banknote} />
+        <Card title="Loans Issued" value={money(totals.loans)} note="Through the selected month" tone="blue" icon={Banknote} />
         <Card title="Unborrowed Money" value={money(totals.unborrowed)} note="Contribution less loans" tone="amber" icon={Scale} />
         <Card title="CI Pool" value={money(totals.poolCharge)} note={`${percent(preview?.commonInterestRate)} charge`} tone="teal" icon={BadgeDollarSign} />
       </div>
@@ -398,9 +452,22 @@ export function CommonInterestPage({
         <EmptyState title="No common-interest preview" message="Choose an active cycle month and calculate a preview." />
       ) : (
         <>
+          <section className="panel mb-4 rounded-2xl border border-mist bg-white p-4">
+            <h2 className="text-lg font-bold text-forest">How common interest is shared</h2>
+            <p className="my-2 text-sm">Funds left unborrowed earn no loan interest. The group charges common interest on this balance. {method?.explanation}</p>
+            <p className="break-words font-bold tabular-nums text-emerald">Preview · {money(preview.unborrowedMoney)} × {percent(preview.commonInterestRate)} = {money(preview.commonInterestPool)}</p>
+            <dl className="financial-breakdown">
+              <div><dt>Minimum borrowing</dt><dd>{money(preview.cycle?.minimum_borrowing_amount)}</dd></div>
+              <div><dt>Eligible / excluded</dt><dd>{eligible} / {members.length - eligible}</dd></div>
+              <div><dt>Assigned base</dt><dd>{money(summary.base)}</dd></div>
+              <div><dt>Allocated charges</dt><dd>{money(summary.charges)}</dd></div>
+            </dl>
+            {!eligible && <p>No members qualify under this method.</p>}
+            {warning && <Alert tone="warning" title="Review allocation">{warning}</Alert>}
+          </section>
           <Tabs
             active={activeTab}
-            onChange={setActiveTab}
+            onChange={tab => { changePage(1); setActiveTab(tab); }}
             label="Common-interest tabs"
             tabs={[
               { id: "preview", label: "Allocation Preview" },
@@ -409,6 +476,8 @@ export function CommonInterestPage({
             ]}
           />
 
+          {source.length > 50 && <Pagination page={page} totalPages={Math.ceil(source.length / 50)} onPageChange={changePage} />}
+          {runError && <Alert tone="warning" title="Posted details unavailable">Refresh to check the posted amounts.</Alert>}
           <Modal
             open={Boolean(selectedAllocation)}
             title="Allocation Details"
@@ -417,7 +486,7 @@ export function CommonInterestPage({
           >
             {selectedAllocation ? (
               <div className="common-interest-detail-modal pr-0.5">
-                <AllocationDetail allocation={selectedAllocation} onClose={() => setSelectedAllocation(null)} />
+                <AllocationDetail minimum={preview.cycle.minimum_borrowing_amount} method={allocationMethod} allocation={selectedAllocation} onClose={() => setSelectedAllocation(null)} />
               </div>
             ) : null}
           </Modal>
@@ -428,11 +497,11 @@ export function CommonInterestPage({
                 <h2 className="m-0 text-lg font-extrabold text-charcoal">Allocation Preview</h2>
                 <Badge text={ALLOCATION_METHODS.find((item) => item.value === allocationMethod)?.label} tone="blue" />
               </div>
-              <AllocationCards allocations={preview.allocations || []} selectedAllocation={selectedAllocation} onSelect={setSelectedAllocation} />
+              <AllocationCards allocations={rows} selectedAllocation={selectedAllocation} onSelect={setSelectedAllocation} />
               <div className="common-interest-desktop-table">
                 <DataTable
                   columns={["Member", "Borrowed", "Status", "Shortfall", "Weight", "Assigned Base", "Charge", "Action"]}
-                  rows={(preview.allocations || []).map((allocation) => [
+                  rows={rows.map((allocation) => [
                     memberName(allocation),
                     money(allocation.cumulativeBorrowed),
                     <Badge text={allocation.status} tone={statusTone(allocation.status)} />,
@@ -453,16 +522,17 @@ export function CommonInterestPage({
               <div className="panel-head mb-3 flex items-center justify-between gap-3">
                 <h2 className="m-0 text-lg font-extrabold text-charcoal">Borrowing Compliance</h2>
               </div>
-              <ComplianceCards members={preview.members || []} />
+              <ComplianceCards method={allocationMethod} members={rows} />
               <div className="common-interest-desktop-table">
                 <DataTable
-                  columns={["Member", "Code", "Borrowed", "Status", "Shortfall"]}
-                  rows={(preview.members || []).map((member) => [
+                  columns={["Member", "Code", "Borrowed", "Status", "Shortfall", "Eligibility"]}
+                  rows={rows.map((member) => [
                     memberName(member),
                     member.member_code || "-",
                     money(member.cumulativeBorrowed),
                     <Badge text={member.status} tone={statusTone(member.status)} />,
                     money(member.shortfall),
+                    eligibility(member, allocationMethod),
                   ])}
                   empty="No active members found for this cycle."
                 />
@@ -471,7 +541,7 @@ export function CommonInterestPage({
           ) : null}
 
           {activeTab === "run" ? (
-            run?.data ? <RunDetail run={run} /> : (
+            runError ? null : run?.data ? <RunDetail rows={rows} run={run} /> : (
               <EmptyState title="No posted run" message="Post the reviewed allocation to create common-interest assessment ledger transactions." />
             )
           ) : null}

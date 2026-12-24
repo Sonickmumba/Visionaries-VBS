@@ -14,11 +14,11 @@ import {
   Field,
   Select,
   Skeleton,
-  Tabs,
+  Pagination,
   Textarea,
 } from "../../components/ui/index.jsx";
 import { Page } from "../../layouts/AppLayouts.jsx";
-import { DevEmailLink } from "../auth/DevEmailLink.jsx";
+import { DeliveryPreferences } from "../DeliveryPreferences.jsx";
 import "../../styles/settings.css";
 
 const percentValue = (value) => String(Number(value || 0) * 100);
@@ -246,8 +246,10 @@ function UserCards({ users, busy, onUpdate }) {
               <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Role</span><strong className="break-words text-base font-extrabold text-charcoal">{titleCase(user.role)}</strong></div>
               <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Verified</span><strong className="break-words text-base font-extrabold text-charcoal">{user.email_verified_at ? dateOnly(user.email_verified_at) : "Pending"}</strong></div>
             </div>
+            <Select label="Role" value={user.role} onChange={role => onUpdate(user,{role})}
+              options={["MEMBER","ADMIN","AUDITOR"].map(value => ({value,label:titleCase(value)}))} />
             <Button type="button" size="sm" variant="secondary" loading={busy === user.id} onClick={() => onUpdate(user, { isActive: !user.is_active })}>
-              {user.is_active ? "Disable User" : "Enable User"}
+              {user.is_active ? "Suspend sign-in" : "Enable sign-in"}
             </Button>
           </article>
         );
@@ -275,8 +277,8 @@ function PenaltyTypeCards({ penaltyTypes, busy, onPatch }) {
             <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Convertible</span><strong className="break-words text-base font-extrabold text-charcoal">{penaltyType.is_convertible_to_loan ? "Yes" : "No"}</strong></div>
           </div>
           <div className="settings-card-actions grid grid-cols-2 gap-2">
-            <Button type="button" size="sm" variant="secondary" loading={busy === penaltyType.id} onClick={() => onPatch(penaltyType, { isActive: !penaltyType.is_active })}>{penaltyType.is_active ? "Disable" : "Enable"}</Button>
-            <Button type="button" size="sm" variant="secondary" loading={busy === penaltyType.id} onClick={() => onPatch(penaltyType, { isConvertibleToLoan: !penaltyType.is_convertible_to_loan })}>{penaltyType.is_convertible_to_loan ? "Block Conversion" : "Allow Conversion"}</Button>
+            <Button type="button" size="sm" variant="secondary" loading={busy === penaltyType.id} disabled={Boolean(busy)} onClick={() => onPatch(penaltyType, { isActive: !penaltyType.is_active })}>{penaltyType.is_active ? "Disable" : "Enable"}</Button>
+            <Button type="button" size="sm" variant="secondary" loading={busy === penaltyType.id} disabled={Boolean(busy)} onClick={() => onPatch(penaltyType, { isConvertibleToLoan: !penaltyType.is_convertible_to_loan })}>{penaltyType.is_convertible_to_loan ? "Block Conversion" : "Allow Conversion"}</Button>
           </div>
         </article>
       ))}
@@ -284,7 +286,16 @@ function PenaltyTypeCards({ penaltyTypes, busy, onPatch }) {
   );
 }
 
+const sections = {
+  General: {app:"App Settings"},
+  "Access management": {users:"Users and invitations"},
+  "Financial configuration": {cycle:"Cycle Rules",penalties:"Penalty Types",reviews:"Approvals"},
+  Communications: {communications:"Notifications"},
+  Security: {security:"Account access"},
+};
+
 export function SettingsPage({
+  leaveGuard,
   setPage,
   settingsApi = api,
   initialContext = null,
@@ -299,7 +310,7 @@ export function SettingsPage({
   const [cycleForm, setCycleForm] = useState(cycleToDefaultsForm(null));
   const [roundingForm, setRoundingForm] = useState(cycleToRoundingForm(null));
   const [notificationForm, setNotificationForm] = useState({
-    emailEnabled: true,
+    emailEnabled: false,
     smsEnabled: false,
     declarationReminderDays: "28,1,3",
     payoutReminderDays: "4,5",
@@ -308,10 +319,71 @@ export function SettingsPage({
   const [activeDefaultsForm, setActiveDefaultsForm] = useState({ autoSelectLatestActive: true, defaultCycleId: "", reason: "" });
   const [errors, setErrors] = useState({});
   const [message, setMessage] = useState("");
-  const [devDelivery, setDevDelivery] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(initialContext === null);
   const [busy, setBusy] = useState("");
+
+  const [dirty,setDirty] = useState("");
+  const [userPage,setUserPage] = useState(1);
+  const [search,setSearch] = useState("");
+  const [appliedSearch,setAppliedSearch] = useState("");
+  const counts = context?.accountCounts;
+  const activeUsers = counts?.active ?? (context?.users || []).filter(user => user.is_active).length;
+  const matches = counts?.matches ?? context?.users?.length ?? 0;
+  const pages = Math.max(1,Math.ceil(matches / 50));
+  const visible = context?.users || [];
+  async function findAccounts(page, term = appliedSearch) {
+    if (busy) return;
+    setBusy("search");
+    setError("");
+    try {
+      const result = await settingsApi("/settings/users?" + new URLSearchParams({page,search:term}));
+      setContext(current => ({...current,users:result.data,accountCounts:result.counts}));
+      setAppliedSearch(term);
+      setUserPage(page);
+    } catch {
+      setError("Unable to load accounts. Previous search results are still shown.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const locked = key => Boolean(busy || (dirty && dirty !== key));
+  function mayLeave() {
+    return !busy && (!dirty || window.confirm("Discard unsaved settings?"));
+  }
+  useEffect(() => {
+    if (leaveGuard) leaveGuard.current = mayLeave;
+    function warn(event) { event.preventDefault(); event.returnValue = ""; }
+    if (dirty || busy) window.addEventListener("beforeunload",warn);
+    return () => {
+      if (leaveGuard) leaveGuard.current = null;
+      window.removeEventListener("beforeunload",warn);
+    };
+  },[dirty,busy,leaveGuard]);
+
+  function discard() {
+    setDirty("");
+    setMessage("");
+    setError("");
+    setErrors({});
+    setUserForm({email:"",role:"MEMBER"});
+    setUserReason("Administrative user setting update");
+    setPenaltyForm({code:"",name:"",description:"",amount:"",isConvertibleToLoan:true,isActive:true});
+    if (context) hydrateForms(context,selectedCycleId);
+  }
+
+  function switchTab(id) {
+    if (activeTab === id || !mayLeave()) return;
+    discard();
+    setActiveTab(id);
+  }
+
+  function refresh() {
+    if (!mayLeave()) return;
+    discard();
+    loadSettings();
+  }
 
   const selectedCycle = useMemo(() => (context?.cycles || []).find((cycle) => cycle.id === selectedCycleId), [context, selectedCycleId]);
 
@@ -321,7 +393,7 @@ export function SettingsPage({
     setRoundingForm(cycleToRoundingForm(cycle));
     const notifications = settingObject(nextContext?.appSettings?.notification_preferences, {});
     setNotificationForm({
-      emailEnabled: notifications.emailEnabled ?? true,
+      emailEnabled: notifications.emailEnabled ?? false,
       smsEnabled: notifications.smsEnabled ?? false,
       pushEnabled: notifications.pushEnabled ?? false,
       declarationReminderDays: (notifications.declarationReminderDays || [28, 1, 3]).join(","),
@@ -337,16 +409,21 @@ export function SettingsPage({
   }
 
   async function loadSettings(cycleId = selectedCycleId) {
+    setDirty("");
     setLoading(true);
     setError("");
     try {
-      const response = await settingsApi(`/settings/context${cycleId ? `?cycleId=${cycleId}` : ""}`);
+      const response = await settingsApi("/settings/context?page=1" + (cycleId ? "&cycleId=" + encodeURIComponent(cycleId) : ""));
+      setSearch("");
+      setAppliedSearch("");
+      setUserPage(1);
       const nextContext = response.data;
       setContext(nextContext);
       setSelectedCycleId(nextContext.selectedCycleId || "");
       hydrateForms(nextContext, nextContext.selectedCycleId || cycleId);
     } catch (err) {
-      setError(err.message || "Settings could not load.");
+      setContext(null);
+      setError("Settings could not load. Refresh to retry.");
     } finally {
       setLoading(false);
     }
@@ -359,36 +436,37 @@ export function SettingsPage({
 
   async function inviteUser(event) {
     event.preventDefault();
+    if (locked("invite") || !window.confirm(`Invite ${userForm.email} as ${userForm.role}?`)) return;
     setBusy("invite");
     setErrors({});
     setMessage("");
-    setDevDelivery(null);
     setError("");
     try {
-      const response = await inviteSettingsUser({ form: userForm, settingsApi });
+      await inviteSettingsUser({ form: userForm, settingsApi });
       setMessage("Invitation queued for delivery.");
-      setDevDelivery(response?.data?.invitationDelivery || null);
       setUserForm({ email: "", role: "MEMBER" });
       await loadSettings();
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
-      else setError(err.message || "User could not be invited.");
+      else setError("User could not be invited.");
     } finally {
       setBusy("");
     }
   }
 
   async function updateUser(user, changes) {
+    const action = changes.role ? "Change role to " + changes.role : changes.isActive ? "Enable sign-in" : "Suspend sign-in";
+    if (locked("account") || !window.confirm(`${action} for ${user.email}? Cycle membership is unchanged.`)) return;
     setBusy(user.id);
     setMessage("");
-    setDevDelivery(null);
     setError("");
     try {
       await settingsApi(`/settings/users/${user.id}`, { method: "PATCH", body: userUpdatePayload(changes, userReason) });
+      setUserReason("Administrative user setting update");
       setMessage("User settings updated.");
       await loadSettings();
     } catch (err) {
-      setError(err.message || "User settings could not be updated.");
+      setError("User settings could not be updated.");
     } finally {
       setBusy("");
     }
@@ -396,10 +474,10 @@ export function SettingsPage({
 
   async function submitPenaltyType(event) {
     event.preventDefault();
+    if (locked("penalty") || !window.confirm(`Add ${penaltyForm.name} to ${selectedCycle?.name}?`)) return;
     setBusy("penalty");
     setErrors({});
     setMessage("");
-    setDevDelivery(null);
     setError("");
     try {
       await savePenaltyType({ form: penaltyForm, selectedCycleId, settingsApi });
@@ -408,23 +486,25 @@ export function SettingsPage({
       await loadSettings(selectedCycleId);
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
-      else setError(err.message || "Penalty type could not be saved.");
+      else setError("Penalty type could not be saved.");
     } finally {
       setBusy("");
     }
   }
 
   async function patchPenaltyType(penaltyType, changes) {
+    const action = "isActive" in changes ? (changes.isActive ? "Enable" : "Disable") :
+      (changes.isConvertibleToLoan ? "Allow conversion for" : "Block conversion for");
+    if (dirty || busy || !window.confirm(`${action} ${penaltyType.name} in ${selectedCycle?.name}?`)) return;
     setBusy(penaltyType.id);
     setMessage("");
-    setDevDelivery(null);
     setError("");
     try {
       await settingsApi(`/settings/penalty-types/${penaltyType.id}`, { method: "PATCH", body: { ...changes, reason: "Administrative penalty configuration update" } });
       setMessage("Penalty type updated.");
       await loadSettings(selectedCycleId);
     } catch (err) {
-      setError(err.message || "Penalty type could not be updated.");
+      setError("Penalty type could not be updated.");
     } finally {
       setBusy("");
     }
@@ -432,16 +512,16 @@ export function SettingsPage({
 
   async function saveCycleDefaults(event) {
     event.preventDefault();
+    if (locked("cycle") || !window.confirm(`Update contribution limits, rates and dates for draft cycle ${selectedCycle?.name}?`)) return;
     setBusy("cycle");
     setMessage("");
-    setDevDelivery(null);
     setError("");
     try {
       await settingsApi(`/settings/cycles/${selectedCycleId}/defaults`, { method: "PATCH", body: cycleDefaultsPayload(cycleForm) });
       setMessage("Cycle defaults updated.");
       await loadSettings(selectedCycleId);
     } catch (err) {
-      setError(err.message || "Cycle defaults could not be updated.");
+      setError("Cycle defaults could not be updated.");
     } finally {
       setBusy("");
     }
@@ -449,16 +529,16 @@ export function SettingsPage({
 
   async function saveRoundingPolicy(event) {
     event.preventDefault();
+    if (locked("rounding") || !window.confirm(`Change how amounts are rounded for draft cycle ${selectedCycle?.name}?`)) return;
     setBusy("rounding");
     setMessage("");
-    setDevDelivery(null);
     setError("");
     try {
       await settingsApi(`/settings/cycles/${selectedCycleId}/rounding-policy`, { method: "PATCH", body: roundingPayload(roundingForm) });
       setMessage("Rounding policy updated.");
       await loadSettings(selectedCycleId);
     } catch (err) {
-      setError(err.message || "Rounding policy could not be updated.");
+      setError("Rounding policy could not be updated.");
     } finally {
       setBusy("");
     }
@@ -466,16 +546,16 @@ export function SettingsPage({
 
   async function saveNotifications(event) {
     event.preventDefault();
+    if (locked("notifications") || !window.confirm(`Change organisation delivery channels and reminder days for all members?`)) return;
     setBusy("notifications");
     setMessage("");
-    setDevDelivery(null);
     setError("");
     try {
       await settingsApi("/settings/notification-preferences", { method: "PATCH", body: notificationPayload(notificationForm) });
       setMessage("Notification preferences updated.");
       await loadSettings(selectedCycleId);
     } catch (err) {
-      setError(err.message || "Notification preferences could not be updated.");
+      setError(err.message === "Enter comma-separated calendar days from 1 to 31." ? err.message : "Notification preferences could not be updated.");
     } finally {
       setBusy("");
     }
@@ -483,9 +563,9 @@ export function SettingsPage({
 
   async function saveActiveDefaults(event) {
     event.preventDefault();
+    if (locked("active-defaults") || !window.confirm(`Update the organisation’s default cycle selection?`)) return;
     setBusy("active-defaults");
     setMessage("");
-    setDevDelivery(null);
     setError("");
     try {
       await settingsApi("/settings/active-cycle-defaults", {
@@ -499,20 +579,22 @@ export function SettingsPage({
       setMessage("Active cycle defaults updated.");
       await loadSettings(selectedCycleId);
     } catch (err) {
-      setError(err.message || "Active cycle defaults could not be updated.");
+      setError("Active cycle defaults could not be updated.");
     } finally {
       setBusy("");
     }
   }
 
   function changeCycle(value) {
+    if (!mayLeave()) return;
+    discard();
     setSelectedCycleId(value);
     loadSettings(value).catch(() => {});
   }
 
   const metrics = {
-    users: context?.users?.length || 0,
-    activeUsers: (context?.users || []).filter((user) => user.is_active).length,
+    users: counts?.total ?? context?.users?.length ?? 0,
+    activeUsers,
     cycles: context?.cycles?.length || 0,
     penalties: context?.penaltyTypes?.length || 0,
   };
@@ -523,36 +605,31 @@ export function SettingsPage({
       className="settings-page grid gap-0"
       actions={(
         <>
-          <Button type="button" icon={RefreshCw} onClick={() => loadSettings()} loading={loading}>Refresh</Button>
-          <Button type="submit" form="invite-user-form" icon={UserPlus} loading={busy === "invite"}>Invite User</Button>
-          <Button type="submit" form="penalty-type-form" variant="secondary" icon={Save} loading={busy === "penalty"}>Add Penalty Type</Button>
+          <Button type="button" icon={RefreshCw} onClick={refresh} disabled={Boolean(busy)} loading={loading}>Refresh</Button>
         </>
       )}
     >
       {message ? <Alert tone="success" title="Settings updated">{message}</Alert> : null}
-      <DevEmailLink delivery={devDelivery} title="Development invitation link" />
       {error ? <Alert tone="danger" title="Settings action failed">{error}</Alert> : null}
 
-      <SettingsHero selectedCycle={selectedCycle} metrics={metrics} />
+      <SettingsHero selectedCycle={["cycle","penalties"].includes(activeTab) ? selectedCycle : null} metrics={metrics} />
 
-      <section className="settings-account-panel mb-4 grid items-center gap-3.5 rounded-mobile border border-cream bg-cream p-3.5 md:grid-cols-[minmax(0,1fr)_auto]" aria-label="Account session">
+      {activeTab === "security" && <section className="settings-account-panel mb-4 grid items-center gap-3.5 rounded-mobile border border-cream bg-cream p-3.5 md:grid-cols-[minmax(0,1fr)_auto]" aria-label="Account session">
         <div>
           <span className="text-[11px] font-black uppercase text-alert">Current Session</span>
           <strong className="mt-1 block text-[17px] font-black text-charcoal">Account access</strong>
-          <p className="m-0 mt-1 text-[13px] font-bold text-charcoal/80">Sign out from this device when you finish managing the group workspace.</p>
+          <p className="m-0 mt-1 text-[13px] font-bold text-charcoal/80">Use Forgot password at sign-in to reset a password. Administrator MFA · {context?.adminMfaRequired == null ? "Policy unavailable" : context.adminMfaRequired ? "Required at sign-in" : "Not required by current policy"}. Log out to end this device’s session.</p>
         </div>
         <Button type="button" variant="danger" icon={LogOut} onClick={onLogout} disabled={!onLogout}>Log Out</Button>
-      </section>
+      </section>}
 
       <div className="admin-mobile-action-row settings-mobile-actions-row mobile-only flex gap-2" aria-label="Settings quick actions">
-        <Button type="button" icon={RefreshCw} onClick={() => loadSettings()} loading={loading}>Refresh</Button>
-        <Button type="submit" form="invite-user-form" icon={UserPlus} loading={busy === "invite"} disabled={activeTab !== "users"}>Invite</Button>
-        <Button type="submit" form="penalty-type-form" variant="secondary" icon={Save} loading={busy === "penalty"} disabled={activeTab !== "penalties"}>Penalty</Button>
+        <Button type="button" icon={RefreshCw} onClick={refresh} disabled={Boolean(busy)} loading={loading}>Refresh</Button>
       </div>
 
       <div className="metrics settings-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <Card title="Users" value={metrics.users} note="System accounts" icon={Users} />
-        <Card title="Active Users" value={metrics.activeUsers} note="Can sign in" tone="blue" icon={Lock} />
+        <Card title="Active Users" value={metrics.activeUsers} note="Enabled accounts" tone="blue" icon={Lock} />
         <Card title="Cycles" value={metrics.cycles} note="Configured cycles" tone="teal" icon={CalendarDays} />
         <Card title="Penalty Types" value={metrics.penalties} note="Selected cycle" tone="amber" icon={AlertTriangle} />
       </div>
@@ -560,20 +637,37 @@ export function SettingsPage({
       <div className="settings-workspace">
         <aside className="settings-workspace-nav" aria-label="Settings navigation">
           <span className="workspace-nav-label">Configuration</span>
-          <Tabs
-            active={activeTab}
-            onChange={setActiveTab}
-            label="Settings tabs"
-            tabs={[
-              { id: "users", label: "Users" },
-              { id: "reviews", label: "Approvals" },
-              { id: "cycle", label: "Cycle Rules" },
-              { id: "penalties", label: "Penalty Types" },
-              { id: "app", label: "App Settings" },
-            ]}
-          />
+          {Object.entries(sections).map(([heading,items]) => <section key={heading}>
+            <h2 className="my-2 text-sm font-bold text-forest">{heading}</h2>
+            <div className="flex flex-wrap gap-2 lg:flex-col">{Object.entries(items).map(([id,label]) =>
+              <Button key={id} variant={id === activeTab ? "primary" : "secondary"} aria-pressed={id === activeTab}
+                disabled={Boolean(busy) || loading} onClick={() => switchTab(id)}>{label}</Button>)}</div>
+          </section>)}
         </aside>
         <div className="settings-workspace-main">
+          {dirty && <div className="panel flex flex-wrap items-center justify-between gap-2">
+            <strong role="status">Unsaved changes · Save or discard before editing another section.</strong>
+            <Button variant="secondary" disabled={Boolean(busy)} onClick={() => { if (mayLeave()) discard(); }}>Discard changes</Button>
+          </div>}
+          {activeTab === "users" && <p>Organisation accounts · Suspending sign-in leaves cycle membership unchanged. Change membership under Members. Administrators manage access, auditors review records and members can view shared financial activity.</p>}
+          {activeTab === "reviews" && <p>Approval requirements follow the deployment policy. Review pending requests here.</p>}
+          {activeTab === "app" && <section className="panel">
+            <h2>Organisation information</h2><p>Visionaries Village Banking · Zambian kwacha (K) · Lusaka reminder time.</p>
+            <p>Branding and currency are configured in the application. These defaults concern cycle selection across the organisation.</p>
+          </section>}
+          {activeTab === "communications" && <section className="panel">
+            <h2>Communications</h2><p>Organisation channels apply to all members. Manage your own subscriptions separately.</p>
+            <div className="flex flex-wrap gap-2">
+              <DeliveryPreferences api={settingsApi} />
+              {setPage && <Button variant="secondary" onClick={() => setPage("notifications")}>Open inbox</Button>}
+            </div>
+          </section>}
+          {activeTab === "penalties" && <section className="panel">
+            <Select label="Cycle for penalty types" value={selectedCycleId} onChange={changeCycle} disabled={Boolean(busy) || loading}
+              options={(context?.cycles || []).map(c => ({value:c.id,label:c.name}))} />
+            <p>Changes apply to penalty types for the selected cycle.</p>
+          </section>}
+          {activeTab === "cycle" && <p>Rates, dates and rounding apply only to this cycle. Only draft cycles can be edited.</p>}
       {loading ? <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft"><Skeleton lines={8} /></section> : !context ? (
         <EmptyState title="No settings context" message="Refresh settings after the backend is available." />
       ) : (
@@ -583,23 +677,33 @@ export function SettingsPage({
             <>
               <section className="panel settings-form-panel mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
                 <div className="panel-head mb-3 flex items-center justify-between gap-3"><h2 className="m-0 text-lg font-extrabold text-charcoal">Invite User</h2></div>
-                <form id="invite-user-form" onSubmit={inviteUser} className="settings-form mb-5 grid gap-3.5">
+                <fieldset className="min-w-0" disabled={locked("invite")}>
+                <form id="invite-user-form" onChangeCapture={() => {setDirty("invite"); setMessage("");}} onSubmit={inviteUser} className="settings-form mb-5 grid gap-3.5">
                   <div className="form-grid two grid gap-3 md:grid-cols-2">
                     <Field label="Email" type="email" value={userForm.email} onChange={(value) => setUserForm((current) => ({ ...current, email: value }))} error={errors.email} />
                     <Select label="Role" value={userForm.role} onChange={(value) => setUserForm((current) => ({ ...current, role: value }))} error={errors.role} options={["MEMBER", "ADMIN", "AUDITOR"].map((role) => ({ value: role, label: titleCase(role) }))} />
                   </div>
                   <p className="muted">The invitee will verify their email and set their own password from the invitation link.</p>
+                  <Button type="submit" icon={UserPlus} loading={busy === "invite"}>Invite User</Button>
                 </form>
+              </fieldset>
               </section>
 
               <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
                 <div className="panel-head mb-3 flex items-center justify-between gap-3"><h2 className="m-0 text-lg font-extrabold text-charcoal">Users</h2></div>
-                <Textarea label="User change reason" value={userReason} onChange={setUserReason} rows={2} />
-                <UserCards users={context.users || []} busy={busy} onUpdate={updateUser} />
+                <form className="flex flex-wrap items-end gap-2" onSubmit={event => {event.preventDefault(); findAccounts(1,search.trim());}}>
+                  <Field label="Find account by email" type="search" maxLength={254} value={search} onChange={setSearch} />
+                  <Button type="submit" disabled={Boolean(busy)} loading={busy === "search"}>Find accounts</Button>
+                </form>
+                <p role="status">{matches} accounts {appliedSearch && "matching " + appliedSearch}</p>
+                {pages > 1 && <Pagination page={userPage} totalPages={pages} disabled={Boolean(busy)} onPageChange={page => findAccounts(page)} />}
+                <fieldset disabled={locked("account")} className="min-w-0">
+                <Textarea label="User change reason" value={userReason} onChange={value => {setUserReason(value); setDirty("account"); setMessage("");}} rows={2} />
+                <UserCards users={visible} busy={busy} onUpdate={updateUser} />
                 <div className="settings-desktop-table">
                   <DataTable
                     columns={["Email", "Role", "Status", "Verified", "Created", "Actions"]}
-                    rows={(context.users || []).map((user) => {
+                    rows={visible.map((user) => {
                       const status = userStatus(user);
                       return [
                         user.email,
@@ -613,12 +717,13 @@ export function SettingsPage({
                         <Badge text={status.text} tone={status.tone} />,
                         user.email_verified_at ? dateOnly(user.email_verified_at) : "Pending",
                         dateOnly(user.created_at),
-                        <Button type="button" size="sm" variant="secondary" loading={busy === user.id} onClick={() => updateUser(user, { isActive: !user.is_active })}>{user.is_active ? "Disable User" : "Enable User"}</Button>,
+                        <Button type="button" size="sm" variant="secondary" loading={busy === user.id} onClick={() => updateUser(user, { isActive: !user.is_active })}>{user.is_active ? "Suspend sign-in" : "Enable sign-in"}</Button>,
                       ];
                     })}
                     empty="No users found."
                   />
                 </div>
+                </fieldset>
               </section>
             </>
           ) : null}
@@ -644,7 +749,8 @@ export function SettingsPage({
                 </div>
               </section>
 
-              <form className="panel settings-form mb-5 grid gap-3.5 rounded-app border border-mist bg-cream p-4 shadow-soft" onSubmit={saveCycleDefaults}>
+              <fieldset className="min-w-0" disabled={locked("cycle") || selectedCycle?.status !== "DRAFT"}>
+                <form className="panel settings-form mb-5 grid gap-3.5 rounded-app border border-mist bg-cream p-4 shadow-soft" onChangeCapture={() => {setDirty("cycle"); setMessage("");}} onSubmit={saveCycleDefaults}>
                 <div className="panel-head mb-3 flex flex-wrap items-center justify-between gap-3"><h2 className="m-0 text-lg font-extrabold text-charcoal">Draft Cycle Defaults</h2><Button type="submit" icon={Save} loading={busy === "cycle"}>Save Defaults</Button></div>
                 <div className="form-grid four grid gap-3 md:grid-cols-2 xl:grid-cols-4">
                   <CurrencyInput label="Savings cap" value={cycleForm.savingsCap} onChange={(value) => setCycleForm((current) => ({ ...current, savingsCap: value }))} />
@@ -661,8 +767,10 @@ export function SettingsPage({
                 </div>
                 <Textarea label="Reason" value={cycleForm.reason} onChange={(value) => setCycleForm((current) => ({ ...current, reason: value }))} rows={2} required />
               </form>
+              </fieldset>
 
-              <form className="panel settings-form mb-5 grid gap-3.5 rounded-app border border-mist bg-cream p-4 shadow-soft" onSubmit={saveRoundingPolicy}>
+              <fieldset className="min-w-0" disabled={locked("rounding") || selectedCycle?.status !== "DRAFT"}>
+                <form className="panel settings-form mb-5 grid gap-3.5 rounded-app border border-mist bg-cream p-4 shadow-soft" onChangeCapture={() => {setDirty("rounding"); setMessage("");}} onSubmit={saveRoundingPolicy}>
                 <div className="panel-head mb-3 flex flex-wrap items-center justify-between gap-3"><h2 className="m-0 text-lg font-extrabold text-charcoal">Rounding Policy</h2><Button type="submit" variant="secondary" icon={Save} loading={busy === "rounding"}>Save Rounding</Button></div>
                 <div className="form-grid three grid gap-3 md:grid-cols-3">
                   <Field label="Rounding scale" type="number" value={roundingForm.roundingScale} onChange={(value) => setRoundingForm((current) => ({ ...current, roundingScale: value }))} />
@@ -670,6 +778,7 @@ export function SettingsPage({
                   <Textarea label="Reason" value={roundingForm.reason} onChange={(value) => setRoundingForm((current) => ({ ...current, reason: value }))} rows={2} required />
                 </div>
               </form>
+              </fieldset>
             </>
           ) : null}
 
@@ -677,7 +786,8 @@ export function SettingsPage({
             <>
               <section className="panel settings-form-panel mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
                 <div className="panel-head mb-3 flex items-center justify-between gap-3"><h2 className="m-0 text-lg font-extrabold text-charcoal">Add Penalty Type</h2></div>
-                <form id="penalty-type-form" onSubmit={submitPenaltyType} className="settings-form mb-5 grid gap-3.5">
+                <fieldset className="min-w-0" disabled={locked("penalty")}>
+                <form id="penalty-type-form" onChangeCapture={() => {setDirty("penalty"); setMessage("");}} onSubmit={submitPenaltyType} className="settings-form mb-5 grid gap-3.5">
                   <div className="form-grid three grid gap-3 md:grid-cols-3">
                     <Field label="Code" value={penaltyForm.code} onChange={(value) => setPenaltyForm((current) => ({ ...current, code: value }))} error={errors.code} placeholder="LATE_PAYMENT" />
                     <Field label="Name" value={penaltyForm.name} onChange={(value) => setPenaltyForm((current) => ({ ...current, name: value }))} error={errors.name} placeholder="Late payment" />
@@ -686,12 +796,14 @@ export function SettingsPage({
                     <label className="settings-check"><input type="checkbox" checked={penaltyForm.isConvertibleToLoan} onChange={(event) => setPenaltyForm((current) => ({ ...current, isConvertibleToLoan: event.target.checked }))} /> Convertible to loan</label>
                     <label className="settings-check"><input type="checkbox" checked={penaltyForm.isActive} onChange={(event) => setPenaltyForm((current) => ({ ...current, isActive: event.target.checked }))} /> Active</label>
                   </div>
+                  <Button type="submit" icon={Save} loading={busy === "penalty"} disabled={!selectedCycleId}>Add Penalty Type</Button>
                 </form>
+              </fieldset>
               </section>
 
               <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
                 <div className="panel-head mb-3 flex items-center justify-between gap-3"><h2 className="m-0 text-lg font-extrabold text-charcoal">Penalty Types</h2><Badge text={selectedCycle?.name || "Selected cycle"} tone="blue" /></div>
-                <PenaltyTypeCards penaltyTypes={context.penaltyTypes || []} busy={busy} onPatch={patchPenaltyType} />
+                <PenaltyTypeCards penaltyTypes={context.penaltyTypes || []} busy={busy || dirty} onPatch={patchPenaltyType} />
                 <div className="settings-desktop-table">
                   <DataTable
                     columns={["Code", "Name", "Amount", "Convertible", "Status", "Actions"]}
@@ -702,8 +814,8 @@ export function SettingsPage({
                       penaltyType.is_convertible_to_loan ? "Yes" : "No",
                       <Badge text={penaltyType.is_active ? "Active" : "Disabled"} tone={penaltyType.is_active ? "green" : "red"} />,
                       <div className="button-row compact flex flex-wrap items-center gap-2">
-                        <Button type="button" size="sm" variant="secondary" loading={busy === penaltyType.id} onClick={() => patchPenaltyType(penaltyType, { isActive: !penaltyType.is_active })}>{penaltyType.is_active ? "Disable" : "Enable"}</Button>
-                        <Button type="button" size="sm" variant="secondary" loading={busy === penaltyType.id} onClick={() => patchPenaltyType(penaltyType, { isConvertibleToLoan: !penaltyType.is_convertible_to_loan })}>{penaltyType.is_convertible_to_loan ? "Block Conversion" : "Allow Conversion"}</Button>
+                        <Button type="button" size="sm" variant="secondary" loading={busy === penaltyType.id} disabled={Boolean(dirty || busy)} onClick={() => patchPenaltyType(penaltyType, { isActive: !penaltyType.is_active })}>{penaltyType.is_active ? "Disable" : "Enable"}</Button>
+                        <Button type="button" size="sm" variant="secondary" loading={busy === penaltyType.id} disabled={Boolean(dirty || busy)} onClick={() => patchPenaltyType(penaltyType, { isConvertibleToLoan: !penaltyType.is_convertible_to_loan })}>{penaltyType.is_convertible_to_loan ? "Block Conversion" : "Allow Conversion"}</Button>
                       </div>,
                     ])}
                     empty="No penalty types configured for this cycle."
@@ -713,9 +825,10 @@ export function SettingsPage({
             </>
           ) : null}
 
-          {activeTab === "app" ? (
-            <div className="settings-app-grid grid gap-5 lg:grid-cols-2">
-              <form className="panel settings-form mb-5 grid gap-3.5 rounded-app border border-mist bg-cream p-4 shadow-soft" onSubmit={saveNotifications}>
+          {["app","communications"].includes(activeTab) ? (
+            <div className="settings-app-grid grid gap-5">
+              {activeTab === "communications" && <fieldset className="min-w-0" disabled={locked("notifications")}>
+                <form className="panel settings-form mb-5 grid gap-3.5 rounded-app border border-mist bg-cream p-4 shadow-soft" onChangeCapture={() => {setDirty("notifications"); setMessage("");}} onSubmit={saveNotifications}>
                 <div className="panel-head mb-3 flex flex-wrap items-center justify-between gap-3"><h2 className="m-0 text-lg font-extrabold text-charcoal">Notification Preferences</h2><Button type="submit" icon={Save} loading={busy === "notifications"}>Save</Button></div>
                 <label className="settings-check"><input type="checkbox" checked={notificationForm.emailEnabled} onChange={(event) => setNotificationForm((current) => ({ ...current, emailEnabled: event.target.checked }))} /> Email enabled</label>
                 <label className="settings-check"><input type="checkbox" checked={notificationForm.smsEnabled} onChange={(event) => setNotificationForm((current) => ({ ...current, smsEnabled: event.target.checked }))} /> SMS enabled</label>
@@ -728,13 +841,16 @@ export function SettingsPage({
                 <ReminderWindow cycle={selectedCycle} kind="payout" days={notificationForm.payoutReminderDays} />
                 <Textarea label="Reason" value={notificationForm.reason} onChange={(value) => setNotificationForm((current) => ({ ...current, reason: value }))} rows={2} required />
               </form>
+              </fieldset>}
 
-              <form className="panel settings-form mb-5 grid gap-3.5 rounded-app border border-mist bg-cream p-4 shadow-soft" onSubmit={saveActiveDefaults}>
+              {activeTab === "app" && <fieldset className="min-w-0" disabled={locked("active-defaults")}>
+                <form className="panel settings-form mb-5 grid gap-3.5 rounded-app border border-mist bg-cream p-4 shadow-soft" onChangeCapture={() => {setDirty("active-defaults"); setMessage("");}} onSubmit={saveActiveDefaults}>
                 <div className="panel-head mb-3 flex flex-wrap items-center justify-between gap-3"><h2 className="m-0 text-lg font-extrabold text-charcoal">Active Cycle Defaults</h2><Button type="submit" variant="secondary" icon={Save} loading={busy === "active-defaults"}>Save</Button></div>
                 <label className="settings-check"><input type="checkbox" checked={activeDefaultsForm.autoSelectLatestActive} onChange={(event) => setActiveDefaultsForm((current) => ({ ...current, autoSelectLatestActive: event.target.checked }))} /> Auto-select latest active cycle</label>
                 <Select label="Default cycle" value={activeDefaultsForm.defaultCycleId} onChange={(value) => setActiveDefaultsForm((current) => ({ ...current, defaultCycleId: value }))} placeholder="No fixed default" options={(context.cycles || []).map((cycle) => ({ value: cycle.id, label: `${cycle.name} - ${cycle.status}` }))} />
                 <Textarea label="Reason" value={activeDefaultsForm.reason} onChange={(value) => setActiveDefaultsForm((current) => ({ ...current, reason: value }))} rows={2} required />
               </form>
+              </fieldset>}
             </div>
           ) : null}
         </>

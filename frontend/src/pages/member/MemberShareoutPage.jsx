@@ -101,9 +101,9 @@ export function PersonalShareout({ apiClient }) {
   </>;
 }
 
-export function MemberShareoutPage({ apiClient = api }) {
+export function MemberShareoutPage({ initialPeriod, apiClient = api }) {
   return <Page title="My Shareout" className="my-shareout grid gap-4">
     <p className="muted">My End-of-Cycle Shareout · Status and payment details</p>
-    <PeriodWorkspace page="shareout"><PersonalShareout apiClient={apiClient} /></PeriodWorkspace>
+    <PeriodWorkspace initialPeriod={initialPeriod} page="shareout"><PersonalShareout apiClient={apiClient} /></PeriodWorkspace>
   </Page>;
 }

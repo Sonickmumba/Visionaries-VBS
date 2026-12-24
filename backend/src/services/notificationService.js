@@ -457,6 +457,12 @@ const unreadIds = `SELECT n.id FROM notifications n WHERE ${visible}
   EXCEPT SELECT notification_id FROM notification_read_receipts WHERE user_id=$1`;
 const filters = {
   all: "TRUE",
+  // A member's broadcast also remains visible in the shared group history.
+  mine: `(n.recipient_mode='USERS' OR n.cycle_member_id IN (
+    SELECT cm.id FROM members m JOIN cycle_members cm ON cm.member_id=m.id WHERE m.user_id=$1
+  ))`,
+  group: "n.recipient_mode='AUDIENCE' AND n.audience='ALL' AND n.type <> 'GROUP_ANNOUNCEMENT'",
+  announcements: "n.type='GROUP_ANNOUNCEMENT'",
   unread: "r.read_at IS NULL",
   declarations: "n.type LIKE 'DECLARATION%'",
   loans: "n.type LIKE 'LOAN%'",

@@ -3,6 +3,14 @@ import { Alert, Button, Field, Modal } from "../components/ui/index.jsx";
 
 const base = "/notifications/channels";
 
+const deliveryLabels = {
+  pending:"Queued or waiting to retry.",
+  failed:"The last alert failed. Check your contact details or permission.",
+  uncertain:"Delivery could not be confirmed.",
+  skipped:"The last alert was skipped.",
+  accepted:"The service accepted the last alert. Receipt is unconfirmed.",
+};
+
 async function subscribe(publicKey) {
   if (await Notification.requestPermission() !== "granted") throw new Error("Allow notifications in browser settings to enable push.");
   await navigator.serviceWorker.register("/notification-worker.js");
@@ -25,12 +33,19 @@ export function DeliveryPreferences({ api }) {
   const supportsPush = typeof window !== "undefined" && window.isSecureContext &&
     "Notification" in window && "PushManager" in window && "serviceWorker" in navigator;
 
+  const permission = supportsPush ? window.Notification.permission : "unsupported";
+  function refresh() {
+    return run(async () => setSettings(await api(base)));
+  }
+
   async function run(action) {
     if (busy) return;
     setError("");
     setBusy(true);
     try { await action(); }
-    catch (err) { setError(err.message || "Unable to update alerts."); }
+    catch {
+      setError("Could not confirm delivery preferences. Check your connection, permissions or verification code and retry.");
+    }
     finally { setBusy(false); }
   }
 
@@ -51,6 +66,7 @@ export function DeliveryPreferences({ api }) {
     }
     setCode("");
     setSent(false);
+    setSettings(null);
     setSettings(await api(base));
   }
 
@@ -58,23 +74,40 @@ export function DeliveryPreferences({ api }) {
     <Button type="button" variant="secondary" onClick={() => {
       setOpen(true);
       setSettings(null);
-      run(async () => setSettings(await api(base)));
+      setCode("");
+      setSent(false);
+      refresh();
     }}>Delivery preferences</Button>
     <Modal open={open} title="Delivery preferences" onClose={() => !busy && setOpen(false)}>
-      <p>Your in-app feed stays on. Each enabled channel sends a short alert for activity grouped in five-minute intervals. Open the app to see financial details.</p>
+      <strong>In-app · Enabled</strong>
+      <p>Personal activity includes your transactions and direct reminders. Group activity includes shared financial records. Announcements come from administrators.</p>
+      <p>Optional channels can send grouped alerts every five minutes. Open the app for details. Sign-in and security messages are handled separately.</p>
+      {error && <Button disabled={busy} onClick={refresh}>Retry status check</Button>}
       {error && <Alert tone="danger" title="Delivery preferences">{error}</Alert>}
       {!settings && busy && <p>Loading preferences…</p>}
       {settings && Object.entries({ email:"Email", sms:"SMS", push:"Browser push" }).map(([channel,label]) => {
         const on = settings.subscriptions.includes(channel);
-        const available = settings.available[channel] && (channel !== "push" || supportsPush);
+        const available = settings.available[channel] && (channel !== "push" || (supportsPush && permission !== "denied"));
+        const delivery = settings.delivery?.[channel];
+        const status = delivery?.currentContact === false ? "Contact changed · turn off and enrol again"
+          : channel === "push" && !supportsPush ? "Unsupported on this device"
+          : channel === "push" && permission === "denied" ? "Permission denied on this device"
+          : channel === "email" && settings.emailVerified === false ? "Verification required"
+          : !available ? "Unavailable"
+          : channel === "push" && permission !== "granted" ? "Permission required on this device"
+          : channel === "sms" && !on ? "Verification required"
+          : channel === "push" ? "Permission granted on this device" : "Verified";
         const verify = channel === "sms" && sent && !on;
         return <section key={channel} className="grid gap-2 border-b border-mist py-4">
-          <strong>{label} · {on ? available ? "On" : "Paused" : "Off"}</strong>
-          <p className="text-sm">{!available
-            ? channel === "push" && !supportsPush ? "Use a supported browser over HTTPS." : "Unavailable. Check group settings and your contact details."
+          <strong>{label} · {on ? "Enrolled" : "Off"} · {status}</strong>
+          <p className="text-sm">{delivery?.currentContact === false ? "Alerts are paused for your previous contact."
+            : !available
+            ? channel === "push" && permission === "denied" ? "Allow notifications in your browser settings before enrolling this device."
+            : channel === "push" && !supportsPush ? "Use a supported browser over HTTPS." : "Unavailable. Check group settings and your contact details."
             : channel === "email" ? "Uses your verified account email."
-            : channel === "sms" ? "Uses your member number ending in " + settings.phoneSuffix + ". Message charges may apply."
-            : "One browser per account. This device needs notification permission."}</p>
+            : channel === "sms" ? "Uses your phone number ending in " + settings.phoneSuffix + ". Message charges may apply."
+            : "One browser per account. Permission alone does not confirm delivery to this device."}</p>
+          {deliveryLabels[delivery?.latest] && <p className="text-sm">{deliveryLabels[delivery.latest]}</p>}
           {verify && <Field label="Verification code" value={code} onChange={setCode} inputMode="numeric" maxLength={10} />}
           {(on || available) && <Button type="button" disabled={busy || (verify && !/^\d{4,10}$/.test(code))}
             onClick={() => run(() => change(channel,on))}>

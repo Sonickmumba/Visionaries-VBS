@@ -16,7 +16,7 @@ notificationsRouter.use("/channels", channels);
 const inboxSchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).optional(),
   cursor: z.string().uuid().optional(),
-  filter: z.enum(["all", "unread", "declarations", "loans", "financial", "reminders"]).optional(),
+  filter: z.enum(["all", "mine", "group", "announcements", "unread", "declarations", "loans", "financial", "reminders"]).optional(),
   includeCount: z.enum(["0", "1"]).optional().transform(value => value !== "0"),
 });
 

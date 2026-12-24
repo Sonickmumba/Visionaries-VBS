@@ -1830,3 +1830,57 @@ it("reconciles UI11 statements, the residual and posted ledger in an isolated cy
     await db.close();
   }
 },30000);
+
+it("isolates UI12 inbox views and reports only safe delivery outcomes", async () => {
+  const db = new PGlite({extensions:{pgcrypto}});
+  try {
+    const dir = new URL("../migrations/",import.meta.url);
+    for (const file of readdirSync(dir).filter(name=>name.endsWith(".sql")).sort()) {
+      await db.exec(readFileSync(new URL(file,dir),"utf8"));
+    }
+    await db.exec(`INSERT INTO users(email,password_hash,role,membership_state)
+      SELECT 'sample-'||i||'@example.org','unused','MEMBER','APPROVED' FROM generate_series(1,101) i`);
+    mocks.query.mockReset().mockImplementation((sql,params) => db.query(sql,params));
+    const headers = {"x-test-role":"MEMBER"};
+    const user = "00000000-0000-0000-0000-000000000001";
+    await db.query("INSERT INTO users(id,email,password_hash,role) VALUES ($1,'test@example.org','unused','MEMBER')",[user]);
+    const member = (await db.query("INSERT INTO members(user_id,first_name,last_name) VALUES ($1,'Test','Member') RETURNING id",[user])).rows[0];
+    await db.exec(`INSERT INTO cycles(name,start_date,end_date,status,savings_cap,
+      minimum_borrowing_amount,savings_interest_rate,loan_interest_rate,common_interest_rate,
+      declaration_start_day,declaration_end_day,payout_start_day,payout_end_day)
+      VALUES ('Test','2026-01-01','2026-12-31','ACTIVE',30000,20000,0.15,0.15,0.15,28,3,4,5)`);
+    const cm = (await db.query("INSERT INTO cycle_members(cycle_id,member_id) SELECT id,$1 FROM cycles RETURNING id",[member.id])).rows[0];
+    const notice = (await db.query(`INSERT INTO notifications(type,title,message,cycle_member_id)
+      VALUES ('LOAN_DISBURSED','Loan','Own',$1) RETURNING id`,[cm.id])).rows[0];
+    await db.exec(`INSERT INTO notifications(type,title,message)
+      SELECT 'PENALTY_ASSESSED','Penalty','Peer' FROM generate_series(1,10000);
+      INSERT INTO notifications(type,title,message) VALUES ('GROUP_ANNOUNCEMENT','Meeting','Shared');
+      INSERT INTO notifications(type,title,message,recipient_mode) VALUES ('LOAN_BALANCE_REMINDER','Private','Other member','USERS');`);
+    const channel = (await db.query(`INSERT INTO notification_channels(user_id,channel,destination,keys,opted_at)
+      VALUES ($1,'email','private@example.org','{"secret":"internal"}',now()-interval '1 hour') RETURNING id`,[user])).rows[0];
+    await db.query("INSERT INTO notification_deliveries(subscription_id,bucket,notification_id,outcome) VALUES ($1,now(),$2,'failed')",[channel.id,notice.id]);
+    const inbox = filter => inject({url:"/api/notifications?includeCount=0&limit=50&filter="+filter,headers});
+    const mine = await inbox("mine");
+    expect(mine.body.data.map(row=>row.id)).toEqual([notice.id]);
+    const group = await inbox("group");
+    expect(group.body.data).toHaveLength(50);
+    expect(group.body.data.every(row=>row.message==="Peer")).toBe(true);
+    expect(group.body.next).toBeTruthy();
+    expect((await inbox("announcements")).body.data.map(row=>row.title)).toEqual(["Meeting"]);
+    const settings = await inject({url:"/api/notifications/channels",headers});
+    expect(settings.body).toMatchObject({emailVerified:false,delivery:{email:{latest:"failed",currentContact:false}}});
+    expect(JSON.stringify(settings.body)).not.toMatch(/example.org|internal|secret/);
+    expect((await inject({url:"/api/settings/context",headers})).status).toBe(403);
+    expect((await inject({url:"/api/settings/context"})).status).toBe(200);
+    const first = await inject({url:"/api/settings/context?page=1"});
+    expect(first.body.data.users).toHaveLength(50);
+    const last = await inject({url:"/api/settings/users?page=3&search=sample-"});
+    expect(last.body.counts.matches).toBe(101);
+    expect(last.body.data).toHaveLength(1);
+    expect(last.body.data[0]).not.toHaveProperty("password_hash");
+    expect(mocks.query.mock.calls.every(([sql]) => /^\s*SELECT/i.test(sql))).toBe(true);
+  } finally {
+    mocks.query.mockReset();
+    await db.close();
+  }
+},30000);

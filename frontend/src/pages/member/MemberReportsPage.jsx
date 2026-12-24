@@ -5,7 +5,7 @@ import { ReportsPage } from "../admin/ReportsPage.jsx";
 
 const personal = ["statement", "savings", "loans", "declaration", "penalties", "shareout"];
 
-export function MemberReportsPage({ setPage, reportsApi, initialData, initialCycles, initialCycleDetail, requestedReport }) {
+export function MemberReportsPage({ initialPeriod, setPage, reportsApi, initialData, initialCycles, initialCycleDetail, requestedReport }) {
   const [group, setGroup] = useState(true);
   React.useEffect(() => setGroup(true), [requestedReport]);
   return <>
@@ -14,8 +14,8 @@ export function MemberReportsPage({ setPage, reportsApi, initialData, initialCyc
       <Button variant={group ? "secondary" : "primary"} aria-pressed={!group} onClick={() => setGroup(false)}>My finances</Button>
       <Button variant="secondary" onClick={() => setPage?.("member-more")}>More</Button>
     </nav>
-    {group ? <PeriodWorkspace page="reports" bypass={Boolean(initialCycles || initialData)}>
-      <ReportsPage reportsApi={reportsApi} initialData={initialData} initialCycles={initialCycles}
+    {group ? <PeriodWorkspace initialPeriod={initialPeriod} page="reports" bypass={Boolean(initialCycles || initialData)}>
+      <ReportsPage initialMemberCode={initialPeriod?.memberCode} reportsApi={reportsApi} initialData={initialData} initialCycles={initialCycles}
         initialCycleDetail={initialCycleDetail} requestedReport={requestedReport} title="Member Reports"
         heroEyebrow="Transparency Reports" readOnlyNote="Read-only group reports for your cycle. Posted allocations show group payouts." />
     </PeriodWorkspace> : <section className="panel">

@@ -285,3 +285,26 @@
     width: 100%;
   }
 }
+
+.settings-page .settings-workspace-nav section { min-width: 0; }
+.settings-page .settings-workspace-nav button { text-align: start; justify-content: start; }
+.settings-page .settings-workspace-nav button[aria-pressed="true"] {
+  color: white;
+  background: var(--portal-success, #127a5a);
+}
+.settings-page fieldset { margin: 0; border: 0; padding: 0; min-width: 0; }
+.settings-page fieldset:disabled :is(input,select,textarea) {
+  background: var(--ui-cream, #f7f4ee);
+  cursor: not-allowed;
+}
+@media (min-width: 1024px) {
+  .settings-page .settings-workspace-nav { max-height: calc(100dvh - 110px); overflow-y: auto; }
+}
+@media (max-width: 1023px) {
+  .settings-page .settings-workspace-nav {
+    display: grid;
+    grid-template-columns: repeat(auto-fit,minmax(min(160px,100%),1fr));
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+}

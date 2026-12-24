@@ -675,6 +675,7 @@ export function ReportsPage({
   heroEyebrow = "Reports Center",
   readOnlyNote = "",
   requestedReport = "",
+  initialMemberCode = "",
 }) {
   const workspace = usePeriod(initialCycles, initialCycleDetail, initialData);
   const { cycleId, cycleMonthId, report: remembered, cycle, month } = workspace;
@@ -686,12 +687,13 @@ export function ReportsPage({
   const [error, setError] = useState("");
 
   const [query, setQuery] = useState("");
+  const focusMember = React.useRef(initialMemberCode);
   const [sort, setSort] = useState("");
   const requestNumber = React.useRef(0);
   async function loadReport(nextReport = report) {
     const request = ++requestNumber.current;
     setSelectedRow(null);
-    setQuery("");
+    setQuery(REPORT_DEFINITIONS[nextReport]?.columns.includes("Member") ? focusMember.current : "");
     setSort("");
     setLoading(true);
     setError("");
@@ -703,6 +705,7 @@ export function ReportsPage({
         cycleMemberId: selectedMember,
       }));
       if (request !== requestNumber.current) return;
+      focusMember.current = "";
       const payload = response.data || {};
       setData(payload);
       setSelectedRow(null);
@@ -716,6 +719,7 @@ export function ReportsPage({
   }
 
   function changeReport(value) {
+    focusMember.current = "";
     if (remembered) remembered.current = value;
     setReport(value);
     setSelectedMember("");

@@ -168,6 +168,7 @@ function downloadCsv(filename, rows) {
 }
 
 export function MemberStatementPage({
+  reversalReference = "",
   setPage,
   memberApi = api,
   initialData = null,
@@ -180,9 +181,9 @@ export function MemberStatementPage({
   const [monthLoading, setMonthLoading] = useState(false);
 
   const monthRequest = React.useRef(0);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(reversalReference);
   const [page, setPageNumber] = useState(1);
-  const [corrections, setCorrections] = useState(false);
+  const [corrections, setCorrections] = useState(Boolean(reversalReference));
 
   async function load(monthId = selectedMonthId) {
     monthRequest.current++;

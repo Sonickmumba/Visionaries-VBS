@@ -1,13 +1,16 @@
 import { money } from "../utils/money.js";
 import { DeliveryPreferences } from "./DeliveryPreferences.jsx";
 import React, { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Bell, FileBarChart, RefreshCw } from "lucide-react";
+import { Banknote, ClipboardCheck, TriangleAlert, Undo2, Megaphone, Clock, ArrowLeft, Bell, FileBarChart, RefreshCw } from "lucide-react";
 import { api } from "../api/client.js";
 import { Alert, Badge, Button, EmptyState, Field, Modal, Skeleton, Textarea } from "../components/ui/index.jsx";
 import { useNotificationUnread } from "../contexts/NotificationUnreadContext.jsx";
 import { Page } from "../layouts/AppLayouts.jsx";
 import "../styles/notifications.css";
 
+
+const dayFormat = new Intl.DateTimeFormat(undefined, {weekday:"long", year:"numeric", month:"short", day:"numeric"});
+const timeFormat = new Intl.DateTimeFormat(undefined, {hour:"numeric", minute:"2-digit"});
 
 function titleCase(value) {
   return String(value || "").replaceAll("_", " ").toLowerCase().replace(/\b\w/g, (char) => char.toUpperCase());
@@ -47,19 +50,44 @@ export function notificationsViewModel(events = []) {
   };
 }
 
-export async function loadNotifications({ notificationsApi = api, filter = "all", cursor } = {}) {
+export async function loadNotifications({ notificationsApi = api, filter = "all", cursor, signal } = {}) {
   const params = new URLSearchParams({ limit: 50, filter, includeCount: 0 });
   if (cursor) params.set("cursor", cursor);
-  return notificationsApi("/notifications?" + params);
+  return signal ? notificationsApi("/notifications?" + params,{signal}) : notificationsApi("/notifications?" + params);
+}
+
+function eventIcon(type) {
+  if (type.endsWith("_REMINDER")) return Clock;
+  if (type === "GROUP_ANNOUNCEMENT") return Megaphone;
+  if (type.includes("REVERSED")) return Undo2;
+  if (type.startsWith("PENALTY")) return TriangleAlert;
+  if (type.startsWith("DECLARATION")) return ClipboardCheck;
+  return /LOAN|SAVINGS|EXPENSE|INTEREST|SHAREOUT/.test(type) ? Banknote : Bell;
+}
+
+// Collapse consecutive repeats within a date and page, preserving every receipt and link.
+export function noticeRuns(events) {
+  const runs = [];
+  for (const event of events) {
+    const prior = runs.at(-1)?.[0];
+    if (prior && prior.type === event.type && prior.title === event.title &&
+        prior.message === event.message && prior.cycleMonthId === event.cycleMonthId &&
+        prior.cycleMemberId === event.cycleMemberId && prior.cycleId === event.cycleId &&
+        eventAmount(prior) === eventAmount(event)) runs.at(-1).push(event);
+    else runs.push([event]);
+  }
+  return runs;
 }
 
 export function NotificationCard({ event, onOpenTarget, onMarkRead }) {
+  const Icon = eventIcon(event.type || "");
+  const created = Date.parse(event.createdAt);
   const amount = eventAmount(event);
   const month = event.metadata?.monthNumber ? `Month ${event.metadata.monthNumber}` : "";
   const unread = !event.readAt;
   return (
     <article className={`notification-card ${unread ? "unread" : "read"}`.trim()}>
-      <div className="notification-icon"><Bell size={18} aria-hidden="true" /></div>
+      <div className="notification-icon"><Icon size={18} aria-hidden="true" /></div>
       <div>
         <div className="notification-card-head">
           <strong>{event.title}</strong>
@@ -70,8 +98,9 @@ export function NotificationCard({ event, onOpenTarget, onMarkRead }) {
         </div>
         <p>{event.message}</p>
         <div className="notification-meta">
-          <span>{event.createdAt ? new Date(event.createdAt).toLocaleString() : "Just now"}</span>
+          <span>{Number.isFinite(created) ? <time dateTime={event.createdAt}>{timeFormat.format(created)}</time> : "Time unavailable"}</span>
           {amount ? <span>{amount}</span> : null}
+          {event.metadata?.cycleName && <span>{event.metadata.cycleName}</span>}
           {month ? <span>{month}</span> : null}
         </div>
       </div>
@@ -107,7 +136,7 @@ function Announcement({ notificationsApi }) {
       setSent(true);
       setOpen(false);
     } catch (err) {
-      setError(err.message || "Could not queue the announcement.");
+      setError("Could not queue the announcement.");
     } finally {
       setBusy(false);
     }
@@ -135,13 +164,14 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [writeError, setWriteError] = useState("");
-  const [filter, setFilter] = useState("all");
-  const [history, setHistory] = useState([]);
+  const restored = typeof window !== "undefined" && window.history.state?.inbox;
+  const [filter, setFilter] = useState(restored?.filter || "all");
+  const [history, setHistory] = useState(restored?.history || []);
   const [next, setNext] = useState(null);
   const [reload, setReload] = useState(0);
   const cursor = history.at(-1);
   const connected = shared.connected;
-  const error = writeError || loadError || shared.error;
+  const error = writeError || loadError || (shared.error && "Unread count unavailable. Refresh to retry.");
   const unreadCount = initialEvents === null ? shared.unreadCount : events.filter(e => !e.readAt).length;
 
   function refresh() {
@@ -153,18 +183,19 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
   useEffect(() => {
     if (initialEvents !== null) return;
     let active = true;
-    loadNotifications({ notificationsApi, filter, cursor }).then(result => {
+    const controller = new AbortController();
+    loadNotifications({ notificationsApi, filter, cursor, signal:controller.signal }).then(result => {
       if (!active) return;
       setLoadError("");
       setEvents(result.data);
       setNext(result.next);
       if (!result.data.length && cursor) setHistory([]);
     }).catch(err => {
-      if (active) setLoadError(err.message || "Notifications could not load.");
+      if (active) setLoadError("Notifications could not load.");
     }).finally(() => {
       if (active) setLoading(false);
     });
-    return () => { active = false; };
+    return () => { active = false; controller.abort(); };
   }, [initialEvents, notificationsApi, filter, cursor, shared.revision, reload]);
 
   function navigate(category, cursors) {
@@ -179,6 +210,9 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
   const view = useMemo(() => notificationsViewModel(events), [events]);
   const filteredEvents = useMemo(() => events.filter(event => {
     if (initialEvents === null) return true;
+    if (filter === "mine") return event.personal;
+    if (filter === "group") return event.audience === "ALL" && event.type !== "GROUP_ANNOUNCEMENT";
+    if (filter === "announcements") return event.type === "GROUP_ANNOUNCEMENT";
     if (filter === "unread") return !event.readAt;
     if (filter === "declarations") return event.type.startsWith("DECLARATION");
     if (filter === "loans") return event.type.startsWith("LOAN");
@@ -187,13 +221,20 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
     return true;
   }), [events, filter, initialEvents]);
   const groupedEvents = useMemo(() => filteredEvents.reduce((groups, event) => {
-    const date = event.createdAt ? new Date(event.createdAt) : new Date();
-    const key = Number.isNaN(date.getTime()) ? "Recent" : date.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+    const date = Date.parse(event.createdAt);
+    const key = Number.isFinite(date) ? dayFormat.format(date) : "Date unavailable";
     if (!groups[key]) groups[key] = [];
     groups[key].push(event);
     return groups;
   }, {}), [filteredEvents]);
-  const openReports = () => setPage?.(role === "MEMBER" ? "my-reports" : "reports");
+  function rememberInbox() {
+    const state = window.history.state;
+    if (state?.workspace) window.history.replaceState({...state,inbox:{filter,history}}, "");
+  }
+  const openReports = () => {
+    rememberInbox();
+    setPage?.(role === "MEMBER" ? "my-reports" : "reports");
+  };
   async function markRead(event) {
     if (busy || event?.readAt) return;
     setBusy(true);
@@ -206,7 +247,7 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
       shared.broadcastRead?.();
       refresh();
     } catch (err) {
-      setWriteError(err.message || "Could not save read status.");
+      setWriteError("Could not save read status.");
     } finally {
       setBusy(false);
     }
@@ -217,8 +258,14 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
     await markEventRead(event);
     const target = event.actionTarget || {};
     const fallbackPage = role === "MEMBER" ? "my-reports" : "reports";
-    const page = role === "MEMBER" ? target.memberPage : target.adminPage;
-    setPage?.(page || fallbackPage, target.report ? { report: target.report } : null);
+    const savings = event.type === "SAVINGS_POSTED";
+    const page = role === "MEMBER" ? (savings ? "my-reports" : target.memberPage) : target.adminPage;
+    rememberInbox();
+    setPage?.(page || fallbackPage, {
+      report: target.report || (event.type.startsWith("EXPENSE_") ? "expenses" : savings ? "savings" : undefined),
+      memberCode: event.metadata?.memberCode,
+      cycleId:event.cycleId, monthId:event.cycleMonthId, sourceId:event.sourceId,
+    });
   };
   const backPage = role === "MEMBER" ? "member-dashboard" : "dashboard";
 
@@ -227,13 +274,7 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
       <Page
         title="Notifications"
         className="notifications-page"
-        actions={(
-          <>
-            {role === "ADMIN" && <Announcement notificationsApi={notificationsApi} />}
-            <Button type="button" icon={RefreshCw} onClick={refresh} loading={loading}>Refresh</Button>
-            <Button type="button" variant="secondary" icon={FileBarChart} onClick={openReports}>Open Reports</Button>
-          </>
-        )}
+        actions={<Button type="button" icon={RefreshCw} onClick={refresh} loading={loading}>Refresh</Button>}
       >
         {error ? <Alert tone="danger" title="Notifications failed">{error}</Alert> : null}
         <section className="notifications-hero">
@@ -243,15 +284,22 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
             <button type="button" aria-label="Refresh notifications" onClick={refresh}><RefreshCw size={18} aria-hidden="true" /></button>
           </div>
           <div>
-            <span>Live Updates</span>
+            <span>{connected ? "Live Updates" : "Periodic updates"}</span>
             <h2>Group Activity Feed</h2>
             <p>Declarations, loans, penalties, common interest, savings, expenses, reminders and share-outs in one transparent feed.</p>
           </div>
         </section>
-        <div className="mb-3"><DeliveryPreferences api={notificationsApi} /></div>
+        <div className="mb-3 flex flex-wrap gap-2">
+          <DeliveryPreferences api={notificationsApi} />
+          <Button type="button" variant="secondary" icon={FileBarChart} onClick={openReports}>Open Reports</Button>
+          {role === "ADMIN" && <Announcement notificationsApi={notificationsApi} />}
+        </div>
         <div className="notifications-filter-bar" role="group" aria-label="Filter notifications">
           {[
             ["all", initialEvents === null ? "All" : `All ${view.total}`],
+            ["mine", "My activity"],
+            ["group", "Group activity"],
+            ["announcements", "Announcements"],
             ["unread", `Unread ${unreadCount}`],
             ["declarations", initialEvents === null ? "Declarations" : `Declarations ${view.declarationCount}`],
             ["loans", initialEvents === null ? "Loans" : `Loans ${view.loanCount}`],
@@ -261,6 +309,7 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
             <button key={id} type="button" className={filter === id ? "active" : ""} aria-pressed={filter === id} onClick={() => id !== filter && navigate(id, [])}>{label}</button>
           ))}
         </div>
+        {filter === "group" && <p>Shared activity includes your own public transactions.</p>}
         <section className="panel">
           <div className="panel-head notifications-panel-head">
             <h2>Recent Notifications</h2>
@@ -274,7 +323,13 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
               {Object.entries(groupedEvents).map(([date, dateEvents]) => (
                 <section className="notification-date-group" key={date} aria-labelledby={`notifications-${date.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`}>
                   <h3 className="notification-date-heading" id={`notifications-${date.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`}>{date}</h3>
-                  {dateEvents.map((event) => <NotificationCard key={event.id} event={event} onOpenTarget={openTarget} onMarkRead={markEventRead} />)}
+                  {noticeRuns(dateEvents).map(run => {
+                    const cards = run.map(event => <NotificationCard key={event.id} event={event} onOpenTarget={openTarget} onMarkRead={markEventRead} />);
+                    return run.length === 1 ? cards : <details key={run[0].id}>
+                      <summary className="cursor-pointer py-3 font-bold">{run[0].title} · {run.length} events · {run.filter(e => !e.readAt).length} unread</summary>
+                      {cards}
+                    </details>;
+                  })}
                 </section>
               ))}
             </div>

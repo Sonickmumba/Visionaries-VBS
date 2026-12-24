@@ -22,7 +22,13 @@ const input = z.discriminatedUnion("channel", [
 
 async function profile(id) {
   const { rows:[row] } = await query(`SELECT u.email,u.email_verified_at,m.phone,a.value,
-    ARRAY(SELECT channel FROM notification_channels WHERE user_id=u.id) subscriptions
+    (SELECT jsonb_object_agg(s.channel, jsonb_build_object(
+      'currentContact', CASE s.channel WHEN 'email' THEN s.destination=u.email
+        WHEN 'sms' THEN s.destination IS NOT DISTINCT FROM m.phone ELSE true END,
+      'latest', (SELECT COALESCE(d.outcome, 'pending') FROM notification_deliveries d
+        WHERE d.subscription_id=s.id AND d.bucket>=s.opted_at
+        ORDER BY d.bucket DESC LIMIT 1)))
+     FROM notification_channels s WHERE s.user_id=u.id) AS delivery
     FROM users u LEFT JOIN members m ON m.user_id=u.id
     LEFT JOIN app_settings a ON a.key='notification_preferences'
     WHERE u.id=$1 AND u.is_active`,[id]);
@@ -49,8 +55,8 @@ async function verify(phone, code) {
 const handle = fn => (req,res,next) => fn(req,res).catch(next);
 export const channels = express.Router();
 channels.get("/", handle(async (req,res) => {
-  const { available, subscriptions, phone } = await profile(req.user.id);
-  res.json({ available, subscriptions, phoneSuffix: phone?.slice(-4),
+  const { available, delivery, phone, email_verified_at } = await profile(req.user.id);
+  res.json({ available, subscriptions: Object.keys(delivery || {}), delivery, emailVerified: Boolean(email_verified_at), phoneSuffix: phone?.slice(-4),
     publicKey: available.push ? env.vapidPublic : null });
 }));
 

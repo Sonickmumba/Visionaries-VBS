@@ -268,12 +268,13 @@ function LedgerDetail({
 }
 
 export function LedgerPage({
+  reference = "",
   ledgerApi = api,
   initialTransactions = undefined,
   initialPagination = null,
   initialDetail = null,
 }) {
-  const [filters, setFilters] = useState({ transactionType: "", dateFrom: "", dateTo: "" });
+  const [filters, setFilters] = useState({ search: reference, transactionType: "", dateFrom: "", dateTo: "" });
   const [transactions, setTransactions] = useState(initialTransactions || []);
   const [pagination, setPagination] = useState(initialPagination || { page: 1, totalPages: 1, total: initialTransactions?.length || 0 });
   const [selected, setSelected] = useState(initialDetail?.data || null);

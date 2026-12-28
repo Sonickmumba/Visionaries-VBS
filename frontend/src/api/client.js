@@ -170,7 +170,7 @@ async function send(path, options, retried = false) {
   }
   if (!response.ok) {
     throw Object.assign(new Error(data.error || "Request failed"), {
-      status: response.status, retryAfter: data.details?.retryAfter,
+      status: response.status, retryAfter: data.details?.retryAfter, code: data.details?.code,
     });
   }
   return data;

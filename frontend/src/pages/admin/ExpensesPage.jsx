@@ -88,10 +88,11 @@ export function ExpensesPage({ user, initialStatus = "" }) {
     let active = true;
     setSummary(null);
     api("/expenses/summary?cycleMonthId=" + encodeURIComponent(month))
-      .then(result => { if (active) setSummary({ month, rows:result.data }); })
+      .then(result => { if (active) setSummary({ month, rows:result.data, available:result.availableBeforeFloor }); })
       .catch(() => { if (active) setSummary({ month }); });
     return () => { active = false; };
   }, [month, revision]);
+  const available = month && summary?.month === month ? summary.available : null;
   const editing = ["Record expense","Edit draft"].includes(dialog);
   const bind = key => ({ value: form[key] ?? "", onChange: value => setForm(prev => ({ ...prev, [key]: value })) });
 
@@ -164,7 +165,9 @@ export function ExpensesPage({ user, initialStatus = "" }) {
       setDialog("");
     } catch (e) {
       if (e.status === 202) { setNotice({ reviewId: e.reviewId }); setDialog(""); }
-      else setError(financialMessages[financialError(e)]);
+      else if (e.code === "EXPENSE_PERIOD_PROTECTED") {
+        setError("Check this month and later months for locks or active common-interest charges. Reconcile those periods before changing the expense.");
+      } else setError(financialMessages[financialError(e)]);
     } finally { setBusy(false); }
   }
 
@@ -178,11 +181,14 @@ export function ExpensesPage({ user, initialStatus = "" }) {
       <Select label="Status" placeholder="All statuses" options={statuses} value={status} onChange={v => { setStatus(v); setHistory([]); }} />
     </section>
     {month && summary?.month === month && (summary.rows ? <ExpenseTotals rows={summary.rows} /> : <p role="status">Expense totals unavailable.</p>)}
+    {Number(available) < 0 && <Alert tone="warning" title="Lending pool shortfall">
+      Outflows exceed contributions by {money(-Number(available))} through this month. Reconcile the ledger.
+    </Alert>}
     <TransactionFeedback message={notice} onDone={() => setNotice("")} />
     {error && !dialog && <Alert tone="danger" title="Expenses unavailable">{error}</Alert>}
     <section className="panel">
       <h2 className="text-lg font-bold">Group expenses</h2>
-      <p className="mt-1 text-sm text-charcoal/75">Approved expenses post to the ledger. Lending pool and closing calculations still exclude these expenses.</p>
+      <p className="mt-1 text-sm text-charcoal/75">Lending pool calculations deduct posted expenses through the selected month. Reversals restore the amount. Posted expenses also reduce group surplus before monthly interest accrues.</p>
       {admin && !writable && <p className="mt-2 text-sm">Select an unlocked month in an active cycle to record expenses.</p>}
       {month && !page && !error && <Skeleton lines={4} />}
       {month && page?.data.length === 0 && <p className="py-6">No expenses match this selection.</p>}
@@ -220,6 +226,12 @@ export function ExpensesPage({ user, initialStatus = "" }) {
         </> : selected && <>
           <p>{dialog === "Reverse expense" ? "This posts a reversal and removes the expense from posted totals." :
             dialog === "Approve and post" ? "Approval posts this group cost to the ledger." : "Rejection leaves the ledger unchanged."}</p>
+          {dialog === "Approve and post" && (available == null
+            ? <p role="status">Lending balance unavailable. Check the ledger before approving.</p>
+            : <><p>Lending balance through this month at last refresh · {money(available)}</p>
+              {Number(selected.amount) > Number(available) && <Alert tone="warning" title="Expense exceeds lending balance">
+                Check the funding source before approving. This warning does not prevent posting.
+              </Alert>}</>)}
           <strong>{selected.category_name} · {money(selected.amount)}</strong>
           <p>{selected.expense_date} · {selected.reference} · {selected.description}</p>
           {dialog !== "Approve and post" && <Field label="Reason" required minLength={3} maxLength={500} {...bind("reason")} />}

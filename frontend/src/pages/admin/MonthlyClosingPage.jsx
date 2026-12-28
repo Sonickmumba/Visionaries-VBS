@@ -87,6 +87,7 @@ export function validateClosingRun({ preview, allocationMethod }) {
   const errors = {};
   if (!preview?.cycle?.id) errors.cycleId = "Choose a cycle.";
   if (!preview?.cycleMonth?.id) errors.cycleMonthId = "Choose a month.";
+  if (preview?.checks?.allocationError) errors.allocationMethod = preview.checks.allocationError;
   if (!allocationMethod) errors.allocationMethod = "Choose a common-interest allocation method.";
   if (preview?.cycleMonth?.status === "LOCKED") errors.locked = "This month is already locked.";
   return errors;
@@ -421,7 +422,7 @@ export function MonthlyClosingPage({
     return () => { mounted.current = false; ++sequence.current; };
   }, [cycleId, cycleMonthId]);
 
-  const canRun = !jobId && !uncertain && !loading && !busy && Boolean(cycleMonthId) &&
+  const canRun = !checks?.allocationError && !jobId && !uncertain && !loading && !busy && Boolean(cycleMonthId) &&
     preview?.cycle?.id === cycleId && preview?.cycleMonth?.id === cycleMonthId && preview.cycleMonth.status !== "LOCKED";
   function openReview() {
     if (!canRun) return;
@@ -473,7 +474,7 @@ export function MonthlyClosingPage({
         ]}
         consequence={<>Reviewer · {reviewer?.email || reviewer?.id || "Signed-in administrator"}<br />
           {exceptions.length} members flagged · {totals.missed ?? "—"} missed declarations.<br />
-          {checks?.warning} {checks?.existing_pool != null && "Existing assessments may be reused."}
+          {checks?.warning} {!checks?.allocationError && checks?.existing_pool != null && "Existing assessments may be reused."}
           Closing posts the approved amounts and creates member snapshots. {lockMonth ? "Locking also prevents further changes to this month." : "The month will remain unlocked."}</>}
         onCancel={() => setReview(false)} onConfirm={runClosing} />}
       {message ? <Alert tone="success" title="Monthly closing complete">{message}</Alert> : null}

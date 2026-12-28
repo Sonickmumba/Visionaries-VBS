@@ -55,12 +55,17 @@ export function previewQuery({ cycleId, cycleMonthId, allocationMethod }) {
   return `/common-interest/preview?${params.toString()}`;
 }
 
+function hasPostedCharges(preview) {
+  return Boolean(preview?.existingRun && preview.existingRun.has_live_assessments !== false);
+}
+
 export function validateCommonInterestPost({ preview, allocationMethod }) {
   const errors = {};
   if (!preview?.cycle?.id) errors.cycleId = "Choose a cycle.";
   if (!preview?.cycleMonth?.id) errors.cycleMonthId = "Choose a month.";
   if (!allocationMethod) errors.allocationMethod = "Choose an allocation method.";
-  if (preview?.existingRun) errors.existingRun = "An allocation has already been posted for this month.";
+  if (preview?.allocationError) errors.allocationMethod = preview.allocationError;
+  if (hasPostedCharges(preview)) errors.existingRun = "An allocation has already been posted for this month.";
   return errors;
 }
 
@@ -380,15 +385,16 @@ export function CommonInterestPage({
   const totals = useMemo(() => ({
     pool: preview?.totalPoolContributions,
     loans: preview?.totalLoansIssued,
+    expenses: preview?.netPostedExpenses,
     unborrowed: preview?.unborrowedMoney,
     poolCharge: preview?.commonInterestPool,
   }), [preview]);
 
-  const canPost = !busy && !loading && preview?.cycle?.id === cycleId && preview?.cycleMonth?.id === cycleMonthId
-    && Boolean(cycleMonthId) && !preview?.existingRun && preview?.cycleMonth?.status !== "LOCKED";
+  const canPost = !preview?.allocationError && !busy && !loading && preview?.cycle?.id === cycleId && preview?.cycleMonth?.id === cycleMonthId
+    && Boolean(cycleMonthId) && !hasPostedCharges(preview) && preview?.cycleMonth?.status !== "LOCKED";
   const method = methods.find(row => row.value === allocationMethod);
   const summary = useMemo(() => reconcile(preview?.allocations), [preview]);
-  const warning = interestWarning(summary, preview?.commonInterestPool);
+  const warning = preview?.allocationError || interestWarning(summary, preview?.commonInterestPool);
   const members = preview?.members || [];
   const eligible = useMemo(() => members.filter(row => eligibility(row, allocationMethod).startsWith("Eligible")).length, [members, allocationMethod]);
   const source = (activeTab === "run" ? run?.allocations : activeTab === "compliance" ? members : preview?.allocations) || [];
@@ -435,16 +441,23 @@ export function CommonInterestPage({
         </div>
       </section>
 
-      <div className="metrics common-interest-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <div className="metrics common-interest-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-5">
         <Card title="Pool Contributions" value={money(totals.pool)} note="Savings + fees + inflows" icon={Coins} />
         <Card title="Loans Issued" value={money(totals.loans)} note="Through the selected month" tone="blue" icon={Banknote} />
-        <Card title="Unborrowed Money" value={money(totals.unborrowed)} note="Contribution less loans" tone="amber" icon={Scale} />
+        <Card title="Net Group Expenses" value={money(totals.expenses)} note="Posted, excluding reversals" tone="danger" icon={Scale} />
+        <Card title="Unborrowed Money" value={money(totals.unborrowed)} note="Contributions less loans and expenses" tone="amber" icon={Scale} />
         <Card title="CI Pool" value={money(totals.poolCharge)} note={`${percent(preview?.commonInterestRate)} charge`} tone="teal" icon={BadgeDollarSign} />
       </div>
 
-      {preview?.existingRun ? (
+      {Number(preview?.availableBeforeFloor) < 0 && <Alert tone="warning" title="Lending pool shortfall">
+        Outflows exceed contributions by {money(-Number(preview.availableBeforeFloor))}. Common interest uses zero. Reconcile the ledger before posting.
+      </Alert>}
+      {preview?.existingRun && !hasPostedCharges(preview) && <Alert tone="warning" title="No active charges">
+        This run has no outstanding postings. Recalculate after correcting expenses in an unlocked period.
+      </Alert>}
+      {hasPostedCharges(preview) ? (
         <Alert tone="warning" title="Posted allocation exists">
-          This month already has common-interest assessments. Recalculation requires reversal or an authorized override workflow.
+          {preview.allocationError || "This month already has common-interest assessments. Review active postings before making any corrections."}
         </Alert>
       ) : null}
 

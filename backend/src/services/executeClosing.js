@@ -1,3 +1,5 @@
+import { decimal } from "./precision.js";
+import { lockInterestCycle } from "./interestGuard.js";
 import { insertRows } from "../db/batch.js";
 import { conflict } from "../utils/httpError.js";
 import { audit } from "./auditService.js";
@@ -7,6 +9,7 @@ import { enqueueActivity } from "./notificationOutbox.js";
 import { calculateMemberMonthlyClosing, closingBalances } from "./monthlyClosingService.js";
 
 export async function executeClosing(client, req) {
+  await lockInterestCycle(client, req.body.cycleId);
   const { rows: [month] } = await client.query(
     "SELECT status FROM cycle_months WHERE id = $1 AND cycle_id = $2 FOR UPDATE",
     [req.body.cycleMonthId, req.body.cycleId]
@@ -304,6 +307,12 @@ export async function executeClosing(client, req) {
       Number(commonInterest.run.common_interest_pool || 0),
     ]
   )).rows[0];
+
+  // Reconcile actual ledger-derived charges before approval or locking.
+  // Throwing here rolls back the entire closing, including queued jobs.
+  if (!decimal(summary.total_common_interest_charged).eq(commonInterest.run.common_interest_pool)) {
+    throw conflict("Posted common-interest charges do not match the pool. Reconcile the assessments before closing.");
+  }
 
   const approvedRun = (await client.query(
     "UPDATE monthly_closing_runs SET status = 'APPROVED', completed_at = now(), approved_by = $2, approved_at = now() WHERE id = $1 RETURNING *",

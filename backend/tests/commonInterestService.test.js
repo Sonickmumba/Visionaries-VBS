@@ -22,7 +22,7 @@ describe("common interest service", () => {
           return { rows: [{ id: "month-2", cycle_id: "cycle-1", month_number: 2 }] };
         }
         if (sql.includes("AS contributions")) {
-          return { rows: [{ contributions: "15000", loans: "5000" }] };
+          return { rows: [{ contributions: "15000", loans: "5000", expenses: "2000" }] };
         }
         if (sql.includes("AS borrowed")) {
           return {
@@ -44,9 +44,11 @@ describe("common interest service", () => {
 
     expect(preview.totalPoolContributions).toBe(15000);
     expect(preview.totalLoansIssued).toBe(5000);
-    expect(preview.unborrowedMoney).toBe(10000);
-    expect(preview.commonInterestPool).toBe(1500);
+    expect(preview.netPostedExpenses).toBe(2000);
+    expect(preview.unborrowedMoney).toBe(8000);
+    expect(preview.commonInterestPool).toBe(1200);
     expect(preview.allocations.map((item) => item.cycle_member_id)).toEqual(["cm-1", "cm-2"]);
+    expect(queries.find((item) => item.sql.includes("AS contributions")).sql).toContain("lt.transaction_type='GROUP_EXPENSE'");
     expect(queries.find((item) => item.sql.includes("AS contributions")).sql).toContain("cmn.month_number <= (SELECT month_number FROM selected_month)");
     expect(queries.find((item) => item.sql.includes("AS borrowed")).sql).toContain("cmn.month_number <= (SELECT month_number FROM selected_month)");
   });

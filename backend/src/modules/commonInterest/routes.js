@@ -5,7 +5,7 @@ import { query } from "../../db/pool.js";
 import { requireAuth, requireRole } from "../../middleware/auth.js";
 import { requireConsistentCycleReferences, requireUnlockedMonthFromBody } from "../../middleware/domainGuards.js";
 import { validate } from "../../middleware/validate.js";
-import { buildCommonInterestPreview, postCommonInterestRun } from "../../services/commonInterestService.js";
+import { reviewCommonInterest, postCommonInterestRun } from "../../services/commonInterestService.js";
 import { enqueueActivity } from "../../services/notificationOutbox.js";
 
 export const commonInterestRouter = express.Router();
@@ -41,13 +41,12 @@ commonInterestRouter.get("/preview", requireRole("ADMIN", "AUDITOR"), async (req
     if (!cycleMonthId) return res.json({ data: null });
 
     const allocationMethod = req.query.allocationMethod || "NON_BORROWERS_AND_BELOW_MINIMUM_PROPORTIONAL";
-    const preview = await buildCommonInterestPreview({ query }, {
+    const preview = await reviewCommonInterest({ query }, {
       cycleId: cycle.id,
       cycleMonthId,
       allocationMethod,
     });
-    const existingRun = await query("SELECT * FROM common_interest_runs WHERE cycle_month_id = $1", [cycleMonthId]);
-    res.json({ data: { ...preview, existingRun: existingRun.rows[0] || null } });
+    res.json({ data: preview });
   } catch (error) {
     next(error);
   }

@@ -1231,9 +1231,9 @@ describe("API integration smoke tests", () => {
     mocks.query
       .mockResolvedValueOnce({ rows: [{ id: "22222222-2222-4222-8222-222222222222", cycle_id: "11111111-1111-4111-8111-111111111111" }] })
       .mockResolvedValueOnce({ rows: [{ id: "22222222-2222-4222-8222-222222222222", status: "OPEN" }] });
-    mocks.clientQuery
-      .mockResolvedValueOnce({ rows: [{ id: "44444444-4444-4444-8444-444444444444" }] })
-      .mockResolvedValueOnce({ rows: [{ id: "55555555-5555-4555-8555-555555555555" }] });
+    mocks.clientQuery.mockResolvedValueOnce({ rows: [
+      { id: "44444444-4444-4444-8444-444444444444", has_live_assessments: true },
+    ] });
 
     const response = await inject({
       method: "POST",
@@ -1247,8 +1247,9 @@ describe("API integration smoke tests", () => {
 
     expect(response.status).toBe(409);
     expect(response.body.error).toBe("Common-interest assessments already exist for this month. Reverse or override them before recalculating.");
-    expect(mocks.clientQuery).toHaveBeenCalledTimes(2);
-    expect(mocks.clientQuery.mock.calls[1][0]).toContain("JOIN ledger_transactions");
+    expect(mocks.clientQuery).toHaveBeenCalledTimes(1);
+    expect(mocks.clientQuery.mock.calls[0][0]).toContain("JOIN ledger_transactions");
+    expect(mocks.clientQuery.mock.calls[0][0]).toContain("FOR UPDATE");
   });
 
   it("runs monthly closing end-to-end with penalties, interest, common interest, summaries, and optional locking", async () => {
@@ -1627,9 +1628,12 @@ describe("UI8 read-only financial views", () => {
   });
 
   it("groups only posted and pending expenses across the selected cycle", async () => {
-    mocks.query.mockResolvedValueOnce({rows:[]});
+    mocks.query.mockResolvedValueOnce({rows:[]}).mockResolvedValueOnce({
+      rows:[{contributions:"100",loans:"50",expenses:"60"}]
+    });
     const response = await inject({url:"/api/expenses/summary?cycleMonthId="+id});
     expect(response.status).toBe(200);
+    expect(response.body.availableBeforeFloor).toBe("-10.00");
     expect(mocks.query).toHaveBeenCalledWith(expect.stringContaining("status IN ('POSTED','PENDING')"),[id]);
   });
 });
@@ -1804,6 +1808,16 @@ it("reconciles UI11 statements, the residual and posted ledger in an isolated cy
     expect(review.body.data.readiness.unlockedMonths).toBe(1);
     expect(review.body.data.ledger.principal).toBe("300.00");
     expect(mocks.query.mock.calls.every(([sql]) => /^\s*SELECT/i.test(sql))).toBe(true);
+    await db.exec("BEGIN");
+    await entry(null,"GROUP_EXPENSE",0.40);
+    const adjusted = await buildShareoutPreview(db,{cycleId,persist:true,generatedBy:user.id});
+    expect(adjusted.totals).toMatchObject({totalGroupSurplus:0.69,totalSurplusAllocated:0.69,totalDeductions:25,totalNetShareout:275.69});
+    await entry(null,"GROUP_EXPENSE",2);
+    await db.query("UPDATE cycle_months SET status='LOCKED' WHERE id=$1",[cycleMonthId]);
+    const blocked = await buildShareoutPreview(db,{cycleId,persist:false});
+    expect(blocked.totals.totalSurplusAllocated).toBe(0);
+    await expect(postShareout(db,{cycleId,postedBy:user.id})).rejects.toThrow(/surplus deficit/);
+    await db.exec("ROLLBACK");
     await db.query("UPDATE cycle_months SET status='LOCKED' WHERE id=$1",[cycleMonthId]);
     const preview = await buildShareoutPreview(db,{cycleId,persist:false});
     expect(preview.members.map(m => m.netShareout)).toEqual([100.38,75.38,100.39]);
@@ -1881,6 +1895,190 @@ it("isolates UI12 inbox views and reports only safe delivery outcomes", async ()
     expect(mocks.query.mock.calls.every(([sql]) => /^\s*SELECT/i.test(sql))).toBe(true);
   } finally {
     mocks.query.mockReset();
+    await db.close();
+  }
+},30000);
+
+it("protects cumulative expense corrections and preserves credits separately from debts", async () => {
+  const db = new PGlite({ extensions: { pgcrypto } });
+  try {
+    const dir = new URL("../migrations/", import.meta.url);
+    for (const file of readdirSync(dir).filter(f => f.endsWith(".sql")).sort()) {
+      await db.exec(readFileSync(new URL(file, dir), "utf8"));
+    }
+    mocks.query.mockReset().mockImplementation((sql,params) => db.query(sql,params));
+    mocks.withTransaction.mockReset().mockImplementation(work => db.transaction(work));
+    const id = async (sql,params=[]) => (await db.query(sql+" RETURNING id",params)).rows[0].id;
+    const actor = await id(`INSERT INTO users(id,email,password_hash,role,email_verified_at)
+      VALUES ('00000000-0000-0000-0000-000000000001','test@example.invalid','unused','ADMIN',now())`);
+    const cycleId = await id(`INSERT INTO cycles(name,start_date,end_date,status,savings_cap,
+      minimum_borrowing_amount,savings_interest_rate,loan_interest_rate,common_interest_rate,
+      declaration_start_day,declaration_end_day,payout_start_day,payout_end_day)
+      VALUES ('Test','2026-07-01','2026-12-31','ACTIVE',30000,20000,.15,.15,.15,28,3,4,5)`);
+    const month = number => id(`INSERT INTO cycle_months(cycle_id,month_number,period_start,period_end,
+      declaration_window_start,declaration_window_end,payout_window_start,payout_window_end)
+      VALUES ($1,$2,'2026-07-01','2026-07-31',current_date,current_date,current_date,current_date)`,[cycleId,number]);
+    const july = await month(1), august = await month(2);
+    const member = async name => id("INSERT INTO cycle_members(cycle_id,member_id) VALUES ($1,$2)",
+      [cycleId,await id("INSERT INTO members(first_name,last_name) VALUES ($1,'Test')",[name])]);
+    const a = await member("A"), b = await member("B");
+    const entry = (type,value,account=a) => id(`INSERT INTO ledger_transactions
+      (cycle_id,cycle_month_id,cycle_member_id,transaction_type,amount) VALUES ($1,$2,$3,$4,$5)`,
+      [cycleId,july,account,type,value]);
+    await entry("SAVINGS_DEPOSIT",542000);
+    await entry("MEMBERSHIP_FEE_PAYMENT",2480);
+    await entry("SOCIAL_FUND_PAYMENT",7440);
+    await entry("LOAN_DISBURSEMENT",551620);
+    const categoryId = (await db.query("SELECT id FROM expense_categories WHERE name='Transaction fees'")).rows[0].id;
+    let key = 0;
+    const post = (path,body) => inject({method:"POST",url:"/api/"+path,body,headers:{"idempotency-key":"fee-"+(++key)}});
+    const expense = await post("expenses",{cycleId,cycleMonthId:july,categoryId,amount:"300",
+      reference:"JUL",expenseDate:"2026-07-31",paymentMethod:"BANK",description:"Fee"});
+    expect(expense.status).toBe(200);
+    const approve = () => post("expenses/"+expense.body.data.id+"/decision",{decision:"APPROVE"});
+    const reverse = tx => post("ledger/"+tx+"/reverse",{reason:"Test correction"});
+    const options = cycleMonthId => ({cycleId,cycleMonthId,allocationMethod:"ALL_MEMBERS_EQUAL"});
+    const calculate = monthId => post("common-interest/calculate", options(monthId));
+    const preview = async monthId => (await inject({url:"/api/common-interest/preview?cycleId="+cycleId+
+      "&cycleMonthId="+monthId})).body.data;
+    expect((await preview(july)).commonInterestPool).toBe(45);
+    const first = await calculate(august);
+    expect(first.status).toBe(201);
+    expect((await approve()).status).toBe(409);
+    expect((await calculate(august)).status).toBe(409);
+    const charges = first.body.data.allocations;
+    expect((await reverse(charges[0].ledger_transaction_id)).status).toBe(201);
+    expect((await approve()).status).toBe(409);
+    const { executeClosing } = await import("../src/services/executeClosing.js");
+    const close = () => db.transaction(tx => executeClosing(tx,{user:{id:actor},body:options(august)}));
+    await expect(close()).rejects.toMatchObject({status:409});
+    expect((await reverse(charges[1].ledger_transaction_id)).status).toBe(201);
+    expect((await preview(august)).existingRun.has_live_assessments).toBe(false);
+    const posted = await approve();
+    expect(posted.status).toBe(200);
+    expect((await approve()).status).toBe(409);
+    const surplus = async () => (await inject({url:"/api/shareout/surplus?cycleId="+cycleId})).body.data;
+    expect((await surplus()).rows).toMatchObject([
+      {netPostedExpenses:300,interestEarned:1443,closingBalance:11063},
+      {netPostedExpenses:0,openingBalance:11063,closingBalance:12722.45},
+    ]);
+    expect(await preview(august)).toMatchObject({netPostedExpenses:300,commonInterestPool:0});
+    expect((await calculate(august)).status).toBe(201);
+    expect((await reverse(posted.body.data.ledger_transaction_id)).status).toBe(201);
+    expect((await surplus()).rows[0]).toMatchObject({netPostedExpenses:0,closingBalance:11408});
+    expect(await preview(august)).toMatchObject({netPostedExpenses:0,commonInterestPool:45});
+    expect((await calculate(august)).status).toBe(201);
+    await entry("COMMON_INTEREST_PAYMENT",30,a);
+    await entry("COMMON_INTEREST_PAYMENT",15,b);
+    await expect(close()).rejects.toMatchObject({status:409});
+    expect((await db.query("SELECT id FROM monthly_closing_runs")).rows).toHaveLength(0);
+    const review = await inject({url:"/api/shareout/review?cycleId="+cycleId});
+    expect(review.body.data.ledger).toMatchObject({excess_paid:"7.50",still_due:"7.50",excess_members:1,
+      active_members:2,fee_payers:1});
+    expect((await db.query("SELECT id FROM ledger_transactions WHERE transaction_type='GROUP_EXPENSE'")).rows).toHaveLength(1);
+  } finally {
+    mocks.query.mockReset();
+    mocks.withTransaction.mockReset();
+    await db.close();
+  }
+},30000);
+
+it("blocks uncovered pools atomically and allows valid allocations and zero pools", async () => {
+  const db = new PGlite({ extensions: { pgcrypto } });
+  try {
+    const dir = new URL("../migrations/", import.meta.url);
+    for (const file of readdirSync(dir).filter(f => f.endsWith(".sql")).sort()) {
+      await db.exec(readFileSync(new URL(file, dir), "utf8"));
+    }
+    mocks.query.mockReset().mockImplementation((sql,params) => db.query(sql,params));
+    mocks.withTransaction.mockReset().mockImplementation(work => db.transaction(work));
+    const id = async (sql,params=[]) => (await db.query(sql+" RETURNING id",params)).rows[0].id;
+    const actor = await id(`INSERT INTO users(id,email,password_hash,role,email_verified_at)
+      VALUES ('00000000-0000-0000-0000-000000000001','test@example.invalid','unused','ADMIN',now())`);
+    const cycleId = await id(`INSERT INTO cycles(name,start_date,end_date,status,savings_cap,
+      minimum_borrowing_amount,savings_interest_rate,loan_interest_rate,common_interest_rate,
+      declaration_start_day,declaration_end_day,payout_start_day,payout_end_day)
+      VALUES ('Test','2026-07-01','2026-12-31','ACTIVE',30000,20000,.15,.15,.15,28,3,4,5)`);
+    const month = number => id(`INSERT INTO cycle_months(cycle_id,month_number,period_start,period_end,
+      declaration_window_start,declaration_window_end,payout_window_start,payout_window_end)
+      VALUES ($1,$2,'2026-07-01','2026-07-31',current_date,current_date,current_date,current_date)`,[cycleId,number]);
+    const july = await month(1), august = await month(2);
+    const member = async name => id("INSERT INTO cycle_members(cycle_id,member_id) VALUES ($1,$2)",
+      [cycleId,await id("INSERT INTO members(first_name,last_name) VALUES ($1,'Test')",[name])]);
+    const a = await member("A"), b = await member("B");
+    const entry = (type,value,account=a) => id(`INSERT INTO ledger_transactions
+      (cycle_id,cycle_month_id,cycle_member_id,transaction_type,amount) VALUES ($1,$2,$3,$4,$5)`,
+      [cycleId,july,account,type,value]);
+    const { executeClosing } = await import("../src/services/executeClosing.js");
+    const method = "ONLY_NON_BORROWERS_EQUAL";
+    const options = {cycleId,cycleMonthId:july,allocationMethod:method,lock:true};
+    const close = body => db.transaction(tx => executeClosing(tx,{user:{id:actor},body}));
+    const count = async table => (await db.query("SELECT count(*)::int n FROM "+table)).rows[0].n;
+    await entry("SAVINGS_DEPOSIT",41000);
+    await entry("LOAN_DISBURSEMENT",20000,a);
+    await entry("LOAN_DISBURSEMENT",20000,b);
+    for (const allocationMethod of [method,"NON_BORROWERS_AND_BELOW_MINIMUM_PROPORTIONAL"]) {
+      const body = {...options,allocationMethod};
+      const params = new URLSearchParams({cycleId,cycleMonthId:july,allocationMethod});
+      const preview = await inject({url:"/api/common-interest/preview?"+params});
+      expect(preview.body.data).toMatchObject({commonInterestPool:150,allocations:[],allocationError:expect.stringMatching(/No active members/)});
+      const closing = await inject({url:"/api/monthly-closing/preview?"+params});
+      expect(closing.body.data.checks).toMatchObject({pool:150,charges:"0",allocationError:preview.body.data.allocationError});
+      const response = await inject({method:"POST",url:"/api/common-interest/calculate",body,
+        headers:{"idempotency-key":"uncovered-"+allocationMethod}});
+      expect(response.status).toBe(409);
+      await expect(close(body)).rejects.toMatchObject({status:409});
+      expect(await count("common_interest_runs")).toBe(0);
+      expect(await count("monthly_closing_runs")).toBe(0);
+      expect(await count("ledger_transactions")).toBe(3);
+    }
+    const all = {...options,allocationMethod:"ALL_MEMBERS_EQUAL"};
+    const posted = await inject({method:"POST",url:"/api/common-interest/calculate",body:all,
+      headers:{"idempotency-key":"covered-all"}});
+    expect(posted.status).toBe(201);
+    const previewError = async (path, allocationMethod) => {
+      const params = new URLSearchParams({cycleId,cycleMonthId:july,allocationMethod});
+      const response = await inject({url:"/api/"+path+"/preview?"+params});
+      expect(response.status).toBe(200);
+      const data = response.body.data;
+      return (data.checks ?? data).allocationError;
+    };
+    for (const route of ["monthly-closing","common-interest"]) {
+      expect(await previewError(route,method)).toMatch(/selected method differs/);
+      expect(await previewError(route,all.allocationMethod)).toBeNull();
+    }
+    await expect(close(options)).rejects.toThrow(/selected method differs/);
+    const replacement = await member("Replacement");
+    const deactivate = id => db.query("UPDATE cycle_members SET status='INACTIVE' WHERE id=$1",[id]);
+    await deactivate(b);
+    expect(await previewError("monthly-closing",all.allocationMethod)).toMatch(/Eligible members/);
+    await expect(close(all)).rejects.toThrow(/Eligible members/);
+    await deactivate(replacement);
+    await db.query("UPDATE cycle_members SET status='ACTIVE' WHERE id=$1",[b]);
+    expect(await count("monthly_closing_runs")).toBe(0);
+    expect(await count("common_interest_runs")).toBe(1);
+    expect(await count("ledger_transactions")).toBe(5);
+    // Simulate an incomplete historical allocation in this disposable database.
+    const allocation = posted.body.data.allocations[0];
+    await db.query("UPDATE common_interest_allocations SET final_charge=74.99 WHERE id=$1",[allocation.id]);
+    await expect(close(all)).rejects.toThrow(/entire pool/);
+    expect(await count("monthly_closing_runs")).toBe(0);
+    await db.query("UPDATE common_interest_allocations SET final_charge=75 WHERE id=$1",[allocation.id]);
+    // Offsetting edits still sum to the pool but change both member charges.
+    await db.query("UPDATE common_interest_allocations SET final_charge=CASE WHEN id=$1 THEN 74 ELSE 76 END",[allocation.id]);
+    await expect(close(all)).rejects.toThrow(/Eligible members/);
+    await db.query("UPDATE common_interest_allocations SET final_charge=75");
+    const valid = await close(all);
+    expect(valid.commonInterest.reused).toBe(true);
+    expect(valid.summary.total_common_interest_charged).toBe("150.00");
+    await db.query(`INSERT INTO ledger_transactions(cycle_id,cycle_month_id,cycle_member_id,transaction_type,amount)
+      VALUES ($1,$2,$3,'LOAN_DISBURSEMENT',1000)`,[cycleId,august,a]);
+    const zero = await close({...options,cycleMonthId:august});
+    expect(zero.summary.common_interest_pool).toBe("0.00");
+    expect(zero.commonInterest.allocations).toHaveLength(0);
+  } finally {
+    mocks.query.mockReset();
+    mocks.withTransaction.mockReset();
     await db.close();
   }
 },30000);

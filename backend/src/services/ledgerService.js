@@ -1,3 +1,4 @@
+import { guardExpenseChange, lockInterestCycle } from "./interestGuard.js";
 import { insertRows } from "../db/batch.js";
 import { randomUUID } from "node:crypto";
 import { badRequest, conflict } from "../utils/httpError.js";
@@ -121,6 +122,11 @@ export async function reverseLedgerTransaction(client, {
     const error = new Error("This ledger transaction has already been reversed");
     error.status = 409;
     throw error;
+  }
+  if (original.transaction_type === "GROUP_EXPENSE") {
+    await guardExpenseChange(client, original.cycle_id, original.cycle_month_id);
+  } else if (original.transaction_type === "COMMON_INTEREST_ASSESSMENT") {
+    await lockInterestCycle(client, original.cycle_id);
   }
 
   const entries = await client.query(

@@ -171,3 +171,9 @@ describe("monthly closing screens", () => {
     expect(css).toContain("@media (max-width: 767px)");
   });
 });
+
+it("blocks an uncovered common-interest pool and explains how to resolve it", () => {
+  const allocationError = "No active members qualify. Review eligibility.";
+  const preview = {cycle:{id:"c"},cycleMonth:{id:"m"},checks:{allocationError}};
+  expect(validateClosingRun({preview,allocationMethod:"ONLY_NON_BORROWERS_EQUAL"}).allocationMethod).toBe(allocationError);
+});

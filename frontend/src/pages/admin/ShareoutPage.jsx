@@ -43,6 +43,7 @@ function SurplusCards({ rows }) {
             <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Social</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(row.social_fund_collected ?? row.socialFundCollected)}</strong></div>
             <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Membership</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(row.membership_collected ?? row.membershipCollected)}</strong></div>
             <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Assessed penalties</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(row.penalties_collected ?? row.penaltiesCollected)}</strong></div>
+            <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Less posted expenses</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(row.net_posted_expenses ?? row.netPostedExpenses)}</strong></div>
             <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Interest</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(row.interest_earned ?? row.interestEarned)}</strong></div>
             <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Closing</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(row.closing_balance ?? row.closingBalance)}</strong></div>
           </div>
@@ -60,12 +61,28 @@ const ledgerLabels = {
 };
 const sources = {
   socialFundCollected:"Social fund", membershipCollected:"Membership fund",
-  penaltiesCollected:"Penalties assessed", interestEarned:"Surplus interest", closingBalance:"Combined surplus",
+  penaltiesCollected:"Penalties assessed", netPostedExpenses:"Less posted expenses", interestEarned:"Surplus interest", closingBalance:"Combined surplus",
 };
 const debts = {
   total_outstanding_loans:"Outstanding loans", total_unpaid_penalties:"Unpaid penalties",
   total_unpaid_common_interest:"Unpaid common interest", total_deductions:"Total deductions",
 };
+
+export function ReconciliationWarnings({ ledger }) {
+  if (!ledger) return null;
+  const notes = [];
+  if (Number(ledger.expenses) > 0)
+    notes.push(`Posted expenses of ${money(ledger.expenses)} reduce the group surplus before interest. No separate member deduction applies.`);
+  if (Number(ledger.excess_paid) > 0)
+    notes.push(`Excess common-interest payments total ${money(ledger.excess_paid)} across ${ledger.excess_members} member accounts. Other balances still due total ${money(ledger.still_due)}. Share-out does not automatically refund these credits.`);
+  if (Number(ledger.penalties_assessed ?? 0) !== Number(ledger.penalties_paid ?? 0))
+    notes.push(`Assessed penalties (${money(ledger.penalties_assessed ?? 0)}) differ from payments (${money(ledger.penalties_paid ?? 0)}). Surplus uses assessments.`);
+  if (ledger.active_members != null && ledger.fee_payers != null && Number(ledger.active_members) !== Number(ledger.fee_payers))
+    notes.push(`Check eligibility. The cycle has ${ledger.active_members} active members and ${ledger.fee_payers} membership fee payers.`);
+  return notes.length ? <Alert title="Reconcile before settlement" tone="warning">
+    {notes.map(note => <p key={note}>{note}</p>)}
+  </Alert> : null;
+}
 
 export function ShareoutPage({ readOnly = false, auditor = false, title = "Shareout", apiClient = api }) {
   const workspace = usePeriod();
@@ -87,7 +104,10 @@ export function ShareoutPage({ readOnly = false, auditor = false, title = "Share
   const members = record?.members || [];
   const cycle = surplus?.cycle || workspace.cycle;
   const readiness = review?.readiness;
-  const warnings = [...new Set([...(readiness?.warnings || []), ...(summary.warnings || [])])];
+  const warnings = [...new Set([...(readiness?.warnings || []), ...(summary.warnings || []), ...(surplus?.warnings || [])])];
+  const staleDraft = summary.status === "DRAFT" && summary.total_group_surplus != null &&
+    surplus?.totals?.closingBalance != null && Number(summary.total_group_surplus) !== Number(surplus.totals.closingBalance);
+  if (staleDraft) warnings.push("The saved draft uses an outdated group surplus. Generate a new preview before relying on member amounts.");
   const posted = summary.status === "POSTED";
   const admin = !readOnly && !auditor;
   const canPreview = Boolean(admin && !posted && !loading && cycleId && cycle?.id === cycleId && readiness);
@@ -180,11 +200,12 @@ export function ShareoutPage({ readOnly = false, auditor = false, title = "Share
       </div>
     </section>
     <div className="metrics shareout-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-      <Card title="Group Surplus" value={money(summary.total_group_surplus ?? surplus?.totals?.closingBalance)} note="Combined fund" icon={HandCoins} />
+      <Card title="Group Surplus" value={money(staleDraft ? surplus.totals.closingBalance : summary.total_group_surplus ?? surplus?.totals?.closingBalance)} note="Combined fund" icon={HandCoins} />
       <Card title="Accumulated Savings" value={money(summary.total_accumulated_savings)} note="Includes savings interest" icon={PiggyBank} />
       <Card title="Total Deductions" value={money(summary.total_deductions)} note="Loans and unpaid charges" tone="amber" icon={ShieldCheck} />
       <Card title="Net Shareout" value={money(summary.total_net_shareout)} note={posted ? "Posted entitlement" : "Estimate"} tone="blue" icon={CheckCircle2} />
     </div>
+    {!loading && !posted && <ReconciliationWarnings ledger={review?.ledger} />}
     {warnings.length > 0 && <Alert tone="warning" title="Readiness warnings">{warnings.map(w => <p key={w}>{w}</p>)}</Alert>}
     <Tabs active={tab} onChange={setTab} label="Shareout sections" tabs={[
       {id:"ready",label:"Readiness"}, {id:"surplus",label:"Surplus"},
@@ -200,14 +221,14 @@ export function ShareoutPage({ readOnly = false, auditor = false, title = "Share
         <Figures labels={ledgerLabels} data={review?.ledger} />
         <h3>Surplus sources</h3>
         <Figures labels={sources} data={surplus?.totals} />
-        <p>These are reconciliation figures. The shareout service uses member balances and the combined surplus. Expenses and repaid interest are shown for context.</p>
+        <p>These are reconciliation figures. The shareout service uses member balances and the combined surplus. Repaid interest is shown for context.</p>
       </>}
       {tab === "surplus" && <>
         <h2>Monthly surplus · {percent(cycle?.common_interest_rate)} per month</h2>
-        <p>Social fund, membership fees and assessed penalties compound together. The service records one equal allocation with any rounding remainder assigned to the last member.</p>
+        <p>Posted expenses reduce the combined social fund, membership fees and assessed penalties before monthly interest accrues. Members share the surplus equally. Any remaining ngwee are distributed one at a time so shares differ by at most one ngwee at two-decimal precision.</p>
         <Figures labels={sources} data={surplus?.totals} />
         <SurplusCards rows={surplusRows} />
-        <div className="shareout-desktop-table"><DataTable columns={["Month","Opening","Social fund","Membership","Assessed penalties","Interest","Closing"]}
+        <div className="shareout-desktop-table"><DataTable columns={["Month","Opening","Social fund","Membership","Assessed penalties","Less expenses","Interest","Closing"]}
           rows={surplusRows.map(row => [row.month_number,money(row.openingBalance),...Object.keys(sources).map(key => money(row[key]))])} /></div>
       </>}
       {["members","debts"].includes(tab) && <>

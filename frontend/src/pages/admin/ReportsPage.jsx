@@ -106,7 +106,7 @@ export const REPORT_DEFINITIONS = {
     label: "Group Surplus",
     mode: "endpoint",
     endpoint: "/reports/group-surplus",
-    columns: ["Month", "Opening", "Social Fund", "Membership", "Penalties", "Interest", "Closing"],
+    columns: ["Month", "Opening", "Social Fund", "Membership", "Penalties", "Less Expenses", "Interest", "Closing"],
   },
   shareout: {
     label: "Shareout",
@@ -130,7 +130,7 @@ const REPORT_GUIDE = {
   penalties: ["Penalty follow-up", "Monitor assessed, paid, outstanding, waived, or converted penalty balances."],
   "converted-penalties": ["Conversion audit", "Trace unpaid penalties that became loan balances and retained their origin."],
   "cycle-closing": ["Closing readiness", "Review finalized monthly outputs before cycle reporting and shareout."],
-  "group-surplus": ["Surplus growth", "Track social fund, membership, penalties, and interest accumulation for equal sharing."],
+  "group-surplus": ["Surplus growth", "Track social fund, membership, penalties, posted expenses and interest for equal sharing."],
   shareout: ["Member payout", "Preview accumulated savings, surplus share, deductions, and net shareout."],
 };
 
@@ -171,7 +171,7 @@ export function reportTotals({ rows = [], totals = {} }) {
 export function formatReportValue(key, value, formatAmount = money) {
   if (value === null || value === undefined || value === "") return "—";
   if (/_id$|_status$|_type$|_code$/.test(key)) return String(value);
-  if (/amount|cap_remaining|balance|deduction|surplus|shareout|collected|total|interest|saving|loan|penalt|charge|borrow|paid|base|shortfall|principal|contribution|unborrowed/i.test(key)) return formatAmount(value);
+  if (/amount|expenses|cap_remaining|balance|deduction|surplus|shareout|collected|total|interest|saving|loan|penalt|charge|borrow|paid|base|shortfall|principal|contribution|unborrowed/i.test(key)) return formatAmount(value);
   if (/date|_at/i.test(key)) return dateOnly(value);
   return titleCase(value);
 }
@@ -288,6 +288,7 @@ export function buildReportRows(rows, report, onSelect, formatAmount = money) {
       formatAmount(row.social_fund_collected),
       formatAmount(row.membership_collected),
       formatAmount(row.penalties_collected),
+      formatAmount(row.net_posted_expenses),
       formatAmount(row.interest_earned),
       formatAmount(row.closing_balance),
     ]);
@@ -583,6 +584,7 @@ const keyMap = {
       "Social Fund": "social_fund_collected",
       Membership: "membership_collected",
       Penalties: "penalties_collected",
+      "Less Expenses": "net_posted_expenses",
       Interest: "interest_earned",
       Closing: "closing_balance",
     },

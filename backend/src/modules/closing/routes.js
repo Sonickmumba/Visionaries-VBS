@@ -1,4 +1,4 @@
-import { buildCommonInterestPreview } from "../../services/commonInterestService.js";
+import { reviewCommonInterest } from "../../services/commonInterestService.js";
 import { decimal } from "../../services/precision.js";
 import { executeClosing } from "../../services/executeClosing.js";
 import { drainClosings, enqueueClosing, readClosingJob } from "../../services/closingJobs.js";
@@ -22,19 +22,17 @@ closingRouter.use(requireAuth, requireRole("ADMIN"));
 async function readiness(cycleId, cycleMonthId, allocationMethod) {
   const [expenses, interest] = await Promise.allSettled([
     query(`SELECT coalesce(sum(amount) FILTER (WHERE status='POSTED'),0) AS posted,
-        coalesce(sum(amount) FILTER (WHERE status='PENDING'),0) AS pending,
-        (SELECT common_interest_pool FROM common_interest_runs WHERE cycle_month_id=$1) AS existing_pool
+        coalesce(sum(amount) FILTER (WHERE status='PENDING'),0) AS pending
       FROM expenses WHERE cycle_month_id=$1 AND cycle_id=$2 AND status IN ('PENDING','POSTED')`,
       [cycleMonthId, cycleId]),
-    buildCommonInterestPreview({ query }, { cycleId, cycleMonthId, allocationMethod }),
+    reviewCommonInterest({ query }, { cycleId, cycleMonthId, allocationMethod }),
   ]);
   const checks = expenses.value?.rows[0] ?? {};
   if (!interest.value) return checks;
-  const { allocations, commonInterestPool } = interest.value;
+  const { charges, negative, allocationError, commonInterestPool } = interest.value;
   return {
-    ...checks, pool:commonInterestPool,
-    negative:allocations.filter(item => item.charge < 0 || item.assignedBase < 0).length,
-    charges:allocations.reduce((sum, item) => sum.plus(item.charge), decimal(0)).toFixed(),
+    ...checks, existing_pool:interest.value.existingRun?.common_interest_pool ?? null, pool:commonInterestPool, availableBeforeFloor: interest.value.availableBeforeFloor,
+    negative, charges, allocationError,
   };
 }
 

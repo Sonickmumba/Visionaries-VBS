@@ -1,3 +1,4 @@
+import { splitPool } from "./allocation.js";
 import { accrue, currencyPolicy, decimal, precise, rounded } from "./precision.js";
 
 export function money(value, policy) {
@@ -77,22 +78,17 @@ export function allocateCommonInterest({ members, unborrowedMoney, rate, method,
   const denominator = proportional
     ? eligible.reduce((total, member) => total.plus(member.shortfall), decimal(0))
     : decimal(eligible.length);
-  let assigned = decimal(0);
-  let charged = decimal(0);
+  const weights = proportional ? eligible.map(member => member.shortfall) : null;
+  const bases = splitPool(base, eligible.length, roundingPolicy.scale, weights);
+  const charges = splitPool(commonInterestPool, eligible.length, roundingPolicy.scale, weights);
   const allocations = eligible.map((member, index) => {
     const numerator = decimal(proportional ? member.shortfall : 1);
     const raw = base.times(numerator).div(denominator);
-    const last = index === eligible.length - 1;
-    const assignedBase = last ? base.minus(assigned) : rounded(raw, roundingPolicy);
-    assigned = assigned.plus(assignedBase);
-    const charge = last ? decimal(commonInterestPool).minus(charged)
-      : rounded(assignedBase.times(rate ?? 0), roundingPolicy);
-    charged = charged.plus(charge);
     return {
       ...member, weight: numerator.div(denominator).toNumber(),
       exactAssignedBase: precise(raw, roundingPolicy),
       exactCharge: precise(raw.times(rate ?? 0), roundingPolicy),
-      assignedBase: assignedBase.toNumber(), charge: charge.toNumber(),
+      assignedBase: bases[index], charge: charges[index],
     };
   });
   return { commonInterestPool, allocations };

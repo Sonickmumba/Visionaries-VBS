@@ -801,6 +801,7 @@ reportsRouter.get("/group-surplus", async (req, res, next) => {
       social_fund_collected: row.socialFundCollected,
       membership_collected: row.membershipCollected,
       penalties_collected: row.penaltiesCollected,
+      net_posted_expenses: row.netPostedExpenses,
       interest_earned: row.interestEarned,
       closing_balance: row.closingBalance,
     }));

@@ -53,7 +53,27 @@ shareoutRouter.get("/review", requireRole("ADMIN", "AUDITOR"), async (req, res, 
     const cycleId = z.string().uuid().parse(req.query.cycleId);
     const [readiness, ledger] = await Promise.all([
       getShareoutReadiness(query, cycleId),
+      // Group once per cycle member so credits never offset another member's debt.
       query(`SELECT
+        SUM(principal) AS principal,
+        SUM(savings_interest) AS savings_interest,
+        SUM(loan_interest) AS loan_interest,
+        SUM(loan_interest_paid) AS loan_interest_paid,
+        SUM(common_interest) AS common_interest,
+        SUM(common_interest_paid) AS common_interest_paid,
+        SUM(penalties_paid) AS penalties_paid,
+        SUM(expenses) AS expenses,
+        SUM(posted) AS posted,
+        SUM(GREATEST(0, COALESCE(common_interest_paid,0)-COALESCE(common_interest,0))) AS excess_paid,
+        COUNT(*) FILTER (WHERE COALESCE(common_interest_paid,0)>COALESCE(common_interest,0)) AS excess_members,
+        SUM(GREATEST(0, COALESCE(common_interest,0)-COALESCE(common_interest_paid,0))) AS still_due,
+        SUM(penalties_assessed) AS penalties_assessed,
+        (SELECT COUNT(*) FROM cycle_members WHERE cycle_id=$1 AND status='ACTIVE') AS active_members,
+        COUNT(*) FILTER (WHERE membership_paid>0 AND cycle_member_id IS NOT NULL) AS fee_payers
+      FROM (
+        SELECT lt.cycle_member_id,
+        SUM(amount) FILTER (WHERE transaction_type='MEMBERSHIP_FEE_PAYMENT') AS membership_paid,
+        SUM(amount) FILTER (WHERE transaction_type='PENALTY_ASSESSMENT') AS penalties_assessed,
         SUM(amount) FILTER (WHERE transaction_type='SAVINGS_DEPOSIT') AS principal,
         SUM(amount) FILTER (WHERE transaction_type='SAVINGS_INTEREST') AS savings_interest,
         SUM(amount) FILTER (WHERE transaction_type='LOAN_INTEREST_ASSESSMENT') AS loan_interest,
@@ -65,7 +85,9 @@ shareoutRouter.get("/review", requireRole("ADMIN", "AUDITOR"), async (req, res, 
         SUM(amount) FILTER (WHERE transaction_type='SHAREOUT_POSTING') AS posted
         FROM ledger_transactions lt
         WHERE lt.cycle_id=$1 AND NOT lt.is_reversal
-          AND NOT EXISTS (SELECT 1 FROM ledger_transactions rev WHERE rev.reversed_transaction_id=lt.id)`, [cycleId]),
+          AND NOT EXISTS (SELECT 1 FROM ledger_transactions rev WHERE rev.reversed_transaction_id=lt.id)
+        GROUP BY lt.cycle_member_id
+      ) balances`, [cycleId]),
     ]);
     res.json({data: {readiness, ledger: ledger.rows[0]}});
   } catch (error) {

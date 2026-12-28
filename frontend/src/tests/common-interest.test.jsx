@@ -135,3 +135,19 @@ describe("common-interest screens", () => {
     expect(css).toContain("@media (max-width: 767px)");
   });
 });
+
+it("allows recalculation after all assessments are reversed and keeps live runs protected", () => {
+  for (const active of [true, false]) {
+    const errors = validateCommonInterestPost({
+      preview: { ...preview, existingRun: { id:"prior", has_live_assessments:active } },
+      allocationMethod: preview.allocationMethod,
+    });
+    expect(Boolean(errors.existingRun)).toBe(active);
+  }
+});
+
+it("blocks an uncovered common-interest pool and explains how to resolve it", () => {
+  const allocationError = "No active members qualify. Review eligibility.";
+  const preview = {cycle:{id:"c"},cycleMonth:{id:"m"},allocationError};
+  expect(validateCommonInterestPost({preview,allocationMethod:"ONLY_NON_BORROWERS_EQUAL"}).allocationMethod).toBe(allocationError);
+});

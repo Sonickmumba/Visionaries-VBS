@@ -95,3 +95,18 @@ it("bounds rendering for ten thousand members and searches past the first page",
   expect(document.querySelectorAll("article")).toHaveLength(1);
   expect(document.body.textContent).toContain("C9999");
 });
+
+it("flags an outdated draft and a surplus shortfall before generating a preview", async () => {
+  const api = client();
+  await render(<ShareoutPage apiClient={async path => {
+    if (path.startsWith("/shareout/surplus")) return {data:{
+      cycle,rows:[],totals:{closingBalance:-200},warnings:["Group surplus deficit in month 1"]
+    }};
+    if (path.startsWith("/shareout?")) return {data:{...record,shareout:{...record.shareout,total_group_surplus:"115.00"}}};
+    return api(path);
+  }} />);
+  expect(document.body.textContent).toContain("outdated group surplus");
+  expect(document.body.textContent).toContain("Group surplus deficit in month 1");
+  await click("Final review");
+  expect(button("Review posting").disabled).toBe(true);
+});

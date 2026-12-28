@@ -4,7 +4,7 @@ import { interestWarning } from "./interestReview.js";
 
 export function describeChecks(data) {
   if (!data) return { warning:"Supplementary checks unavailable." };
-  return { ...data, warning:interestWarning(data, data.pool) };
+  return { ...data, warning:data.allocationError || interestWarning(data, data.pool) };
 }
 
 export function ClosingReadiness({ preview, checks, count, exceptions, onReview }) {
@@ -27,8 +27,12 @@ export function ClosingReadiness({ preview, checks, count, exceptions, onReview 
       <div><dt>Posted expenses</dt><dd>{money(checks?.posted)}</dd></div>
       <div><dt>Pending expenses</dt><dd>{money(checks?.pending)}</dd></div>
     </dl>
-    <p className="my-2 text-sm">Expenses are shown separately. Closing excludes them. A dash means the check is unavailable. Transaction approval and bank reconciliation require separate review.</p>
-    {checks?.existing_pool != null && <p>Closing can reuse existing assessments. Check the posted run before confirming.</p>}
+    <p className="my-2 text-sm">Net posted expenses reduce the common-interest pool, but remain separate from member closing balances. Pending and reversed expenses do not reduce it. A dash means the check is unavailable. Transaction approval and bank reconciliation require separate review.</p>
+    {!checks?.allocationError && checks?.existing_pool != null && <p>Closing can reuse existing assessments. Check the posted run before confirming.</p>}
+    {Number(checks?.availableBeforeFloor) < 0 && <p role="alert">Outflows exceed the lending pool by {money(-Number(checks.availableBeforeFloor))}. Reconcile this shortfall before closing.</p>}
+    {Number(checks?.pending) > 0 && <p role="alert">Review pending expenses before locking this month. They have not reduced the balance.</p>}
+    {checks?.existing_pool != null && checks?.pool != null && Number(checks.pool) !== Number(checks.existing_pool) &&
+      <p role="alert">The previous interest pool differs from the current preview. Check for active assessments before closing.</p>}
     {checks?.warning && <p role="alert" className="font-bold text-red-800">{checks.warning}</p>}
     <button type="button" className="py-2 font-bold text-emerald underline" onClick={onReview}>Review exceptions ({exceptions})</button>
   </section>;

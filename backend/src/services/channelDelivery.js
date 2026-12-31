@@ -1,3 +1,4 @@
+import { deliverableNotification } from "./notificationAccess.js";
 import { query, withTransaction } from "../db/pool.js";
 import { env } from "../config/env.js";
 import { configured, sendSummary } from "./channelProviders.js";
@@ -8,8 +9,8 @@ export async function stageSummaries(client, events) {
   await client.query(`
     WITH candidates AS (
       SELECT to_timestamp(floor(extract(epoch FROM n.created_at)/300)*300) AS bucket,
-        coalesce(r.user_id::text,n.audience) AS scope,r.user_id,n.id,n.created_at
-      FROM notifications n LEFT JOIN notification_recipients r ON r.notification_id=n.id
+        coalesce(r.user_id::text,concat_ws(':',n.audience,n.cycle_id,n.cycle_month_id)) AS scope,r.user_id,n.id,n.created_at
+      FROM notifications n LEFT JOIN notification_recipients r ON n.recipient_mode='USERS' AND r.notification_id=n.id
       WHERE n.id=ANY($1::uuid[]) AND (n.recipient_mode='AUDIENCE' OR r.user_id IS NOT NULL)
         AND EXISTS (SELECT 1 FROM notification_channels)
     )
@@ -22,12 +23,10 @@ export async function stageSummaries(client, events) {
 
 const eligible = `
   u.is_active AND s.opted_at <= n.created_at
-  AND n.archived_at IS NULL AND (n.expires_at IS NULL OR n.expires_at > now())
+  AND ${deliverableNotification}
   AND (s.channel='push' OR (s.channel='email' AND u.email_verified_at IS NOT NULL AND u.email=s.destination)
     OR (s.channel='sms' AND EXISTS (SELECT FROM members m WHERE m.user_id=s.user_id AND m.phone=s.destination)))
-  AND a.value->(s.channel || 'Enabled') = 'true'::jsonb
-  AND ((n.recipient_mode='AUDIENCE' AND n.audience IN ('ALL',u.role::text))
-    OR EXISTS (SELECT FROM notification_recipients r WHERE r.notification_id=n.id AND r.user_id=u.id))`;
+  AND a.value->(s.channel || 'Enabled') = 'true'::jsonb`;
 
 export async function expandBatch(client) {
   const { rows:[batch] } = await client.query(`SELECT * FROM notification_batches
@@ -48,7 +47,8 @@ export async function expandBatch(client) {
       SELECT s.id,r.bucket,n.id FROM removed r
       JOIN notification_channels s ON s.user_id=r.recipient
       JOIN notifications n ON n.id=r.notification_id JOIN app_settings a ON a.key='notification_preferences'
-      WHERE s.opted_at<=n.created_at AND n.created_at>now()-interval '24 hours'
+      JOIN users u ON u.id=s.user_id
+      WHERE u.is_active AND ${deliverableNotification} AND s.opted_at<=n.created_at AND n.created_at>now()-interval '24 hours'
         AND a.value->(s.channel || 'Enabled')='true'::jsonb
       ORDER BY s.id ON CONFLICT(subscription_id,bucket) DO NOTHING`, [batch.bucket]);
     return true;
@@ -63,10 +63,9 @@ export async function expandBatch(client) {
       INSERT INTO notification_deliveries(subscription_id,bucket,notification_id)
       SELECT s.id,$1,n.id FROM page s
       JOIN notifications n ON n.id=$2 JOIN app_settings a ON a.key='notification_preferences'
-      WHERE s.opted_at <= n.created_at AND n.created_at > now()-interval '24 hours'
+      JOIN users u ON u.id=s.user_id
+      WHERE u.is_active AND ${deliverableNotification} AND s.opted_at <= n.created_at AND n.created_at > now()-interval '24 hours'
         AND a.value->(s.channel || 'Enabled') = 'true'::jsonb
-        AND (n.recipient_mode='USERS' OR n.audience='ALL'
-          OR EXISTS (SELECT FROM users u WHERE u.id=s.user_id AND u.role::text=n.audience))
       ORDER BY s.id ON CONFLICT(subscription_id,bucket) DO NOTHING
     )
     SELECT count(*)::int AS size,(SELECT id FROM page ORDER BY id DESC LIMIT 1) AS last FROM page

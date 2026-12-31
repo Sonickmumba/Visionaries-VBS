@@ -1,3 +1,4 @@
+import { money } from "../../utils/money.js";
 import React, { useEffect, useMemo, useState } from "react";
 import { Activity, Download, Lock, RefreshCw, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { api } from "../../api/client.js";
@@ -18,7 +19,6 @@ import {
 import { Page } from "../../layouts/AppLayouts.jsx";
 import "../../styles/ledger-audit.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const dateOnly = (value) => value ? String(value).slice(0, 10) : "-";
 
 export const AUDIT_ACTIONS = ["CREATE", "UPDATE", "DELETE", "APPROVE", "REJECT", "POST", "REVERSE", "OVERRIDE", "LOCK", "REOPEN", "LOGIN"];
@@ -104,7 +104,7 @@ function AuditCards({ section, rows, onSelect }) {
           ? titleCase(row.field_name)
           : section === "reversals"
             ? memberName(row)
-            : row.actor_email || "System";
+            : [memberName(row), row.actor_email || "System"].join(" · ");
         const subtitle = section === "overrides"
           ? `${row.target_table || "-"}:${String(row.target_id || "").slice(0, 8)}`
           : section === "reversals"
@@ -161,6 +161,18 @@ function AuditDetail({ row, onClose }) {
         ))}
       </div>
       {(row.before_data || row.after_data) ? (
+        <>
+        <section className="grid gap-2">
+          <h3>Changed fields</h3>
+          {[...new Set([...Object.keys(row.before_data || {}), ...Object.keys(row.after_data || {})])]
+            .filter(key => JSON.stringify(row.before_data?.[key]) !== JSON.stringify(row.after_data?.[key]))
+            .map(key => <div key={key} className="grid gap-2 break-words md:grid-cols-3">
+              <strong>{titleCase(key)}</strong>
+              <del className="bg-cream p-2">Before {formatValue(row.before_data?.[key])}</del>
+              <ins className="bg-emerald/10 p-2">After {formatValue(row.after_data?.[key])}</ins>
+            </div>)}
+        </section>
+        <details><summary>Technical details</summary>
         <div className="audit-json-grid mt-3.5 grid gap-3.5 md:grid-cols-2">
           <section className="panel nested-panel m-0 rounded-app border border-mist bg-cream p-4 shadow-soft">
             <h3 className="m-0 mb-2.5 text-sm font-extrabold text-charcoal">Before</h3>
@@ -170,7 +182,7 @@ function AuditDetail({ row, onClose }) {
             <h3 className="m-0 mb-2.5 text-sm font-extrabold text-charcoal">After</h3>
             <pre className="json-view">{formatValue(row.after_data || {})}</pre>
           </section>
-        </div>
+        </div></details></>
       ) : null}
       <div className="button-row flex flex-wrap items-center gap-2.5">
         <Button type="button" variant="secondary" onClick={onClose}>Close Detail</Button>
@@ -219,11 +231,12 @@ function AuditTable({ section, rows, loading, onSelect }) {
 
   return (
     <DataTable
-      columns={["Date", "Actor", "Action", "Entity", "Reason", "IP", "Detail"]}
+      columns={["Action", "Member", "Date", "Actor", "Entity", "Reason", "IP", "Detail"]}
       rows={rows.map((row) => [
+        <Badge text={titleCase(row.action)} tone={actionTone(row.action)} />,
+        memberName(row),
         row.created_at ? new Date(row.created_at).toLocaleString() : "-",
         row.actor_email || "System",
-        <Badge text={titleCase(row.action)} tone={actionTone(row.action)} />,
         `${row.entity_table || "-"}${row.entity_id ? `:${String(row.entity_id).slice(0, 8)}` : ""}`,
         row.reason || "-",
         row.ip_address || "-",
@@ -244,17 +257,23 @@ export function AuditTrailPage({
   const [loading, setLoading] = useState(initialData === undefined);
   const [error, setError] = useState("");
 
-  async function loadAudit(nextFilters = filters, page = auditData.pagination?.page || 1, nextSection = section) {
+  const requestNumber = React.useRef(0);
+  const [appliedFilters, setAppliedFilters] = useState(filters);
+  async function loadAudit(nextFilters = appliedFilters, page = auditData.pagination?.page || 1, nextSection = section) {
+    const current = ++requestNumber.current;
     setLoading(true);
     setError("");
     try {
       const response = await auditApi(auditQuery({ filters: nextFilters, section: nextSection, page }));
+      if (current !== requestNumber.current) return;
+      setAppliedFilters(nextFilters);
       setAuditData(response);
       setSelected(null);
     } catch (err) {
+      if (current !== requestNumber.current) return;
       setError(err.message || "Audit records could not load.");
     } finally {
-      setLoading(false);
+      if (current === requestNumber.current) setLoading(false);
     }
   }
 
@@ -275,7 +294,7 @@ export function AuditTrailPage({
   }
 
   function exportCsv() {
-    window.location.href = auditQuery({ filters, section, page: auditData.pagination?.page || 1, limit: auditData.pagination?.limit || 50, format: "csv" }).replace("/audit", `${import.meta.env.VITE_API_URL || "http://localhost:4000/api"}/audit`);
+    window.location.href = auditQuery({ filters: appliedFilters, section, page: auditData.pagination?.page || 1, limit: auditData.pagination?.limit || 50, format: "csv" }).replace("/audit", `${import.meta.env.VITE_API_URL || "http://localhost:4000/api"}/audit`);
   }
 
   useEffect(() => {
@@ -299,7 +318,7 @@ export function AuditTrailPage({
         <>
           <Button type="button" icon={RefreshCw} onClick={() => loadAudit(filters, 1)} loading={loading}>Apply Filters</Button>
           <Button type="button" variant="secondary" onClick={clearFilters}>Clear Filters</Button>
-          <Button type="button" variant="secondary" icon={Download} onClick={exportCsv}>Export CSV</Button>
+          <Button type="button" variant="secondary" icon={Download} onClick={exportCsv} disabled={loading || Boolean(error) || !rows.length}>Export CSV · current page</Button>
         </>
       )}
     >
@@ -310,7 +329,7 @@ export function AuditTrailPage({
       <div className="admin-mobile-action-row audit-mobile-actions-row mobile-only flex gap-2" aria-label="Audit quick actions">
         <Button type="button" icon={RefreshCw} onClick={() => loadAudit(filters, 1)} loading={loading}>Apply</Button>
         <Button type="button" variant="secondary" onClick={clearFilters}>Clear</Button>
-        <Button type="button" variant="secondary" icon={Download} onClick={exportCsv}>Export</Button>
+        <Button type="button" variant="secondary" icon={Download} onClick={exportCsv} disabled={loading || Boolean(error) || !rows.length}>Export page</Button>
       </div>
 
       <section className="panel audit-filters mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
@@ -322,6 +341,10 @@ export function AuditTrailPage({
             placeholder="All actions"
             options={AUDIT_ACTIONS.map((action) => ({ value: action, label: titleCase(action) }))}
           />
+          {section === "logs" && <Select label="Activity category" value={filters.category || ""}
+            onChange={value => updateFilter("category", value)} placeholder="All activities"
+            options={[{value:"financial", label:"Financial"}, {value:"administrative",label:"Administrative"}]} />}
+          <Field label="Reference" value={filters.search || ""} onChange={value => updateFilter("search", value)} />
           <Field label="Entity table" value={filters.entityTable} onChange={(value) => updateFilter("entityTable", value)} placeholder="cycles, penalties..." />
           <Field label="Actor email" value={filters.actorEmail} onChange={(value) => updateFilter("actorEmail", value)} placeholder="admin@example.com" />
           <Field label="Reason contains" value={filters.reason} onChange={(value) => updateFilter("reason", value)} placeholder="committee, correction..." />
@@ -376,12 +399,12 @@ export function AuditTrailPage({
         ) : (
           <EmptyState title="No audit records" message="Adjust filters or wait for administrative activity to create audit records." />
         )}
-        {section === "logs" && rows.length ? (
+        {rows.length ? (
           <Pagination
             page={auditData.pagination?.page || 1}
             totalPages={auditData.pagination?.totalPages || 1}
             disabled={loading}
-            onPageChange={(page) => loadAudit(filters, page)}
+            onPageChange={(page) => loadAudit(appliedFilters, page)}
           />
         ) : null}
       </section>

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>UI13 • Synthetic route review</title>
+<style>body{font:16px system-ui}iframe{border:1px solid #aaa}header{position:sticky;left:0;top:0;background:white;padding:1rem}select,button{padding:.6rem}</style>
+<header>
+<label>Initial screen <select id="route"></select></label>
+<label>Width <select id="width"></select></label>
+<button id="run">Check all widths</button>
+<output id="status" aria-live="polite"></output>
+</header>
+<iframe title="Static preview" sandbox="allow-same-origin"></iframe>
+<details><summary>Body overflow results</summary><pre></pre></details>
+<script>
+const {css,routes} = /*fixtures*/;
+const widths = [320,360,375,430,480,767,768,1023,1024,1279,1280,1366,1536,1920];
+const route = document.querySelector("#route"), width = document.querySelector("#width");
+const frame = document.querySelector("iframe"), statusText = document.querySelector("output");
+const run = document.querySelector("button"), log = document.querySelector("pre");
+routes.forEach(([name],i) => route.add(new Option(name,i)));
+widths.forEach(w => width.add(new Option(w,w)));
+async function preview() {
+  const [name,html] = routes[route.value];
+  const w = Number(width.value), h = w < 768 ? 844 : 768;
+  frame.width = w;
+  frame.height = h;
+  if (frame.dataset.route !== name) {
+    await new Promise(resolve => {
+      frame.onload = resolve;
+      frame.srcdoc = '<!doctype html><html lang="en"><style>'+css+'</style><body><div id="root">'+html+'</div>';
+    });
+    frame.dataset.route = name;
+  }
+  const doc = frame.contentDocument;
+  await doc.fonts.ready;
+  await new Promise(requestAnimationFrame);
+  const overflow = doc.documentElement.scrollWidth - doc.documentElement.clientWidth;
+  statusText.textContent = name+' '+w+'×'+h+' • '+overflow+'px horizontal overflow';
+  return overflow;
+}
+async function review(all) {
+  run.disabled = route.disabled = width.disabled = true;
+  try {
+    if (!all) return await preview();
+    log.textContent = navigator.userAgent+'\n';
+    let failed = 0;
+    for (let i=0; i<routes.length; i++) {
+      route.value = i;
+      for (const w of widths) {
+        width.value = w;
+        if (await preview() > 0) failed++;
+        log.textContent += statusText.textContent+'\n';
+      }
+    }
+    statusText.textContent = failed+' of '+routes.length*widths.length+' views overflow';
+  } finally {
+    run.disabled = route.disabled = width.disabled = false;
+  }
+}
+route.onchange = width.onchange = () => review(false);
+run.onclick = () => review(true);
+review(false);
+</script></html>

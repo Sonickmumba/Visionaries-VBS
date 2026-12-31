@@ -154,7 +154,9 @@ describe("settings screens", () => {
     expect(html).toContain("Settings");
     expect(html).toContain("Configuration Scope");
     expect(html).toContain("Account access");
-    expect(html).toContain("Log Out");
+    for (const group of ["General","Access management","Financial configuration","Communications","Security"]) {
+      expect(html).toContain(group);
+    }
     expect(html).toContain("Invite User");
     expect(html).toContain("Users");
     expect(html).toContain("Cycle Rules");

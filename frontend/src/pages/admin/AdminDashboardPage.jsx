@@ -1,21 +1,27 @@
+import { PoolFunds } from "../../components/PoolFunds.jsx";
+import { poolSource } from "../../utils/poolSource.js";
+import { DashboardTrend } from "../../components/DashboardTrend.jsx";
+import { money } from "../../utils/money.js";
+import { PeriodSummary } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Banknote,
   CalendarDays,
-  CheckCircle2,
+
   ClipboardList,
+  ChevronRight,
+  Clock,
   FileBarChart,
   PiggyBank,
   Scale,
   Send,
 } from "lucide-react";
 import { api } from "../../api/client.js";
-import { Alert, Button, Card, EmptyState, Skeleton } from "../../components/ui/index.jsx";
+import { Alert, Badge, Button, Card, DataTable, EmptyState, Skeleton } from "../../components/ui/index.jsx";
 import { Page } from "../../layouts/AppLayouts.jsx";
 import "../../styles/dashboard.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 
 function cx(...classes) {
   return classes.filter(Boolean).join(" ");
@@ -29,8 +35,8 @@ export function dashboardViewModel(data) {
   const totals = data?.totals || {};
   const declarations = data?.declarationStats || {};
   const pendingLoans = Number(data?.pendingLoans || 0);
-  const missed = Number(declarations.current_month_missed || declarations.missed || 0);
-  const awaitingReview = Number(declarations.awaiting_review || 0);
+  const missed = Number(declarations.current_month_missed ?? declarations.missed ?? 0);
+  const awaitingReview = Number(declarations.current_month_review ?? declarations.awaiting_review ?? 0);
   const penalties = Number(totals.penalties || 0);
   const financialPosition = data?.financialPosition || {};
   const financialPositionScope = monthScope(financialPosition);
@@ -38,15 +44,17 @@ export function dashboardViewModel(data) {
   return {
     cycleName: data?.cycle?.name || "No active cycle",
     monthLabel: data?.cycleMonth?.month_number ? `Month ${data.cycleMonth.month_number}` : "No active month",
+    activeMembers: data?.activeMembers,
+    monthCount: data?.monthCount,
     monthStatus: data?.cycleMonth?.status ? String(data.cycleMonth.status).replaceAll("_", " ") : "No active month",
     totals,
     declarations,
     financialPosition,
     financialPositionScope,
     heroStats: [
-      { label: "Savings", value: money(totals.savings), icon: PiggyBank },
-      { label: "Loans", value: money(totals.loans), icon: Banknote },
-      { label: "Pending", value: awaitingReview + pendingLoans, icon: ClipboardList },
+      { label: "Unborrowed Money", value: money(financialPosition.unborrowed_money), icon: Scale, page: "ledger", link: "View ledger", scope: financialPositionScope },
+      { label: "Total Accumulated Savings", value: money(financialPosition.total_accumulated_savings), icon: PiggyBank, page: "savings", link: "View savings", scope: financialPositionScope },
+      { label: "Loans Outstanding", value: money(totals.loans), icon: Banknote, page: "loans", link: "View loans", scope: "Cycle balance" },
     ],
     quickActions: [
       { label: "Review Declarations", detail: `${awaitingReview} awaiting`, page: "declarations", icon: ClipboardList, tone: "green" },
@@ -55,12 +63,6 @@ export function dashboardViewModel(data) {
       { label: "View Reports", detail: "Cycle insights", page: "reports", icon: FileBarChart, tone: "teal" },
     ],
     poolCards: [
-      {
-        title: "Pool Contributions",
-        value: money(financialPosition.pool_contributions),
-        note: `Calculated ${financialPositionScope}`,
-        icon: PiggyBank,
-      },
       {
         title: "Loans Issued",
         value: money(financialPosition.loans_issued),
@@ -78,7 +80,7 @@ export function dashboardViewModel(data) {
       {
         title: "CI Pool",
         value: money(financialPosition.common_interest_pool),
-        note: `Latest calculated month`,
+        note: poolSource(data?.financialPosition),
         tone: "teal",
         icon: Scale,
       },
@@ -132,7 +134,7 @@ export function dashboardViewModel(data) {
       },
       {
         title: "Unpaid Penalties",
-        value: money(penalties),
+        value: money(totals.penalties),
         note: "Needs follow-up",
         tone: penalties > 0 ? "red" : "amber",
         icon: AlertTriangle,
@@ -140,30 +142,9 @@ export function dashboardViewModel(data) {
       },
     ],
     priorities: [
-      {
-        label: "Review Declarations",
-        detail: `${awaitingReview} waiting for approval`,
-        page: "declarations",
-        urgent: awaitingReview > 0,
-      },
-      {
-        label: "Approve Loans",
-        detail: `${pendingLoans} pending loan requests`,
-        page: "loans",
-        urgent: pendingLoans > 0,
-      },
-      {
-        label: "Follow Up Penalties",
-        detail: `${money(penalties)} outstanding`,
-        page: "penalties",
-        urgent: penalties > 0,
-      },
-      {
-        label: "Run Monthly Closing",
-        detail: `${data?.cycleMonth?.status ? String(data.cycleMonth.status).replaceAll("_", " ") : "Choose a month"} before locking`,
-        page: "closing",
-        urgent: false,
-      },
+      { label: "Declarations to review", count: declarations.current_month_review, icon: ClipboardList, page: "declarations", tab: "review" },
+      { label: "Pending loan requests", count: pendingLoans, icon: Banknote, page: "loans" },
+      { label: "Missing declarations", count: declarations.current_month_missing, icon: Clock, page: "declarations", tab: "missed" },
     ],
   };
 }
@@ -209,52 +190,84 @@ function ProgressPanel({ setPage }) {
           <span className="grid h-6 w-6 place-items-center rounded-full bg-mist text-xs font-extrabold text-emerald">{index + 1}</span>
           <strong className="text-sm font-extrabold text-charcoal">{title}</strong>
           <small className="text-xs font-semibold text-charcoal/75">{note}</small>
-          <CheckCircle2 size={16} aria-hidden="true" />
+          <ChevronRight size={16} aria-hidden="true" />
         </button>
       ))}
     </section>
   );
 }
 
-function PriorityPanel({ priorities, setPage }) {
+const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const inflows = new Set(["SAVINGS_DEPOSIT", "SOCIAL_FUND_PAYMENT", "MEMBERSHIP_FEE_PAYMENT", "PRINCIPAL_REPAYMENT", "LOAN_INTEREST_REPAYMENT", "PENALTY_PAYMENT", "COMMON_INTEREST_PAYMENT"]);
+const outflows = new Set(["LOAN_DISBURSEMENT", "LOAN_TOP_UP"]);
+
+function activityAmount(item) {
+  const value = money(item.amount);
+  if (item.status !== "Posted" || !(Number(item.amount) > 0)) return value;
+  return (inflows.has(item.type) ? "+" : outflows.has(item.type) ? "−" : "") + value;
+}
+
+function RecentActivity({ activity = [], setPage }) {
   return (
-    <section className="panel dashboard-panel rounded-app border border-mist bg-cream p-4 shadow-soft">
-      <div className="panel-head mb-3 flex items-center justify-between gap-3">
-        <h2 className="text-lg font-extrabold text-charcoal">Priority Queue</h2>
-        <Button type="button" size="sm" variant="secondary" onClick={() => setPage?.("reports")}>View Reports</Button>
+    <section className="panel dashboard-panel recent-ledger">
+      <div className="panel-head">
+        <h2>Recent activity</h2>
+        <Button type="button" variant="secondary" onClick={() => setPage?.("ledger")}>View ledger →</Button>
       </div>
-      <div className="dashboard-priorities grid gap-2.5">
-        {priorities.map((item) => (
-          <button key={item.label} type="button" className={cx("rounded-app border border-mist border-l-4 bg-cream p-3 text-left shadow-soft", item.urgent ? "urgent border-l-alert" : "border-l-emerald")} onClick={() => setPage?.(item.page)}>
-            <span className="text-xs font-black uppercase text-charcoal/75">{item.label}</span>
-            <strong className="mt-1 block text-sm font-extrabold text-charcoal">{item.detail}</strong>
-          </button>
-        ))}
-      </div>
+      <DataTable columns={["Member", "Transaction", "Date", "Status", "Amount"]}
+        rows={activity.map(item => [
+          item.member || "Group", item.type[0] + item.type.slice(1).toLowerCase().replaceAll("_", " "),
+          item.date && Number.isFinite(Date.parse(item.date)) ? dateFormat.format(new Date(item.date)) : "—",
+          <Badge text={item.status} tone={item.status === "Posted" ? "green" : "amber"} />,
+          activityAmount(item),
+        ])} empty="No ledger activity for this cycle." />
+      {activity.length > 0 && <details><summary>How to read activity</summary>
+        Dates are transaction dates, ordered by posting time. + indicates group inflow and − indicates outflow.
+        Unsigned amounts show the recorded value. Reversed entries were undone by a reversal.
+      </details>}
+    </section>
+  );
+}
+
+function PriorityPanel({ priorities, setPage, cycleId, monthId }) {
+  return (
+    <section className="panel dashboard-panel attention-panel" aria-labelledby="attention-heading">
+      <h2 id="attention-heading">Needs attention</h2>
+      {priorities.map(({ label, count, icon: Icon, page, tab }) => (
+        <button key={label} type="button" onClick={() => setPage?.(page, tab ? { tab, cycleId, monthId } : { pendingCycleId: cycleId })}>
+          <span className={tab === "missed" ? "attention-icon amber" : "attention-icon"}>
+            <Icon size={19} aria-hidden="true" />
+          </span>
+          {label}
+          <strong>{count ?? "—"}</strong>
+          <ChevronRight size={19} aria-hidden="true" />
+        </button>
+      ))}
     </section>
   );
 }
 
 function DashboardHero({ view, setPage }) {
   return (
-    <section className="admin-dashboard-hero admin-context-band mb-4 grid overflow-hidden rounded-app bg-gradient-to-br from-forest via-emerald to-forest p-4 text-cream shadow-soft md:grid-cols-[minmax(180px,0.9fr)_minmax(360px,1.5fr)_auto] md:items-center" aria-label="Admin dashboard summary">
-      <div className="admin-hero-copy grid gap-0.5">
-        <span className="text-[10px] font-bold uppercase text-gold">Current operating period</span>
-        <h2 className="m-0 text-xl font-bold leading-tight text-cream">{view.cycleName}</h2>
-        <p className="m-0 text-xs font-medium text-cream/85">{view.monthLabel}</p>
+    <section className="admin-context-band" aria-label="Admin dashboard summary">
+      <div className="dashboard-period" aria-label="Current operating period">
+        <strong>{view.monthLabel}{view.monthCount ? " of " + view.monthCount : ""}
+          {view.activeMembers != null && " · " + view.activeMembers + " active members"}
+          <span className="sr-only">{view.cycleName}</span>
+        </strong>
+        <span aria-label="Month status">{view.monthStatus === "DECLARATION PERIOD" ? "Declarations open" : view.monthStatus.toLowerCase()}</span>
       </div>
-      <div className="admin-hero-stats grid grid-cols-3 divide-x divide-cream/20">
-        {view.heroStats.map(({ label, value, icon: Icon }) => (
-          <button key={label} type="button" className="grid min-h-[54px] grid-cols-[auto_minmax(0,1fr)] content-center items-center gap-x-2 border-0 bg-transparent px-3 text-left text-cream transition hover:bg-white/10" onClick={() => setPage?.(label === "Savings" ? "savings" : label === "Loans" ? "loans" : "declarations")}>
-            <Icon size={17} className="row-span-2 text-gold" aria-hidden="true" />
-            <span className="text-[10px] font-semibold uppercase text-cream/75">{label}</span>
-            <strong className="break-words text-sm font-bold leading-tight text-cream">{value}</strong>
+      <div className="dashboard-balances">
+        {view.heroStats.map(({ label, value, icon: Icon, page, link, scope }) => (
+          <button key={page} type="button" onClick={() => setPage?.(page)}>
+            <span>{page === "savings" ? "Accumulated savings" : page === "loans" ? "Outstanding loans" : "Unborrowed money"}
+              {page !== "ledger" && <Icon size={18} aria-hidden="true" />}</span>
+            <strong>{value}</strong>
+            <span className="sr-only">{label} · {scope} · {link}</span>
+            {page === "ledger" ? <b>View cash movement →</b> :
+              <small>{page === "savings" ? "Includes credited interest" : "Member balances only"}</small>}
           </button>
         ))}
-      </div>
-      <div className="admin-hero-status grid min-w-[142px] justify-items-end gap-1" aria-label="Month status">
-        <span className="text-[10px] font-semibold uppercase text-cream/70">Month status</span>
-        <strong className="rounded-full border border-cream/20 bg-white/10 px-3 py-1 text-xs font-bold capitalize text-cream">{view.monthStatus}</strong>
       </div>
     </section>
   );
@@ -275,7 +288,7 @@ function QuickActions({ actions, setPage }) {
   );
 }
 
-export function AdminDashboardPage({ setPage, dashboardApi = api, initialData = undefined }) {
+export function AdminDashboardPage({ setPage, auditor = false, onQueues, dashboardApi = api, initialData = undefined }) {
   const [data, setData] = useState(initialData);
   const [loading, setLoading] = useState(initialData === undefined);
   const [error, setError] = useState("");
@@ -299,22 +312,37 @@ export function AdminDashboardPage({ setPage, dashboardApi = api, initialData = 
   }, []);
 
   const view = useMemo(() => dashboardViewModel(data), [data]);
+  const queues = useMemo(() => {
+    if (!data?.cycle || loading || error) return null;
+    const cycleId = data.cycle.id;
+    const monthId = data.cycleMonth?.id;
+    return {
+      declarations: monthId && { count: data.declarationStats?.current_month_review, intent: { tab: "review", cycleId, monthId } },
+      loans: { count: data.pendingLoans, intent: { pendingCycleId: cycleId } },
+    };
+  }, [data, loading, error]);
+
+  function openAction(page) {
+    const period = { cycleId: data?.cycle?.id, monthId: data?.cycleMonth?.id };
+    setPage?.(page, queues?.[page]?.intent ?? (page === "closing" ? period : null));
+  }
+
+  // Only expose counts while this exact dashboard snapshot is visible.
+  useEffect(() => {
+    if (!onQueues || !queues) return;
+    onQueues(queues);
+    return () => onQueues(null);
+  }, [queues, onQueues]);
 
   return (
     <Page
-      title="Admin Dashboard"
+      title="Dashboard"
       className="admin-dashboard-page"
-      actions={(
-        <>
-          <Button type="button" onClick={() => setPage?.("declarations")}>Review Declarations</Button>
-          <Button type="button" variant="secondary" onClick={() => setPage?.("loans")}>Approve Loans</Button>
-          <Button type="button" variant="secondary" onClick={() => setPage?.("closing")}>Run Monthly Closing</Button>
-          <Button type="button" variant="secondary" icon={FileBarChart} onClick={() => setPage?.("reports")}>View Reports</Button>
-        </>
-      )}
+      actions={<Button type="button" variant="secondary" icon={FileBarChart} onClick={() => setPage?.("reports")}>View reports</Button>}
     >
+      <PeriodSummary cycle={data?.cycle} month={data?.cycleMonth} scope="No active month" />
       {error ? <Alert tone="danger" title="Dashboard unavailable">{error}</Alert> : null}
-      {loading ? <DashboardLoading /> : !data ? (
+      {loading ? <DashboardLoading /> : error ? <Button onClick={loadDashboard}>Retry</Button> : !data ? (
         <EmptyState
           title="No active cycle"
           message="Activate a cycle and generate months before the dashboard can show operational statistics."
@@ -323,10 +351,19 @@ export function AdminDashboardPage({ setPage, dashboardApi = api, initialData = 
       ) : (
         <>
           <DashboardHero view={view} setPage={setPage} />
-          <QuickActions actions={view.quickActions} setPage={setPage} />
+          <div className="dashboard-insights">
+            <DashboardTrend history={data.savingsHistory} />
+            <PriorityPanel cycleId={data.cycle?.id} monthId={data.cycleMonth?.id} priorities={view.priorities} setPage={setPage} />
+          </div>
+          <RecentActivity activity={data.recentActivity} setPage={setPage} />
+          {data.declarationStats?.current_month_missed > 0 && <Alert tone="warning" title="Assessed missed declarations">
+            {data.declarationStats.current_month_missed} assessed this month. Missing declarations count only active members without a declaration.
+          </Alert>}
+          <QuickActions actions={auditor ? view.quickActions.filter(action => !["closing", "loans"].includes(action.page)) : view.quickActions} setPage={openAction} />
+          {!auditor && <ProgressPanel setPage={openAction} />}
 
           <div className="metrics dashboard-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4" aria-label="Key cycle metrics">
-            {view.cards.filter((card) => ["Savings Collected", "Loans Outstanding", "Declarations Approved", "Unpaid Penalties"].includes(card.title)).map((card) => (
+            {view.cards.filter((card) => ["Savings Collected", "Declarations Approved", "Unpaid Penalties"].includes(card.title)).map((card) => (
               <button className="dashboard-card block border-0 bg-transparent p-0 text-left" type="button" key={card.title} onClick={() => setPage?.(card.page)}>
                 <Card {...card} />
               </button>
@@ -338,15 +375,12 @@ export function AdminDashboardPage({ setPage, dashboardApi = api, initialData = 
               <h2 className="text-lg font-extrabold text-charcoal">Cycle Financial Position {view.financialPositionScope}</h2>
               <Button type="button" size="sm" variant="secondary" onClick={() => setPage?.("common-interest")}>Open Common Interest</Button>
             </div>
-            <div className="metrics dashboard-pool-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-5">
-              {view.poolCards.map((card) => <Card key={card.title} {...card} />)}
+            <PoolFunds position={view.financialPosition} />
+            <div className="metrics dashboard-pool-metrics grid gap-4 md:grid-cols-2">
+              {view.poolCards.filter(card => !view.heroStats.some(stat => stat.label === card.title)).map((card) => <Card key={card.title} {...card} />)}
             </div>
           </section>
 
-          <div className="grid two grid gap-4 lg:grid-cols-2">
-            <ProgressPanel setPage={setPage} />
-            <PriorityPanel priorities={view.priorities} setPage={setPage} />
-          </div>
         </>
       )}
     </Page>

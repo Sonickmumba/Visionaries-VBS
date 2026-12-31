@@ -81,7 +81,7 @@
 }
 
 .member-pool-metrics {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .member-dashboard-detail-grid {
@@ -478,4 +478,71 @@
   .member-mobile-hero-strip {
     grid-template-columns: 1fr;
   }
+}
+
+@media (max-width: 767px) {
+  .app-shell.member-shell:has(.member-mobile-dashboard) .topbar { display: none; }
+  .app-shell .member-dashboard-page .member-mobile-dashboard :is(.mobile-shell, .mobile-shell-inner) {
+    background: #f4f7f6;
+  }
+  .app-shell .member-dashboard-page .mobile-shell-inner {
+    padding-inline: 16px;
+    gap: 14px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app-shell .member-dashboard-page .member-mobile-hero {
+    padding: 0 0 6px;
+    margin: 0;
+    min-height: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .member-dashboard-page .member-mobile-hero-head { gap: 10px; }
+  .member-dashboard-page .member-mobile-hero-head .member-mobile-menu { font-weight: 700; }
+  .member-dashboard-page .member-mobile-hero-head .member-mobile-bell { background: transparent; }
+  .member-dashboard-page .member-mobile-hero-head h2 { font-size: 20px; }
+  .member-dashboard-page .member-mobile-hero-head span { font-size: 13px; font-weight: 500; }
+  .member-dashboard-page .member-mobile-dashboard :is(.personal-savings, .personal-obligations, .member-next-action) {
+    margin: 0;
+    padding-inline: 16px;
+  }
+  .member-dashboard-page .personal-savings > strong { font-size: clamp(28px, 9vw, 36px); margin-top: 6px; }
+  .member-dashboard-page .personal-savings dl { margin-top: 14px; padding-top: 12px; }
+  .member-dashboard-page .personal-savings dd { font-size: 18px; }
+  .member-dashboard-page .personal-obligations dd { font-size: 20px; }
+  .member-dashboard-page .personal-obligations dt,
+  .member-dashboard-page .member-next-action small { color: #50675f; }
+  .member-dashboard-page .member-next-action { gap: 6px; padding-block: 14px 18px; }
+  .member-dashboard-page .member-next-action strong { font-size: 18px; }
+  .member-dashboard-page .member-next-action .btn { min-height: 48px; margin-top: 14px; background: #107457; color: white; }
+  .member-dashboard-page .mobile-group-finances { margin-top: 6px; }
+  .member-dashboard-page .mobile-group-finances dl { margin: 6px 0 10px; }
+  .member-dashboard-page .mobile-group-finances dt { display: flex; align-items: center; gap: 9px; }
+  .mobile-group-finances dt svg { color: #087456; flex-shrink: 0; }
+}
+@media (max-width: 767px) {
+  .app-shell .member-dashboard-page .mobile-group-finances button {
+    border: none;
+    background: transparent;
+    padding: 0;
+    box-shadow: none;
+  }
+  .app-shell .member-dashboard-page .member-next-action .badge[aria-label="Draft"] {
+    background: #fff1d3;
+    color: #935200;
+    min-width: 70px;
+    justify-content: center;
+  }
+  .app-shell .member-dashboard-page .mobile-group-finances dl > div { padding-block: 0; }
+  .app-shell .member-dashboard-page .member-mobile-hero-head .member-mobile-bell { background: transparent; }
+}
+.member-dashboard-page .member-mobile-bell { position: relative; }
+.dashboard-unread {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #efa829;
 }

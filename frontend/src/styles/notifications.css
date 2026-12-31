@@ -279,3 +279,20 @@
     stroke-width: 2.8;
   }
 }
+
+.notifications-page, .notifications-page > *, .notification-card > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.notifications-page .notification-date-group details > summary {
+  color: var(--portal-success);
+  border-bottom: 1px solid var(--portal-line);
+  min-height: 44px;
+}
+.notifications-page .notification-card.unread {
+  border-inline-start: 4px solid var(--portal-success);
+}
+.notifications-page .notification-meta { font-variant-numeric: tabular-nums; }
+@media (min-width: 768px) {
+  .notifications-page .notifications-filter-bar { flex-wrap: wrap; }
+}

@@ -1,3 +1,4 @@
+import { decimal } from "../src/services/precision.js";
 import { describe, expect, it } from "vitest";
 import {
   calculateMemberMonthlyClosing,
@@ -239,4 +240,45 @@ describe("monthly closing calculations", () => {
     expect(sql).toContain("LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id = lt.id");
     expect(sql).toContain("lt.transaction_type = 'SAVINGS_INTEREST' AND rev.id IS NULL");
   });
+});
+
+it.each([
+  [0, 5175, 39675],
+  [200, 5205, 39905],
+])("reconciles the K34,500 loan with K%s converted from penalties", (converted, interest, balance) => {
+  const result = calculateMemberMonthlyClosing({
+    cycle, declarationStatus: "APPROVED",
+    previous: { ...emptyClosingSums(), newLoan: 30000, loanInterestAssessed: 4500 },
+    current: { ...emptyClosingSums(), penaltiesAssessed: 200, newLoan: converted,
+      convertedPenaltyLoan: converted, penaltiesConverted: converted },
+  });
+  expect(result.loanInterestAssessed).toBe(interest);
+  expect(result.loanCarriedForward).toBe(balance);
+});
+
+it("carries a six-month loan through partial payments without capitalizing an unconverted penalty", () => {
+  // One numbered row from the reconciliation. Excel's unexplained October
+  // adjustment is deliberately absent from ledger inputs.
+  const previous = emptyClosingSums();
+  const months = [
+    // new loan, principal paid, interest paid, penalty, exact closing loan
+    [0, 0, 0, 0, 0],
+    [20000, 0, 0, 0, 23000],
+    [0, 16950, 3000, 0, 3507.5],
+    [50000, 2992, 458, 0, 57566.125],
+    [396, 0, 0, 200, 66656.44375],
+    [0, 770, 9230, 0, 65154.9103125],
+  ];
+  for (const [newLoan, principalRepaid, interestRepaid, penaltiesAssessed, expected] of months) {
+    const current = { ...emptyClosingSums(), originalLoan: newLoan, newLoan,
+      principalRepaid, interestRepaid, penaltiesAssessed };
+    const result = calculateMemberMonthlyClosing({cycle, previous, current, declarationStatus:"APPROVED"});
+    expect(decimal(result.exact.loanBalance).toFixed()).toBe(String(expected));
+    previous.newLoan += newLoan;
+    previous.principalRepaid += principalRepaid;
+    previous.interestRepaid += interestRepaid;
+    previous.loanInterestAssessed = decimal(previous.loanInterestAssessed).plus(result.loanInterestAssessed).toFixed();
+    previous.loanResidual = decimal(previous.loanResidual).plus(result.exact.loanInterest)
+      .minus(result.loanInterestAssessed).toFixed();
+  }
 });

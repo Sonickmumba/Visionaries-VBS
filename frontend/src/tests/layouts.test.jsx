@@ -47,11 +47,11 @@ describe("app layouts", () => {
     expect(html).toContain("brand-mark");
     expect(html).toContain("Cycle and month context");
     expect(html).toContain("Overview");
-    expect(html).toContain("Operations");
-    expect(html).toContain("Governance");
+    expect(html).toContain("Transactions");
+    expect(html).toContain("Financial management");
     expect(html).toContain("Dashboard");
     expect(html).toContain("Cycle");
-    expect(html).toContain("Month");
+    expect(html).toContain("Monthly Closing");
     expect(html).toContain("Skip to main content");
     expect(html).toContain("id=\"main-content\"");
     expect(html).toContain("aria-current=\"page\"");
@@ -68,7 +68,7 @@ describe("app layouts", () => {
 
     expect(source).toContain("Open notifications");
     expect(source).toContain("[\"dashboard\", \"members\", \"declarations\", \"loans\", \"reports\"]");
-    expect(source).toContain("[\"member-dashboard\", \"my-savings\", \"my-loans\", \"my-reports\", \"member-more\"]");
+    expect(source).toContain('["member-dashboard", "my-savings", "my-declaration", "my-loans", "member-more"]');
     expect(source).not.toContain("[\"dashboard\", \"declarations\", \"loans\", \"notifications\", \"reports\"]");
     expect(source).not.toContain("[\"member-dashboard\", \"my-savings\", \"my-loans\", \"my-notifications\", \"member-more\"]");
   });
@@ -86,6 +86,8 @@ describe("app layouts", () => {
     expect(html).toContain("aria-label=\"Member navigation\"");
     expect(html).toContain("Member quick navigation");
     expect(html).toContain(">Home<");
+    expect(html).toContain(">Declare<");
+    expect(html).toContain("Reports");
     expect(html).toContain("Account");
     expect(html).toContain(">More<");
   });

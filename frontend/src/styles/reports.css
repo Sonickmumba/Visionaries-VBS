@@ -310,3 +310,27 @@
     min-height: 44px;
   }
 }
+
+.schedule-tools {
+  display: grid;
+  gap: var(--ui-space-3);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  align-items: end;
+}
+.reports-mobile-cards summary {
+  cursor: pointer;
+  min-height: var(--ui-control-mobile);
+  padding: var(--ui-space-3) 0;
+  font-weight: 600;
+}
+.reports-workspace-main, .reports-workspace-main .panel { min-width: 0; }
+@media (max-width: 480px) {
+  .reports-mobile-cards .reports-card-values { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (min-width: 1024px) {
+  .reports-page .reports-workspace-nav {
+    max-height: calc(100dvh - 110px);
+    overflow-y: auto;
+  }
+}

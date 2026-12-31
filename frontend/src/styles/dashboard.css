@@ -248,7 +248,7 @@
 }
 
 .dashboard-pool-metrics {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .panel-head {
@@ -290,35 +290,6 @@
 
 .dashboard-step small {
   color: #1F2933;
-}
-
-.dashboard-priorities {
-  display: grid;
-  gap: 10px;
-}
-
-.dashboard-priorities button {
-  background: #F7F4EE;
-  border: 1px solid #E6E8EB;
-  border-left: 4px solid #127A5A;
-  border-radius: 12px;
-  padding: 12px;
-  display: grid;
-  gap: 4px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.dashboard-priorities button.urgent {
-  border-left-color: #E25D5D;
-  background: #F7F4EE;
-}
-
-.dashboard-priorities span {
-  color: #1F2933;
-  font-size: 12px;
-  text-transform: uppercase;
-  font-weight: 800;
 }
 
 @media (max-width: 1024px) {
@@ -423,3 +394,128 @@
     grid-template-columns: 1fr;
   }
 }
+
+.admin-dashboard-page .page-head { margin-bottom: 4px; }
+.admin-dashboard-page .page-head .btn,
+.admin-dashboard-page .recent-ledger .btn {
+  background: transparent;
+  border: none;
+  color: #087456;
+  box-shadow: none;
+}
+.admin-dashboard-page .dashboard-period { margin-bottom: 20px; }
+.admin-dashboard-page .dashboard-period strong { font-weight: 500; color: #526c63; }
+.admin-dashboard-page .dashboard-balances button {
+  grid-template-rows: auto 1fr auto;
+  align-items: start;
+  min-height: 160px;
+  gap: 15px;
+  padding: 20px;
+}
+.admin-dashboard-page .dashboard-balances button strong { font-size: clamp(24px, 2.35vw, 34px); }
+.admin-dashboard-page .dashboard-balances button:not(:first-child) :is(span, small) { color: #50675f; }
+.admin-dashboard-page .dashboard-balances button svg { color: #087456; }
+.admin-dashboard-page .dashboard-insights,
+.admin-dashboard-page .recent-ledger { margin-block: 20px 0; }
+.admin-dashboard-page .recent-ledger { margin-bottom: 20px; }
+.recent-ledger details { color: #48675c; font-size: 13px; margin-top: 10px; }
+.recent-ledger summary { cursor: pointer; }
+.admin-dashboard-page .savings-growth select {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: none;
+  width: auto;
+  max-width: 100%;
+  padding: 0;
+  min-height: 30px;
+  cursor: pointer;
+}
+.trend-plot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 14px;
+  color: #526c63;
+  font-size: 13px;
+}
+.trend-plot > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 150px;
+  text-align: right;
+}
+.trend-plot ol {
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(76px, 1fr);
+  list-style: none;
+  overflow-x: auto;
+}
+.trend-plot li { position: relative; text-align: center; font-weight: 600; }
+.trend-plot li > div {
+  height: 130px;
+  position: relative;
+  border-block: 1px solid #deebe5;
+  background: repeating-linear-gradient(to top, #deebe5 0 1px, transparent 1px var(--interval, 33.3333%));
+  margin-bottom: 10px;
+}
+.trend-plot li span {
+  position: absolute;
+  left: 19%;
+  width: 62%;
+  background: #91cdb7;
+  border-radius: 6px 6px 0 0;
+}
+.trend-plot li:last-child span { background: #107457; }
+.trend-plot li strong {
+  position: absolute;
+  top: 0;
+  inset-inline: 0;
+  background: #103e32;
+  color: white;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  padding: 6px;
+  opacity: 0;
+}
+.trend-plot li:is(:focus, :hover) strong { opacity: 1; }
+@media (min-width: 1120px) {
+  .admin-dashboard-page .dashboard-balances { grid-template-columns: 1.1fr 1fr 1fr; gap: 16px; }
+}
+
+.app-shell.admin-shell .content > .admin-dashboard-page {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+.app-shell .admin-dashboard-page .page-head { margin-bottom: -20px; }
+.app-shell .admin-dashboard-page .page-head::before { display: none; }
+.app-shell .admin-dashboard-page :is(.page-head, .recent-ledger) button.btn {
+  color: #087456;
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+}
+.app-shell .admin-dashboard-page .dashboard-insights { margin: 0; }
+.app-shell .admin-dashboard-page :is(.dashboard-panel, .dashboard-balances button) {
+  border-radius: 16px;
+  box-shadow: none;
+  border: 1px solid #d9e6e1;
+}
+.app-shell .admin-dashboard-page .dashboard-insights > section { padding: 18px 24px; }
+.app-shell .admin-dashboard-page .dashboard-insights h2 { font-size: 20px; }
+.app-shell .admin-dashboard-page .recent-ledger .panel-head { margin-bottom: 2px; }
+.app-shell .admin-dashboard-page .recent-ledger td { padding-block: 10px; }
+@media (min-width: 1120px) {
+  .app-shell.admin-shell[data-current-page="dashboard"] { grid-template-columns: 230px minmax(0,1fr); }
+  .admin-shell[data-current-page="dashboard"] .sidebar { width: 230px; }
+  .admin-shell[data-current-page="dashboard"] .sidebar-workspace { display: none; }
+  .admin-shell[data-current-page="dashboard"] .sidebar nav { gap: 8px; }
+  .admin-shell[data-current-page="dashboard"] .sidebar nav button { min-height: 36px; padding-block: 5px; }
+  .admin-shell[data-current-page="dashboard"] .sidebar nav .sidebar-toggle { min-height: 24px; }
+  .admin-shell[data-current-page="dashboard"] .content { padding: 26px 36px; background: #f4f7f6; }
+  .app-shell .admin-dashboard-page .page-head h1 { font-size: 32px; }
+}
+.trend-plot li strong small { display: block; margin-top: 4px; }

@@ -5,7 +5,7 @@ import { query } from "../../db/pool.js";
 import { requireAuth, requireRole } from "../../middleware/auth.js";
 import { requireConsistentCycleReferences, requireUnlockedMonthFromBody } from "../../middleware/domainGuards.js";
 import { validate } from "../../middleware/validate.js";
-import { buildCommonInterestPreview, postCommonInterestRun } from "../../services/commonInterestService.js";
+import { getRunWithPool, poolMonthOrder, reviewCommonInterest, postCommonInterestRun } from "../../services/commonInterestService.js";
 import { enqueueActivity } from "../../services/notificationOutbox.js";
 
 export const commonInterestRouter = express.Router();
@@ -25,13 +25,7 @@ commonInterestRouter.get("/preview", requireRole("ADMIN", "AUDITOR"), async (req
       const month = await query(
         `SELECT id FROM cycle_months
          WHERE cycle_id = $1
-         ORDER BY
-           CASE status
-             WHEN 'DECLARATION_PERIOD' THEN 1
-             WHEN 'OPEN' THEN 2
-             ELSE 3
-           END,
-           month_number
+         ORDER BY ${poolMonthOrder}
          LIMIT 1`,
         [cycle.id]
       );
@@ -41,13 +35,12 @@ commonInterestRouter.get("/preview", requireRole("ADMIN", "AUDITOR"), async (req
     if (!cycleMonthId) return res.json({ data: null });
 
     const allocationMethod = req.query.allocationMethod || "NON_BORROWERS_AND_BELOW_MINIMUM_PROPORTIONAL";
-    const preview = await buildCommonInterestPreview({ query }, {
+    const preview = await reviewCommonInterest({ query }, {
       cycleId: cycle.id,
       cycleMonthId,
       allocationMethod,
     });
-    const existingRun = await query("SELECT * FROM common_interest_runs WHERE cycle_month_id = $1", [cycleMonthId]);
-    res.json({ data: { ...preview, existingRun: existingRun.rows[0] || null } });
+    res.json({ data: preview });
   } catch (error) {
     next(error);
   }
@@ -91,18 +84,18 @@ commonInterestRouter.post("/calculate", requireRole("ADMIN"), validate(z.object(
 
 commonInterestRouter.get("/runs/:cycleMonthId", async (req, res, next) => {
   try {
-    const run = await query("SELECT * FROM common_interest_runs WHERE cycle_month_id = $1", [req.params.cycleMonthId]);
-    const allocations = run.rows[0]
+    const run = await getRunWithPool(query, req.params.cycleMonthId);
+    const allocations = run
       ? await query(
           `SELECT cia.*, m.first_name, m.last_name
            FROM common_interest_allocations cia
            JOIN cycle_members cm ON cm.id = cia.cycle_member_id
            JOIN members m ON m.id = cm.member_id
            WHERE common_interest_run_id = $1`,
-          [run.rows[0].id]
+          [run.id]
         )
       : { rows: [] };
-    res.json({ data: run.rows[0] || null, allocations: allocations.rows });
+    res.json({ data: run, allocations: allocations.rows });
   } catch (error) {
     next(error);
   }

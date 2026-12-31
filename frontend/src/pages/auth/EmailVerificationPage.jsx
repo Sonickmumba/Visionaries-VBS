@@ -1,11 +1,10 @@
 import { useCountdown } from "./authFeedback.js";
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Mail, MailCheck, Send } from "lucide-react";
+import { ArrowLeft, Mail, Send } from "lucide-react";
 import { api } from "../../api/client.js";
 import { Alert, Button } from "../../components/ui/index.jsx";
 import { DevEmailLink } from "./DevEmailLink.jsx";
-import { AuthAccessField, AuthAccessShell } from "./AuthAccessShell.jsx";
-import "../../styles/auth.css";
+import { AccessSteps, AuthAccessField, AuthAccessShell } from "./AuthAccessShell.jsx";
 
 export async function verifyEmailToken({ token, authApi = api }) {
   return authApi("/auth/verify-email", { method: "POST", body: { token } });
@@ -33,12 +32,15 @@ export function EmailVerificationPage({ token = "", email = "", onBackToLogin, a
       .then((response) => {
         if (!active) return;
         setStatus("success");
-        setMessage(response.message || "Email verified. Awaiting membership approval.");
+        setMessage("Email verified. Awaiting membership approval.");
       })
       .catch((error) => {
         if (!active) return;
         setStatus("error");
-        setMessage(error.status === 409 ? "This link has already been used. Try signing in or check with your administrator about approval." : error.message || "Verification failed.");
+        setMessage(error.status === 409 || /already verified|already been used/i.test(error.message)
+          ? "This link has already been used. Try signing in or check with your administrator about approval."
+          : /expired|invalid/i.test(error.message) ? "This link is invalid or expired. Request a fresh link below."
+          : "Unable to check this link. Check your connection and try again.");
       });
     return () => {
       active = false;
@@ -55,12 +57,12 @@ export function EmailVerificationPage({ token = "", email = "", onBackToLogin, a
       const response = await resendVerificationEmail({ email: resendEmail, authApi });
       startCooldown(response.resendAfter ?? 60);
       setStatus("sent");
-      setMessage(response.message || "If the account needs verification, a new email will be sent.");
+      setMessage("If verification is needed, check your inbox and spam folder for the latest link.");
       setDelivery(response.delivery || null);
     } catch (error) {
       setStatus("error");
       startCooldown(error.retryAfter);
-      setMessage(error.message || "Could not resend verification email.");
+      setMessage("Unable to request another link. Please try again later.");
     } finally {
       setLoading(false);
     }
@@ -72,11 +74,11 @@ export function EmailVerificationPage({ token = "", email = "", onBackToLogin, a
       title={status === "success" ? "Email verified" : "Verify your email"}
       description={status === "success" ? "Your email address is confirmed." : status === "verifying" ? "We are securely checking your verification link." : "Enter your email to request a fresh verification link."}
       note={status === "success" ? "An administrator must approve your membership before you can sign in." : "Verification links are sent only to the email registered on your account."}
-      icon={MailCheck}
     >
+      <AccessSteps labels={["Created","Verify email","Approval","Activation"]} current={status === "success" ? 2 : 1} />
       <div className="grid gap-4">
         {status === "verifying" ? <Alert title="Checking link">Please wait while we verify your email.</Alert> : null}
-        {message ? <Alert tone={status === "success" || status === "sent" ? "success" : "danger"} title={status === "error" ? "Verification failed" : "Verification update"}>{message}</Alert> : null}
+        {message ? <Alert tone={status === "success" ? "success" : status === "sent" ? "info" : "danger"} title={status === "error" ? "Verification failed" : "Verification update"}>{message}</Alert> : null}
         <DevEmailLink delivery={delivery} />
 
         {status !== "success" && status !== "verifying" ? (

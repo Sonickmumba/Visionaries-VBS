@@ -22,7 +22,7 @@ async function remindBorrowers(client, month) {
        'metadata',jsonb_build_object('amount',b.outstanding::text,'day',$3::text))
      FROM balances b JOIN cycle_members cm ON cm.id=b.cycle_member_id
      JOIN members m ON m.id=cm.member_id JOIN users u ON u.id=m.user_id
-     WHERE cm.status='ACTIVE' AND u.is_active AND b.outstanding>0 AND b.paid IS NOT TRUE
+     WHERE participates_in_month(cm.id,cm.status,$1::uuid) AND u.is_active AND b.outstanding>0 AND b.paid IS NOT TRUE
        AND NOT EXISTS (SELECT FROM declarations d WHERE d.cycle_member_id=cm.id AND d.cycle_month_id=$1
          AND d.status IN ('SUBMITTED','APPROVED','LATE')
          AND (d.principal_repayment_amount>0 OR d.loan_interest_repayment_amount>0))`,

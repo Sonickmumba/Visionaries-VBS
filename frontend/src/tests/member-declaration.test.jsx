@@ -154,7 +154,7 @@ describe("member declaration screen", () => {
     const html = renderToStaticMarkup(<MemberDeclarationPage initialData={initialData} setPage={() => {}} />);
 
     expect(html).toContain("My Declaration");
-    expect(html).toContain("Submit Declaration");
+    expect(html).toContain("Review declaration");
     expect(html).toContain("Save Draft");
     expect(html).toContain("member-declaration-mobile");
     expect(html).toContain("Monthly Declaration");
@@ -202,4 +202,22 @@ it("keeps the active declaration available when the first history page belongs t
   expect(context.activeDeclarations).toEqual([declaration]);
   expect(context.declarations).toEqual([]);
   expect(memberApi).toHaveBeenCalledTimes(4);
+});
+
+it("allows repayments during an inactive gap and restores borrowing on rejoining", () => {
+  const member = {...activeMembership, status:"ACTIVE", participation_history:[
+    {from_month:2, previous_status:"ACTIVE"}, {from_month:3, previous_status:"INACTIVE"}]};
+  function screen(month_number) {
+    const month = {...selectedMonth,month_number};
+    const data = {...initialData, declarations:[], selectedMonth:month,months:[month],
+      cycleDetail:{members:[member],months:[month]}};
+    return renderToStaticMarkup(<MemberDeclarationPage initialData={data} />);
+  }
+  expect(screen(1)).not.toContain("Repayments only");
+  const gap = screen(2);
+  expect(gap).toContain("Repayments only");
+  expect(gap).not.toContain("Loan requests are always open");
+  expect(gap).toMatch(/Savings amount[^]*?<input[^>]*disabled/);
+  expect(gap).toMatch(/Loan request[^]*?<input[^>]*disabled/);
+  expect(screen(3)).not.toContain("Repayments only");
 });

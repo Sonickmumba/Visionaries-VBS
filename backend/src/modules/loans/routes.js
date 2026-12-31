@@ -1,3 +1,4 @@
+import { monthlyBalances } from "../../services/monthlyBalances.js";
 import { getPagination, paginationMeta } from "../../utils/pagination.js";
 import { requireReview } from "../reviews/routes.js";
 import { financialWrite, runIdempotent } from "../../services/idempotencyService.js";
@@ -47,14 +48,20 @@ async function assertPayoutWindow(client, cycleMonthId) {
 loansRouter.get("/requests", requireRole("ADMIN", "AUDITOR"), async (req, res, next) => {
   try {
     const pagination = getPagination(req.query);
+    const pendingCycleId = req.query.pendingCycleId;
+    if (pendingCycleId !== undefined && !z.string().uuid().safeParse(pendingCycleId).success) {
+      return res.status(400).json({ message: "Invalid cycle ID." });
+    }
+    const scope = pendingCycleId ? "WHERE lr.cycle_id = $3 AND lr.status = 'PENDING'" : "";
     const { rows: [totals] } = await query(
       `SELECT count(*) AS total, count(*) FILTER (WHERE lr.status='PENDING') AS pending,
         count(*) FILTER (WHERE lr.status='APPROVED') AS approved, count(ld.id) AS disbursed,
-        coalesce(sum(lr.requested_amount),0) AS requested
-       FROM loan_requests lr LEFT JOIN loan_disbursements ld ON ld.loan_request_id=lr.id`);
+        coalesce(sum(lr.requested_amount),0) AS requested,
+        count(*) FILTER (WHERE lr.cycle_id = $1 AND lr.status='PENDING') AS cycle_pending
+       FROM loan_requests lr LEFT JOIN loan_disbursements ld ON ld.loan_request_id=lr.id`, [pendingCycleId || null]);
     const { rows } = await query(
       `WITH page AS (
-         SELECT * FROM loan_requests ORDER BY requested_at DESC,id DESC LIMIT $1 OFFSET $2
+         SELECT lr.* FROM loan_requests lr ${scope} ORDER BY requested_at DESC,id DESC LIMIT $1 OFFSET $2
        ), borrowed AS (
          SELECT lt.cycle_member_id, sum(lt.amount) AS amount FROM ledger_transactions lt
          WHERE lt.cycle_member_id IN (SELECT cycle_member_id FROM page)
@@ -68,8 +75,8 @@ loansRouter.get("/requests", requireRole("ADMIN", "AUDITOR"), async (req, res, n
        JOIN members m ON m.id=cm.member_id
        LEFT JOIN borrowed b ON b.cycle_member_id=cm.id
        LEFT JOIN loan_disbursements ld ON ld.loan_request_id=lr.id
-       ORDER BY lr.requested_at DESC,lr.id DESC`, [pagination.limit,pagination.offset]);
-    res.json({ data: rows, totals, pagination: paginationMeta({ ...pagination, total: totals.total }) });
+       ORDER BY lr.requested_at DESC,lr.id DESC`, [pagination.limit, pagination.offset, ...(pendingCycleId ? [pendingCycleId] : [])]);
+    res.json({ data: rows, totals, pagination: paginationMeta({ ...pagination, total: pendingCycleId ? totals.cycle_pending : totals.total }) });
   } catch (error) {
     next(error);
   }
@@ -400,12 +407,56 @@ loansRouter.post("/repayments", requireRole("ADMIN"), validate(z.object({
   }
 });
 
+// Both views read the same ledger expression, including reversal exclusions.
+const balanceSql = `COALESCE(SUM(CASE WHEN lt.transaction_type IN ('LOAN_DISBURSEMENT','LOAN_TOP_UP','CONVERTED_PENALTY_LOAN','LOAN_INTEREST_ASSESSMENT') AND rev.id IS NULL THEN lt.amount ELSE 0 END),0)
+          - COALESCE(SUM(CASE WHEN lt.transaction_type IN ('PRINCIPAL_REPAYMENT','LOAN_INTEREST_REPAYMENT') AND rev.id IS NULL THEN lt.amount ELSE 0 END),0)`;
+
+loansRouter.get("/activity", requireRole("ADMIN", "AUDITOR"), async (req, res, next) => {
+  try {
+    const cycleId = z.string().uuid().parse(req.query.cycleId);
+    const active = z.enum(["active", "repayments"]).parse(req.query.view) === "active";
+    const { limit, offset } = getPagination(req.query, { defaultLimit: 25, maxLimit: 50 });
+    const activity = active
+      ? `SELECT lt.cycle_member_id, ${balanceSql} AS amount
+         FROM ledger_transactions lt LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id=lt.id
+         WHERE lt.cycle_id=$1 AND lt.transaction_type IN ('LOAN_DISBURSEMENT','LOAN_TOP_UP',
+           'CONVERTED_PENALTY_LOAN','LOAN_INTEREST_ASSESSMENT','PRINCIPAL_REPAYMENT','LOAN_INTEREST_REPAYMENT')
+         GROUP BY lt.cycle_member_id HAVING ${balanceSql} > 0
+         ORDER BY lt.cycle_member_id LIMIT $2 OFFSET $3`
+      : `SELECT lt.cycle_member_id, lt.id, lt.posted_at, lt.transaction_type, lt.amount,
+           EXISTS(SELECT 1 FROM ledger_transactions rev WHERE rev.reversed_transaction_id=lt.id) AS reversed
+         FROM ledger_transactions lt WHERE lt.cycle_id=$1
+           AND lt.transaction_type IN ('PRINCIPAL_REPAYMENT','LOAN_INTEREST_REPAYMENT')
+         ORDER BY lt.posted_at DESC, lt.id DESC LIMIT $2 OFFSET $3`;
+    const { rows } = await query(`WITH activity AS (${activity})
+      SELECT a.*, m.first_name, m.last_name FROM activity a
+      JOIN cycle_members cm ON cm.id=a.cycle_member_id JOIN members m ON m.id=cm.member_id
+      ORDER BY ${active ? "a.cycle_member_id" : "a.posted_at DESC, a.id DESC"}`, [cycleId, limit+1, offset]);
+    res.json({ data: rows.slice(0,limit), hasMore:rows.length > limit });
+  } catch (error) { next(error); }
+});
+
+loansRouter.get("/member/:cycleMemberId/requests", requireCycleMemberAccessFromParam(), async (req, res, next) => {
+  try {
+    const { limit, offset } = getPagination(req.query, { defaultLimit: 20, maxLimit: 50 });
+    const { rows } = await query(`SELECT lr.id, lr.requested_at, lr.requested_amount, lr.status,
+        lr.approved_amount, EXISTS (SELECT 1 FROM loan_disbursements d
+          WHERE d.loan_request_id=lr.id) AS is_disbursed
+      FROM loan_requests lr WHERE lr.cycle_member_id=$1
+      ORDER BY lr.requested_at DESC, lr.id DESC LIMIT $2 OFFSET $3`,
+      [req.params.cycleMemberId, limit + 1, offset]);
+    res.json({ data: rows.slice(0, limit), hasMore: rows.length > limit });
+  } catch (error) { next(error); }
+});
+
 loansRouter.get("/member/:cycleMemberId", requireCycleMemberAccessFromParam(), async (req, res, next) => {
   try {
     const { rows } = await query(
-      `SELECT * FROM ledger_transactions
+      `SELECT lt.*, EXISTS (SELECT 1 FROM ledger_transactions rev
+         WHERE rev.reversed_transaction_id=lt.id) AS reversed
+       FROM ledger_transactions lt
        WHERE cycle_member_id = $1 AND transaction_type IN ('LOAN_DISBURSEMENT','LOAN_TOP_UP','CONVERTED_PENALTY_LOAN','PRINCIPAL_REPAYMENT','LOAN_INTEREST_ASSESSMENT','LOAN_INTEREST_REPAYMENT')
-       ORDER BY posted_at DESC`,
+       ORDER BY posted_at DESC, id DESC`,
       [req.params.cycleMemberId]
     );
     const summary = await query(
@@ -417,14 +468,14 @@ loansRouter.get("/member/:cycleMemberId", requireCycleMemberAccessFromParam(), a
         COALESCE(SUM(CASE WHEN lt.transaction_type = 'LOAN_INTEREST_ASSESSMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS interest_assessed,
         COALESCE(SUM(CASE WHEN lt.transaction_type = 'PRINCIPAL_REPAYMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS principal_repaid,
         COALESCE(SUM(CASE WHEN lt.transaction_type = 'LOAN_INTEREST_REPAYMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS interest_repaid,
-        COALESCE(SUM(CASE WHEN lt.transaction_type IN ('LOAN_DISBURSEMENT','LOAN_TOP_UP','CONVERTED_PENALTY_LOAN','LOAN_INTEREST_ASSESSMENT') AND rev.id IS NULL THEN lt.amount ELSE 0 END),0)
-          - COALESCE(SUM(CASE WHEN lt.transaction_type IN ('PRINCIPAL_REPAYMENT','LOAN_INTEREST_REPAYMENT') AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS outstanding_balance
+        ${balanceSql} AS outstanding_balance
        FROM ledger_transactions lt
        LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id = lt.id
        WHERE lt.cycle_member_id = $1`,
       [req.params.cycleMemberId]
     );
-    res.json({ data: rows, summary: summary.rows[0] });
+    res.json({ data: rows, snapshots: req.query.monthly === "1" ? await monthlyBalances(req.params.cycleMemberId) : undefined,
+      summary: summary.rows[0] });
   } catch (error) {
     next(error);
   }

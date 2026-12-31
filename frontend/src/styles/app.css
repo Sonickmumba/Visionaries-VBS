@@ -1,27 +1,27 @@
 :root {
-  font-family: Poppins, Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  color: #1F2933;
-  background: #F7F4EE;
-  --palette-deep-forest: #0D3B2E;
-  --palette-emerald: #127A5A;
-  --palette-gold: #D9A227;
-  --palette-cream: #F7F4EE;
-  --palette-light-gray: #E6E8EB;
-  --palette-dark-charcoal: #1F2933;
-  --palette-soft-red: #E25D5D;
-  --text: #1F2933;
-  --muted: #68727D;
-  --surface: #FFFFFF;
+  font-family: var(--ui-font, system-ui, sans-serif);
+  color: var(--ui-charcoal);
+  background: var(--ui-cream);
+  --palette-deep-forest: var(--ui-forest);
+  --palette-emerald: var(--ui-emerald);
+  --palette-gold: var(--ui-gold);
+  --palette-cream: var(--ui-cream);
+  --palette-light-gray: var(--ui-mist);
+  --palette-dark-charcoal: var(--ui-charcoal);
+  --palette-soft-red: var(--ui-alert);
+  --text: var(--ui-charcoal);
+  --muted: var(--ui-muted);
+  --surface: var(--ui-paper);
   --surface-subtle: #F3F5F4;
-  --line: #E6E8EB;
-  --brand-green: #127A5A;
-  --brand-green-deep: #0D3B2E;
-  --brand-teal: #127A5A;
-  --brand-gold: #D9A227;
-  --brand-gold-soft: #F7F4EE;
-  --semantic-info: #2F6FB0;
-  --semantic-violet: #6D5BD0;
-  --semantic-teal: #0F766E;
+  --line: var(--ui-mist);
+  --brand-green: var(--ui-emerald);
+  --brand-green-deep: var(--ui-forest);
+  --brand-teal: var(--ui-emerald);
+  --brand-gold: var(--ui-gold);
+  --brand-gold-soft: var(--ui-cream);
+  --semantic-info: var(--ui-info);
+  --semantic-violet: var(--ui-violet);
+  --semantic-teal: var(--ui-teal);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 }
@@ -1350,3 +1350,35 @@ th {
     padding-bottom: 238px;
   }
 }
+
+.access-welcome {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 28px;
+  background: #043527 center 42% / auto 110svh no-repeat;
+  color: white;
+  padding: 40px 16px;
+  text-align: center;
+}
+.access-welcome:has(button) { justify-content: space-between; padding-block: 9svh max(9svh, env(safe-area-inset-bottom)); }
+.access-welcome .brand-wordmark { color: white; text-align: left; gap: 5px; }
+.access-welcome .brand-wordmark small { color: white; }
+.access-welcome h1 { margin: 0 0 auto; font-size: clamp(26px, 6vw, 40px); line-height: 1.25; }
+.access-welcome h1 span { color: #ffd264; }
+.access-welcome button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: min(320px, 100%);
+  min-height: 52px;
+  border: 0;
+  border-radius: 10px;
+  background: white;
+  color: var(--ui-forest);
+  font-weight: 700;
+}
+.access-welcome .splash-progress { position: static; margin: 14px auto; transform: none; }

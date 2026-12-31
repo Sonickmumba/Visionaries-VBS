@@ -395,10 +395,16 @@ describe("QA-001 end-to-end admin workflow", () => {
       .mockResolvedValueOnce(okRows([{ ...cycle, status: "ACTIVE" }]))
       .mockResolvedValueOnce(okRows([month]))
       .mockResolvedValueOnce(okRows([{ savings: "15000", loans: "5000", common_interest: "0", penalties: "100" }]))
-      .mockResolvedValueOnce(okRows([{ count: 0 }]))
+      .mockResolvedValueOnce(okRows([{
+        count: 0,
+        active_members: 30, month_count: 6,
+        savings_history: [{ month: 1, amount: "17250.0000", outstanding: "5000" }],
+        recent_activity: [{ member: "Test Member", type: "SAVINGS_DEPOSIT", amount: "15000.00", status: "Posted", date: "2026-07-01" }],
+      }]))
       .mockResolvedValueOnce(okRows([{ total: 1, approved: 1, awaiting_review: 0, missed: 0, cancelled: 0, current_month_approved: 1, current_month_missed: 0 }]))
       .mockResolvedValueOnce(okRows([{
-        pool_contributions: "15000",
+        status: "LOCKED", pool_contributions: "15000",
+        contributions: "15000", loans: "5000", expenses: "0",
         loans_issued: "5000",
         unborrowed_money: "10000",
         common_interest_pool: "1500",
@@ -406,6 +412,19 @@ describe("QA-001 end-to-end admin workflow", () => {
       }]));
     const dashboard = await inject({ url: "/api/reports/dashboard" });
     expect(dashboard.status).toBe(200);
+    expect(dashboard.body.data).toMatchObject({ activeMembers: 30, monthCount: 6 });
+    expect(dashboard.body.data.savingsHistory).toEqual([{ month: 1, amount: "17250.0000", outstanding: "5000" }]);
+    expect(dashboard.body.data.recentActivity[0]).toMatchObject({ member: "Test Member", amount: "15000.00", status: "Posted" });
+    const invalid = await inject({ url: "/api/loans/requests?pendingCycleId=invalid" });
+    expect(invalid.status).toBe(400);
+    mocks.query.mockResolvedValueOnce(okRows([{ total: "130", cycle_pending: "2" }]))
+      .mockResolvedValueOnce(okRows([]));
+    const pendingPage = await inject({ url: "/api/loans/requests?pendingCycleId=" + ids.cycle });
+    expect(pendingPage.status).toBe(200);
+    expect(pendingPage.body.pagination.totalPages).toBe(1);
+    expect(mocks.query.mock.calls.at(-1)[0]).toContain("lr.cycle_id = $3 AND lr.status = 'PENDING'");
+    expect(mocks.query.mock.calls.at(-1)[1][2]).toBe(ids.cycle);
+
     expect(dashboard.body.data.totals.savings).toBe("15000");
     expect(dashboard.body.data.declarationStats.approved).toBe(1);
     expect(dashboard.body.data.financialPosition.unborrowed_money).toBe("10000");

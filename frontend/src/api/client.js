@@ -37,6 +37,23 @@ function fetchCsrfToken() {
 // Keep the same key for concurrent submits and ambiguous network failures.
 // A confirmed response completes the intent, allowing another identical payment.
 const pending = new Map();
+const closingJobs = new Map();
+
+// A resumed status GET can finish the original pending intent after a reload.
+// Keep the retry key until this exact job reaches a terminal state.
+function settleClosingJob(jobId) {
+  const slot = "vb:job:" + jobId;
+  let ref = closingJobs.get(jobId);
+  closingJobs.delete(jobId);
+  try {
+    ref ??= JSON.parse(globalThis.sessionStorage?.getItem(slot) || "null");
+    globalThis.sessionStorage?.removeItem(slot);
+    if (ref?.intent?.startsWith("vb:pending:") && globalThis.sessionStorage?.getItem(ref.intent) === ref.key) {
+      globalThis.sessionStorage.removeItem(ref.intent);
+    }
+  } catch { /* In-memory retry tracking still works in private mode. */ }
+  if (ref && pending.get(ref.intent)?.key === ref.key) pending.delete(ref.intent);
+}
 const financial = /^\/(notifications\/announcements|expenses|loans|declarations|contributions|savings|penalties|monthly-closing|ledger|overrides|shareout|common-interest)(\/|$)/;
 
 export async function api(path, options = {}) {
@@ -53,14 +70,22 @@ export async function api(path, options = {}) {
   try { if (digest) saved = globalThis.sessionStorage?.getItem(intent); } catch { /* private mode */ }
   const entry = pending.get(intent) || { key: saved || hex(crypto.getRandomValues(new Uint8Array(16))) };
   function complete() {
-    pending.delete(intent);
-    try { if (digest) globalThis.sessionStorage?.removeItem(intent); } catch { /* private mode */ }
+    if (pending.get(intent) === entry) pending.delete(intent);
+    try { if (digest && globalThis.sessionStorage?.getItem(intent) === entry.key) globalThis.sessionStorage.removeItem(intent); } catch { /* private mode */ }
   }
   if (entry.promise) return entry.promise;
   pending.set(intent, entry);
   try { if (digest) globalThis.sessionStorage?.setItem(intent, entry.key); } catch { /* keep in memory */ }
   entry.promise = send(path, {
     ...options, headers: { ...options.headers, "Idempotency-Key": entry.key },
+    onClosingJob(jobId) {
+      const ref = { intent, key:entry.key };
+      closingJobs.set(jobId, ref);
+      try {
+        if (digest) globalThis.sessionStorage?.setItem("vb:job:" + jobId, JSON.stringify(ref));
+      } catch { /* Storage is optional. */ }
+      options.onClosingJob?.(jobId);
+    },
   }).then(data => {
     complete();
     return data;
@@ -86,8 +111,9 @@ async function send(path, options, retried = false) {
     if (start !== generation) throw new Error("Session changed. Please try again.");
   }
 
+  const { onClosingJob, ...requestOptions } = options;
   const response = await fetch(`${API_URL}${path}`, {
-    ...options,
+    ...requestOptions,
     method,
     headers,
     credentials: "include",
@@ -100,12 +126,17 @@ async function send(path, options, retried = false) {
   if (start !== generation && (path === "/auth/me" || authChanges.has(path))) {
     throw new Error("Session changed. Please try again.");
   }
+  if (response.ok && method === "GET" && path.startsWith("/monthly-closing/jobs/") &&
+      ["COMPLETED","FAILED"].includes(data.status)) {
+    settleClosingJob(path.split("/").at(-1));
+  }
   if (response.status === 202 && data.jobId) {
+    onClosingJob?.(data.jobId);
     for (let i = 0; i < 180; i++) {
       await new Promise(resolve => setTimeout(resolve, Math.min(3000, 300 * (i + 1))));
       const job = await send("/monthly-closing/jobs/" + data.jobId, {});
       if (job.status === "COMPLETED") return { data: job.result };
-      if (job.status === "FAILED") throw Object.assign(new Error(job.error), { status: 409 });
+      if (job.status === "FAILED") throw Object.assign(new Error(job.error), { status: 409, jobFailed:true });
     }
     throw new Error("Closing is still pending. Retry with the same settings to check its status.");
   }
@@ -139,7 +170,7 @@ async function send(path, options, retried = false) {
   }
   if (!response.ok) {
     throw Object.assign(new Error(data.error || "Request failed"), {
-      status: response.status, retryAfter: data.details?.retryAfter,
+      status: response.status, retryAfter: data.details?.retryAfter, code: data.details?.code,
     });
   }
   return data;

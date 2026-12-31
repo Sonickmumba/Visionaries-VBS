@@ -1,3 +1,12 @@
+import { useNotificationReady } from "../../contexts/NotificationDestination.jsx";
+import { FinancialReview } from "../../components/ui/FinancialReview.jsx";
+import { LoanActivity } from "../../components/ui/LoanActivity.jsx";
+import { MonthlyBalances } from "../../components/ui/MonthlyBalances.jsx";
+import { financialError, financialMessages } from "../../utils/financialFeedback.js";
+import { AdminButton } from "../../contexts/WorkspaceRole.jsx";
+import { TransactionFeedback } from "../../components/ui/index.jsx";
+import { hasAmount, money } from "../../utils/money.js";
+import { PeriodSummary } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   BadgeDollarSign,
@@ -28,7 +37,6 @@ import {
 import { Page } from "../../layouts/AppLayouts.jsx";
 import "../../styles/loans.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const dateOnly = (value) => value ? String(value).slice(0, 10) : "-";
 
 const REQUEST_FORM = {
@@ -179,7 +187,7 @@ function DetailValue({ label, value }) {
 }
 
 function LoanHero({ context, metrics }) {
-  const requestedTotal = metrics.find((metric) => metric.title === "Requested Total")?.value || money(0);
+  const requestedTotal = metrics.find((metric) => metric.title === "Requested Total")?.value ?? "—";
   return (
     <section className="loan-hero mb-4 grid gap-4 rounded-mobile bg-gradient-to-br from-forest via-emerald to-forest p-5 text-cream shadow-lift md:grid-cols-[minmax(0,1fr)_auto]" aria-label="Loan desk overview">
       <div>
@@ -233,7 +241,7 @@ function LoanLedger({ ledger }) {
       <div className="loan-ledger-hero mb-3.5 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
         <div>
           <span className="text-xs font-black uppercase text-emerald">Ledger Detail</span>
-          <h2 className="my-0.5 text-xl font-extrabold text-charcoal">Member Loan Ledger</h2>
+          <h2 className="my-0.5 text-xl font-extrabold text-charcoal">Member Loan Ledger{ledger.owner && " · " + memberName(ledger.owner)}</h2>
           <p className="m-0 text-sm font-extrabold text-charcoal/75">Disbursements, interest, repayments, and outstanding balance.</p>
         </div>
         <Badge text={`Outstanding ${money(summary.outstanding_balance)}`} tone={Number(summary.outstanding_balance || 0) > 0 ? "amber" : "green"} />
@@ -248,11 +256,12 @@ function LoanLedger({ ledger }) {
         <DetailValue label="Interest Repaid" value={money(summary.interest_repaid)} />
         <DetailValue label="Outstanding Balance" value={money(summary.outstanding_balance)} />
       </div>
+      <MonthlyBalances loan snapshots={ledger?.snapshots} />
       <DataTable
         columns={["Date", "Type", "Amount", "Description", "Reference"]}
         rows={(ledger?.data || []).map((item) => [
           dateOnly(item.posted_at),
-          item.transaction_type,
+          item.reversed ? item.transaction_type + " · Reversed" : item.transaction_type,
           money(item.amount),
           item.description || "-",
           item.reference || item.id,
@@ -308,7 +317,7 @@ function RepaymentForm({ form, setForm, context, errors }) {
           error={errors.cycleMemberId}
           options={(context.members || []).map((member) => ({
             value: member.cycle_member_id,
-            label: `${memberName(member)}${member.member_code ? ` (${member.member_code})` : ""}`,
+            label: `${memberName(member)}${member.settlementOnly ? " (repayment only)" : ""}${member.member_code ? ` (${member.member_code})` : ""}`,
           }))}
         />
         <CurrencyInput label="Principal repayment" value={form.principalAmount} onChange={set("principalAmount")} error={errors.principalAmount} />
@@ -320,6 +329,7 @@ function RepaymentForm({ form, setForm, context, errors }) {
 }
 
 export function LoanScreensPage({
+  pendingCycleId,
   loansApi = api,
   initialRequests = undefined,
   initialContext = undefined,
@@ -332,6 +342,7 @@ export function LoanScreensPage({
   const [approvedAmount, setApprovedAmount] = useState("");
   const [rejectionReason, setRejectionReason] = useState("");
   const [activeTab, setActiveTab] = useState(initialLedger ? "ledger" : "queue");
+  const [review, setReview] = useState(null);
   const [modal, setModal] = useState("");
   const [requestForm, setRequestForm] = useState({ ...REQUEST_FORM });
   const [repaymentForm, setRepaymentForm] = useState({ ...REPAYMENT_FORM });
@@ -339,24 +350,31 @@ export function LoanScreensPage({
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(initialRequests === undefined);
+  useNotificationReady(!loading && !error && Boolean(context.cycle));
   const [busy, setBusy] = useState("");
 
   const [page, setPage] = useState(1);
   const [pageCount, setPageCount] = useState(1);
   const [totals, setTotals] = useState(null);
-  async function loadRequests(nextPage = page) {
+  const [pendingOnly, setPendingOnly] = useState(Boolean(pendingCycleId));
+  async function loadRequests(nextPage = page, filtered = pendingOnly) {
     if (!Number.isInteger(nextPage)) nextPage = page;
     setLoading(true);
     setError("");
     try {
-      const response = await loansApi(`/loans/requests?page=${nextPage}&limit=50`);
+      const scope = filtered ? "&pendingCycleId=" + encodeURIComponent(pendingCycleId) : "";
+      const response = await loansApi(`/loans/requests?page=${nextPage}&limit=50${scope}`);
+      setPendingOnly(filtered);
+      if (filtered && nextPage > 1 && !response.data?.length) {
+        return await loadRequests(1, filtered);
+      }
       setPage(nextPage);
       setPageCount(response.pagination?.totalPages || 1);
       setTotals(response.totals);
       setRequests(response.data || []);
-      if (selected) setSelected((response.data || []).find((item) => item.id === selected.id) || selected);
+      setSelected(current => current && (response.data || []).find(item => item.id === current.id) || null);
     } catch (err) {
-      setError(err.message || "Loan requests could not load.");
+      setError(financialMessages[financialError(err, "calculation")]);
     } finally {
       setLoading(false);
     }
@@ -385,6 +403,8 @@ export function LoanScreensPage({
     setError("");
   }
 
+  const repaymentMembers = [...(context.members || []), ...(context.settlementMembers || [])];
+
   function openNewRequest() {
     const firstMember = context.members?.[0];
     setRequestForm({ ...REQUEST_FORM, cycleMemberId: firstMember?.cycle_member_id || "" });
@@ -393,7 +413,7 @@ export function LoanScreensPage({
   }
 
   function openRepayment() {
-    const memberId = selected?.cycle_member_id || context.members?.[0]?.cycle_member_id || "";
+    const memberId = selected?.cycle_member_id || repaymentMembers[0]?.cycle_member_id || "";
     setRepaymentForm({ ...REPAYMENT_FORM, cycleMemberId: memberId });
     setErrors({});
     setModal("repayment");
@@ -412,7 +432,7 @@ export function LoanScreensPage({
       await loadRequests();
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
-      else setError(err.message || "Loan request could not be created.");
+      else setError(financialMessages[financialError(err)]);
     } finally {
       setBusy("");
     }
@@ -420,19 +440,30 @@ export function LoanScreensPage({
 
   async function submitRepayment(event) {
     event.preventDefault();
+    const validation = validateRepaymentForm(repaymentForm, context);
+    if (Object.keys(validation).length) return setErrors(validation);
+    const member = repaymentMembers.find(item => item.cycle_member_id === repaymentForm.cycleMemberId);
+    setReview({
+      action:"Loan repayment", subject:memberName(member), period:context.cycle.name + " · Month " + context.cycleMonth.month_number,
+      amounts:[{label:"Principal", value:repaymentForm.principalAmount || 0}, {label:"Interest", value:repaymentForm.interestAmount || 0}],
+      consequence:"This posts the repayment to the member’s loan ledger.", confirm:postRepayment
+    });
+  }
+
+  async function postRepayment() {
     setBusy("repayment");
     setErrors({});
     setMessage("");
     setError("");
     try {
-      await postLoanRepayment({ form: repaymentForm, context, loansApi });
+      const response = await postLoanRepayment({ form: repaymentForm, context, loansApi });
       setModal("");
-      setMessage("Loan repayment posted.");
+      setMessage({ title: "Loan repayment posted.", member: memberName(repaymentMembers.find(row => row.cycle_member_id === repaymentForm.cycleMemberId)), record: response?.data, month: context?.cycleMonth?.month_number, operator: response?.data?.recorded_by_name, date: response?.data?.created_at });
       await loadRequests();
       if (repaymentForm.cycleMemberId) await loadMemberLedger(repaymentForm.cycleMemberId);
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
-      else setError(err.message || "Loan repayment could not be posted.");
+      else setError(financialMessages[financialError(err)]);
     } finally {
       setBusy("");
     }
@@ -450,7 +481,7 @@ export function LoanScreensPage({
       await loadRequests();
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
-      else setError(err.message || "Loan request could not be approved.");
+      else setError(financialMessages[financialError(err)]);
     } finally {
       setBusy("");
     }
@@ -468,7 +499,7 @@ export function LoanScreensPage({
       await loadRequests();
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
-      else setError(err.message || "Loan request could not be rejected.");
+      else setError(financialMessages[financialError(err)]);
     } finally {
       setBusy("");
     }
@@ -476,17 +507,27 @@ export function LoanScreensPage({
 
   async function disburseRequest() {
     if (!selected) return;
+    setReview({
+      action:"Loan disbursement", subject:memberName(selected),
+      period:selected.month_number ? "Month " + selected.month_number : undefined,
+      amounts:[{label:"Approved amount", value:selected.approved_amount}],
+      consequence:"This adds the approved amount to the member’s debt after any required second approval.",
+      confirm:postDisbursement
+    });
+  }
+
+  async function postDisbursement() {
     setBusy("disburse");
     setMessage("");
     setError("");
     try {
-      await disburseLoanRequest({ request: selected, loansApi });
-      setMessage("Loan disbursed and posted to ledger.");
+      const response = await disburseLoanRequest({ request: selected, loansApi });
+      setMessage({ title: "Loan disbursed and posted to ledger.", member: memberName(selected), record: response?.data, month: selected.month_number ?? (selected.cycle_month_id === context?.cycleMonth?.id ? context?.cycleMonth?.month_number : undefined), operator: response?.data?.recorded_by_name, date: response?.data?.created_at });
       await loadRequests();
       await loadMemberLedger(selected.cycle_member_id);
     } catch (err) {
-      if (err.reviewId) { setMessage(err.message); setSelected(null); }
-      else setError(err.message || "Loan could not be disbursed.");
+      if (err.reviewId) { setMessage({ reviewId: err.reviewId }); setSelected(null); }
+      else setError(financialMessages[financialError(err)]);
     } finally {
       setBusy("");
     }
@@ -496,11 +537,13 @@ export function LoanScreensPage({
     setBusy(`ledger-${cycleMemberId}`);
     setError("");
     try {
-      const response = await loansApi(`/loans/member/${cycleMemberId}`);
-      setLedger(response);
+      const response = await loansApi(`/loans/member/${cycleMemberId}?monthly=1`);
+      const owner = [...repaymentMembers, ...requests].find(item => item.cycle_member_id === cycleMemberId);
+      setLedger({ ...response, owner });
+      setSelected(null);
       setActiveTab("ledger");
     } catch (err) {
-      setError(err.message || "Member loan ledger could not load.");
+      setError(financialMessages[financialError(err, "calculation")]);
     } finally {
       setBusy("");
     }
@@ -510,12 +553,14 @@ export function LoanScreensPage({
     const pending = totals ? Number(totals.pending) : requests.filter((request) => request.status === "PENDING").length;
     const approved = totals ? Number(totals.approved) : requests.filter((request) => request.status === "APPROVED").length;
     const disbursed = totals ? Number(totals.disbursed) : requests.filter((request) => request.is_disbursed).length;
-    const requestedTotal = totals ? Number(totals.requested) : requests.reduce((sum, request) => sum + Number(request.requested_amount || 0), 0);
+    const requestedTotal = totals ? totals.requested
+      : requests.length && requests.every(request => hasAmount(request.requested_amount))
+        ? requests.reduce((sum, request) => sum + Number(request.requested_amount), 0) : null;
     return [
       { title: "Pending", value: pending, note: "Needs review", tone: "amber", icon: ClipboardList },
       { title: "Approved", value: approved, note: "Ready for payout", tone: "blue", icon: CheckCircle2 },
       { title: "Disbursed", value: disbursed, note: "Posted to ledger", icon: Banknote },
-      { title: "Requested Total", value: money(requestedTotal), note: "All requests", tone: "teal", icon: BadgeDollarSign },
+      { title: "Requested Total", value: money(requestedTotal), note: totals ? "All matching requests" : "This page", tone: "teal", icon: BadgeDollarSign },
     ];
   }, [requests,totals]);
 
@@ -525,29 +570,32 @@ export function LoanScreensPage({
       className="loans-page grid gap-0"
       actions={(
         <>
-          <Button type="button" icon={RefreshCw} onClick={loadRequests} loading={loading}>Refresh</Button>
-          <Button type="button" variant="secondary" icon={Banknote} onClick={openNewRequest}>Create Loan Request</Button>
-          <Button type="button" variant="secondary" icon={Send} onClick={openRepayment}>Record Repayment</Button>
+          <Button type="button" icon={RefreshCw} onClick={() => loadRequests()} loading={loading}>Refresh</Button>
+          <AdminButton type="button" variant="secondary" icon={Banknote} onClick={openNewRequest}>Create Loan Request</AdminButton>
+          <AdminButton type="button" variant="secondary" icon={Send} onClick={openRepayment}>Record Repayment</AdminButton>
         </>
       )}
     >
+      <PeriodSummary cycle={context?.cycle} month={context?.cycleMonth} scope="No active month" />
       <LoanHero context={context} metrics={metrics} />
 
-      {message ? <Alert tone="success" title="Loan action complete">{message}</Alert> : null}
+      <TransactionFeedback message={message} onDone={() => setMessage("")} />
       {error ? <Alert tone="danger" title="Loan action failed">{error}</Alert> : null}
       {errors.context ? <Alert tone="danger" title="Loan context unavailable">{errors.context}</Alert> : null}
 
       <div className="admin-mobile-action-row loan-mobile-actions mobile-only flex gap-2" aria-label="Loan quick actions">
-        <Button type="button" icon={RefreshCw} onClick={loadRequests} loading={loading}>Refresh</Button>
-        <Button type="button" variant="secondary" icon={Banknote} onClick={openNewRequest}>Create</Button>
-        <Button type="button" variant="secondary" icon={Send} onClick={openRepayment}>Repayment</Button>
+        <Button type="button" icon={RefreshCw} onClick={() => loadRequests()} loading={loading}>Refresh</Button>
+        <AdminButton type="button" variant="secondary" icon={Banknote} onClick={openNewRequest}>Create</AdminButton>
+        <AdminButton type="button" variant="secondary" icon={Send} onClick={openRepayment}>Repayment</AdminButton>
       </div>
 
       <div className="metrics loan-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {metrics.map((metric) => <Card key={metric.title} {...metric} />)}
       </div>
 
-      <Modal
+      {review && <FinancialReview {...review} onCancel={() => setReview(null)}
+        onConfirm={async () => { try { await review.confirm(); } finally { setReview(null); } }} />}
+      {!review && <Modal
         open={Boolean(selected)}
         title="Loan Request Details"
         size="lg"
@@ -583,31 +631,47 @@ export function LoanScreensPage({
                 <Field label="Rejection reason" value={rejectionReason} onChange={setRejectionReason} error={errors.rejectionReason} placeholder="Required when rejecting" />
               </div>
               <div className="button-row flex flex-wrap items-center gap-2.5">
-                <Button type="button" icon={CheckCircle2} onClick={approveRequest} disabled={selected.status === "REJECTED" || selected.is_disbursed} loading={busy === "approve"}>Approve</Button>
-                <Button type="button" variant="danger" icon={XCircle} onClick={rejectRequest} disabled={selected.status !== "PENDING" || selected.is_disbursed} loading={busy === "reject"}>Reject</Button>
-                <Button type="button" icon={Banknote} onClick={disburseRequest} disabled={selected.status !== "APPROVED" || selected.is_disbursed} loading={busy === "disburse"}>Disburse Loan</Button>
+                <AdminButton type="button" icon={CheckCircle2} onClick={approveRequest} disabled={selected.status === "REJECTED" || selected.is_disbursed} loading={busy === "approve"}>Approve</AdminButton>
+                <AdminButton type="button" variant="danger" icon={XCircle} onClick={rejectRequest} disabled={selected.status !== "PENDING" || selected.is_disbursed} loading={busy === "reject"}>Reject</AdminButton>
+                <AdminButton type="button" icon={Banknote} onClick={disburseRequest} disabled={selected.status !== "APPROVED" || selected.is_disbursed} loading={busy === "disburse"}>Disburse Loan</AdminButton>
                 <Button type="button" variant="secondary" onClick={() => loadMemberLedger(selected.cycle_member_id)} loading={busy === `ledger-${selected.cycle_member_id}`}>View Member Ledger</Button>
                 <Button type="button" variant="secondary" onClick={() => setSelected(null)}>Close Detail</Button>
               </div>
             </section>
           </div>
         ) : null}
-      </Modal>
+      </Modal>}
 
       <Tabs
         active={activeTab}
         onChange={setActiveTab}
         label="Loan tabs"
         tabs={[
-          { id: "queue", label: "Approval Queue" },
-          { id: "ledger", label: "Member Ledger" },
+          { id: "overview", label: "Overview" },
+          { id: "queue", label: "Requests" },
+          { id: "active", label: "Active loans" },
+          { id: "repayments", label: "Repayments" },
+          { id: "ledger", label: "History · Member Ledger" },
         ]}
       />
 
+      {activeTab === "overview" && <section className="panel">
+        <h2 className="font-bold">Loan activity · {context.cycle?.name || "No active cycle"}</h2>
+        <p>Requests show applications and decisions. Only disbursements enter the ledger. Active loans group outstanding debt by member, including top-ups and converted penalties. A settled account remains in history.</p>
+        <Select label="Member history" placeholder="Choose a member" value="" onChange={id => id && loadMemberLedger(id)}
+          options={repaymentMembers.map(item => ({value:item.cycle_member_id, label:memberName(item)}))} />
+      </section>}
+      {["active","repayments"].includes(activeTab) && (context?.cycle?.id ?
+        <LoanActivity key={activeTab} api={loansApi} cycleId={context.cycle.id} view={activeTab} onLedger={loadMemberLedger} />
+        : <p>No active cycle available.</p>)}
       {activeTab === "queue" ? (
         <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
           <div className="panel-head mb-3 flex items-center justify-between gap-3">
-            <h2 className="m-0 text-lg font-extrabold text-charcoal">Loan Approval Queue</h2>
+            <h2 className="m-0 text-lg font-extrabold text-charcoal">{pendingOnly ? "Pending loan requests" : "Loan Approval Queue · All cycles"}</h2>
+            {pendingCycleId && <Button type="button" variant="secondary" disabled={loading || Boolean(busy)}
+              onClick={() => loadRequests(1, !pendingOnly)}>
+              {pendingOnly ? "Show all requests" : "Pending for dashboard cycle"}
+            </Button>}
           </div>
           {pageCount > 1 && <Pagination page={page} totalPages={pageCount} disabled={loading} onPageChange={loadRequests} />}
           {loading ? <Skeleton lines={7} /> : requests.length ? (
@@ -629,6 +693,7 @@ export function LoanScreensPage({
               </div>
             </>
           ) : (
+            pendingOnly ? <EmptyState title="No pending requests" message="All requests for this cycle have been reviewed or none have been submitted." /> :
             <EmptyState title="No loan requests" message="Create requests from declarations or from this screen, then approve and disburse approved requests when funds are available." />
           )}
         </section>
@@ -658,7 +723,7 @@ export function LoanScreensPage({
       </Modal>
 
       <Modal
-        open={modal === "repayment"}
+        open={modal === "repayment" && !review}
         title="Record Loan Repayment"
         size="lg"
         onClose={() => setModal("")}
@@ -670,7 +735,7 @@ export function LoanScreensPage({
         )}
       >
         <form onSubmit={submitRepayment}>
-          <RepaymentForm form={repaymentForm} setForm={setRepaymentForm} context={context} errors={errors} />
+          <RepaymentForm form={repaymentForm} setForm={setRepaymentForm} context={{...context,members:repaymentMembers}} errors={errors} />
         </form>
       </Modal>
     </Page>

@@ -53,3 +53,27 @@ it("waits for the background receipt without posting twice", async () => {
     expect(polls).toBe(2);
   } finally { vi.unstubAllGlobals(); vi.resetModules(); }
 });
+
+it("finishes a timed-out closing intent via a status check after reload", async () => {
+  const storage = new Map();
+  vi.stubGlobal("sessionStorage", {
+    getItem:key => storage.get(key), setItem:(key,value) => storage.set(key,value), removeItem:key => storage.delete(key),
+  });
+  const queued = vi.fn();
+  let polls = 0;
+  vi.stubGlobal("fetch", async (url,opts) => {
+    if (url.endsWith("/csrf")) return Response.json({csrfToken:"test"});
+    if (opts.method === "POST") return Response.json({jobId:"test-job"},{status:202});
+    if (++polls === 1) throw Error("Timeout");
+    return Response.json({status:"COMPLETED",result:{run:{status:"APPROVED"}}});
+  });
+  try {
+    const first = await import("../api/client.js");
+    await expect(first.api("/monthly-closing/run",{method:"POST",body:{lock:true},onClosingJob:queued})).rejects.toThrow("Timeout");
+    expect(queued).toHaveBeenCalledWith("test-job");
+    vi.resetModules();
+    const second = await import("../api/client.js");
+    await second.api("/monthly-closing/jobs/test-job");
+    expect(storage.size).toBe(0);
+  } finally { vi.unstubAllGlobals(); vi.resetModules(); }
+});

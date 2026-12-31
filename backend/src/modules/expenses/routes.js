@@ -1,3 +1,4 @@
+import { poolThroughMonth } from "../../services/commonInterestService.js";
 import { enqueueActivity } from "../../services/notificationOutbox.js";
 import express from "express";
 import { z } from "zod";
@@ -7,6 +8,7 @@ import { requireAuth, requireRole } from "../../middleware/auth.js";
 import { validate } from "../../middleware/validate.js";
 import { audit } from "../../services/auditService.js";
 import { financialWrite } from "../../services/idempotencyService.js";
+import { guardExpenseChange } from "../../services/interestGuard.js";
 import { postLedger } from "../../services/ledgerService.js";
 import { badRequest, conflict, forbidden, notFound } from "../../utils/httpError.js";
 
@@ -74,6 +76,28 @@ expensesRouter.patch("/categories/:id", ...write(z.object({ name, active: z.bool
   return record(client, req, "UPDATE", rows[0], before, "expense_categories");
 }));
 
+// Keep totals independent of the register cursor and status filter.
+expensesRouter.get("/summary", async (req, res, next) => {
+  try {
+    const month = uuid.parse(req.query.cycleMonthId);
+    const [{ rows }, pool] = await Promise.all([
+      query(`SELECT
+        CASE WHEN status='PENDING' THEN 'Pending'
+          WHEN lower(category_name)='bank charges' THEN 'Bank charges'
+          WHEN lower(category_name)='transaction fees' THEN 'Transaction fees'
+          ELSE 'Other posted costs' END AS category,
+        sum(amount) AS cycle_total,
+        coalesce(sum(amount) FILTER (WHERE cycle_month_id=$1),0) AS month_total
+      FROM expenses
+      WHERE cycle_id=(SELECT cycle_id FROM cycle_months WHERE id=$1)
+        AND status IN ('POSTED','PENDING')
+      GROUP BY 1`, [month]),
+      poolThroughMonth({ query }, null, month),
+    ]);
+    res.json({ data: rows, ...pool });
+  } catch (error) { next(error); }
+});
+
 expensesRouter.get("/", async (req, res, next) => {
   try {
     const { cycleMonthId, status, cursor, limit } = z.object({
@@ -134,6 +158,7 @@ async function decide(client, req) {
   if (!item) throw notFound("Expense not found");
   if (item.status !== "PENDING") throw conflict("This expense is no longer pending");
   if (env.dualApproval && item.created_by === req.user.id) throw forbidden("A different administrator must review this expense");
+  if (req.body.decision === "APPROVE") await guardExpenseChange(client, item.cycle_id, item.cycle_month_id);
   await checkPeriod(client, item.cycle_id, item.cycle_month_id, item.expense_date);
   const reject = req.body.decision === "REJECT";
   let posting;

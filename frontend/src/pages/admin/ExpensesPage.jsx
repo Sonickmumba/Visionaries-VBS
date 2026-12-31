@@ -1,3 +1,8 @@
+import { PoolThroughMonth } from "../../components/PoolFunds.jsx";
+import { financialError, financialMessages } from "../../utils/financialFeedback.js";
+import { TransactionFeedback } from "../../components/ui/index.jsx";
+import { combinedDisplayAmount, money } from "../../utils/money.js";
+import { PeriodFields, usePeriod } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useState } from "react";
 import { Plus, RefreshCw, Tags } from "lucide-react";
 import { api } from "../../api/client.js";
@@ -5,7 +10,6 @@ import { Alert, Badge, Button, CurrencyInput, DateInput, Field, Modal, Select, S
 import { Page } from "../../layouts/AppLayouts.jsx";
 
 const methods = [{ value: "BANK", label: "Bank" }, { value: "MOBILE_MONEY", label: "Mobile money" }, { value: "CASH", label: "Cash" }];
-const money = value => "K" + Number(value).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const statuses = ["DRAFT", "PENDING", "POSTED", "REJECTED", "REVERSED"];
 const date = value => value?.length === 10 ? value : new Date(value).toLocaleDateString("sv-SE", { timeZone: "Africa/Lusaka" });
 
@@ -37,14 +41,40 @@ export function ExpenseRow({ row, user, writable, dual, busy, open }) {
   </article>;
 }
 
-export function ExpensesPage({ user }) {
-  const [cycles, setCycles] = useState([]);
-  const [months, setMonths] = useState([]);
-  const [cycleId, setCycle] = useState("");
-  const [month, setMonth] = useState("");
+export function ExpenseTotals({ rows, pool }) {
+  const categories = ["Bank charges","Transaction fees","Other posted costs"];
+  const total = key => rows.filter(row => categories.includes(row.category))
+    .reduce((sum,row) => combinedDisplayAmount(sum, row[key]), "0");
+  return <section className="panel mb-4">
+    <h2 className="text-lg font-bold">Expense summary</h2>
+    {pool && <>
+      <p className="mb-3 text-sm">Pool through the selected month. Pending and reversed expenses are excluded.</p>
+      <PoolThroughMonth totals={pool} />
+    </>}
+    <p className="mb-3 text-sm">All categories before filtering. Pending amounts are separate.</p>
+    <div className="overflow-x-auto">
+      <table className="w-full text-right text-sm tabular-nums">
+        <thead><tr><th className="text-left">Category</th><th>Month</th><th>Cycle</th></tr></thead>
+        <tbody>{[...categories, "Posted total", "Pending"].map(label => {
+          const row = rows.find(item => item.category === label);
+          const amount = key => label === "Posted total" ? total(key) : row?.[key] ?? 0;
+          return <tr key={label} className="border-t border-mist">
+            <th className="py-2 text-left">{label}</th>
+            <td>{money(amount("month_total"))}</td><td>{money(amount("cycle_total"))}</td>
+          </tr>;
+        })}</tbody>
+      </table>
+    </div>
+  </section>;
+}
+
+export function ExpensesPage({ user, initialStatus = "" }) {
+  const workspace = usePeriod();
+  const { cycles, cycleDetail: { months }, cycleId, cycleMonthId: month } = workspace;
   const [categories, setCategories] = useState([]);
   const [dual, setDual] = useState(true);
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState(initialStatus);
+  const [summary, setSummary] = useState(null);
   const [history, setHistory] = useState([]);
   const [page, setPage] = useState(null);
   const [revision, refresh] = useState(0);
@@ -58,31 +88,29 @@ export function ExpensesPage({ user }) {
   const admin = user.role === "ADMIN";
   const writable = admin && !!period && period.status !== "LOCKED" && cycles.find(c => c.id === cycleId)?.status === "ACTIVE";
   const cursor = history.at(-1);
+  useEffect(() => {
+    if (!month) return;
+    let active = true;
+    setSummary(null);
+    api("/expenses/summary?cycleMonthId=" + encodeURIComponent(month))
+      .then(result => { if (active) setSummary({ month, pool: result }); })
+      .catch(() => { if (active) setSummary({ month }); });
+    return () => { active = false; };
+  }, [month, revision]);
+  const available = month && summary?.month === month ? summary.pool?.availableBeforeFloor : null;
   const editing = ["Record expense","Edit draft"].includes(dialog);
   const bind = key => ({ value: form[key] ?? "", onChange: value => setForm(prev => ({ ...prev, [key]: value })) });
 
   useEffect(() => {
     let active = true;
-    Promise.all([api("/cycles"), api("/expenses/categories")]).then(([c,k]) => {
+    if (revision) workspace.refreshMonths?.();
+    api("/expenses/categories").then(k => {
       if (!active) return;
-      setCycles(c.data);
-      setCycle(id => id || c.data.find(v => v.status === "ACTIVE")?.id || c.data[0]?.id || "");
       setCategories(k.data);
       setDual(k.dualApproval);
-    }).catch(e => { if (active) setError(e.message); });
+    }).catch(e => { if (active) setError(financialMessages[financialError(e, "calculation")]); });
     return () => { active = false; };
   }, [revision]);
-
-  useEffect(() => {
-    if (!cycleId) return;
-    let active = true;
-    api("/cycles/" + cycleId + "/months").then(({ data }) => {
-      if (!active) return;
-      setMonths(data);
-      setMonth(id => data.some(m => m.id === id) ? id : data.find(m => m.status !== "LOCKED")?.id || data[0]?.id || "");
-    }).catch(e => { if (active) setError(e.message); });
-    return () => { active = false; };
-  }, [cycleId,revision]);
 
   useEffect(() => {
     if (!month) return;
@@ -92,7 +120,7 @@ export function ExpensesPage({ user }) {
     if (status) params.set("status",status);
     if (cursor) params.set("cursor",cursor);
     api("/expenses?" + params).then(result => { if (active) setPage(result); })
-      .catch(e => { if (active) setError(e.message); });
+      .catch(e => { if (active) setError(financialMessages[financialError(e, "calculation")]); });
     return () => { active = false; };
   }, [month,status,cursor,revision]);
 
@@ -124,7 +152,7 @@ export function ExpensesPage({ user }) {
           method: selected ? "PATCH" : "POST", body: { ...form, cycleId, cycleMonthId: month, draft },
         });
         setStatus(draft ? "DRAFT" : "PENDING");
-        setNotice(draft ? "Draft saved." : "Expense submitted for approval. No funds have moved.");
+        setNotice(draft ? "Draft saved." : { state:"pending" });
       } else if (dialog === "Reverse expense") {
         await api("/ledger/" + selected.ledger_transaction_id + "/reverse", { method: "POST", body: form });
         setStatus("REVERSED");
@@ -141,8 +169,10 @@ export function ExpensesPage({ user }) {
       refresh(n => n + 1);
       setDialog("");
     } catch (e) {
-      if (e.status === 202) { setNotice(e.message); setDialog(""); }
-      else setError(e.message);
+      if (e.status === 202) { setNotice({ reviewId: e.reviewId }); setDialog(""); }
+      else if (e.code === "EXPENSE_PERIOD_PROTECTED") {
+        setError("Check this month and later months for locks or active common-interest charges. Reconcile those periods before changing the expense.");
+      } else setError(financialMessages[financialError(e)]);
     } finally { setBusy(false); }
   }
 
@@ -152,18 +182,18 @@ export function ExpensesPage({ user }) {
     {admin && <Button icon={Plus} disabled={!writable || busy} onClick={() => open("Record expense")}>Record expense</Button>}
   </>}>
     <section className="panel mb-4 grid gap-3 md:grid-cols-3">
-      <Select label="Cycle" value={cycleId} options={cycles.map(c => ({ value:c.id, label:c.name }))} onChange={id => {
-        setMonths([]); setMonth(""); setCycle(id); setHistory([]); setNotice("");
-      }} />
-      <Select label="Month" value={month} options={months.map(m => ({ value:m.id, label:date(m.period_start).slice(0,7) + " · " + m.status }))}
-        onChange={id => { setMonth(id); setHistory([]); setNotice(""); }} />
+      <PeriodFields period={workspace} disabled={busy} />
       <Select label="Status" placeholder="All statuses" options={statuses} value={status} onChange={v => { setStatus(v); setHistory([]); }} />
     </section>
-    {notice && <Alert tone="success" title="Expenses">{notice}</Alert>}
+    {month && summary?.month === month && (summary.pool?.data ? <ExpenseTotals rows={summary.pool.data} pool={summary.pool} /> : <p role="status">Expense totals unavailable.</p>)}
+    {Number(available) < 0 && <Alert tone="warning" title="Lending pool shortfall">
+      Outflows exceed contributions by {money(-Number(available))} through this month. Reconcile the ledger.
+    </Alert>}
+    <TransactionFeedback message={notice} onDone={() => setNotice("")} />
     {error && !dialog && <Alert tone="danger" title="Expenses unavailable">{error}</Alert>}
     <section className="panel">
       <h2 className="text-lg font-bold">Group expenses</h2>
-      <p className="mt-1 text-sm text-charcoal/75">Approved expenses post to the ledger. Lending pool and closing calculations still exclude these expenses.</p>
+      <p className="mt-1 text-sm text-charcoal/75">Lending pool calculations deduct posted expenses through the selected month. Reversals restore the amount. Posted expenses also reduce group surplus before monthly interest accrues.</p>
       {admin && !writable && <p className="mt-2 text-sm">Select an unlocked month in an active cycle to record expenses.</p>}
       {month && !page && !error && <Skeleton lines={4} />}
       {month && page?.data.length === 0 && <p className="py-6">No expenses match this selection.</p>}
@@ -199,6 +229,14 @@ export function ExpensesPage({ user }) {
             <Button loading={busy} value="submit">Submit for approval</Button>
           </div>
         </> : selected && <>
+          <p>{dialog === "Reverse expense" ? "This posts a reversal and removes the expense from posted totals." :
+            dialog === "Approve and post" ? "Approval posts this group cost to the ledger." : "Rejection leaves the ledger unchanged."}</p>
+          {dialog === "Approve and post" && (available == null
+            ? <p role="status">Lending balance unavailable. Check the ledger before approving.</p>
+            : <><p>Lending balance through this month at last refresh · {money(available)}</p>
+              {Number(selected.amount) > Number(available) && <Alert tone="warning" title="Expense exceeds lending balance">
+                Check the funding source before approving. This warning does not prevent posting.
+              </Alert>}</>)}
           <strong>{selected.category_name} · {money(selected.amount)}</strong>
           <p>{selected.expense_date} · {selected.reference} · {selected.description}</p>
           {dialog !== "Approve and post" && <Field label="Reason" required minLength={3} maxLength={500} {...bind("reason")} />}

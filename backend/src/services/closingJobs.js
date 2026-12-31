@@ -31,7 +31,7 @@ export async function processClosingJob() {
       const req = { body: job.payload, user: { id: job.actor_id }, headers: { "user-agent": "closing-job/" + job.id } };
       const result = await executeClosing(client, req);
       const receipt = { run: result.run, summary: result.summary, snapshotCount: result.snapshots.length,
-        commonInterest: { run: result.commonInterest.run } };
+        commonInterest: { run: result.commonInterest.run, poolBreakdown: result.commonInterest.poolBreakdown } };
       await client.query("UPDATE closing_jobs SET status='COMPLETED',result=$2,finished_at=now() WHERE id=$1",
         [job.id,receipt]);
       return { req, result };

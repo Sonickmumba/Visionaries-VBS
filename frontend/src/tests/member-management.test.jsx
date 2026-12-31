@@ -9,7 +9,6 @@ import {
   MemberManagementPage,
   memberPayload,
   saveMemberForm,
-  toggleMemberStatus,
   validateMemberForm,
 } from "../pages/admin/MemberManagementPage.jsx";
 
@@ -85,16 +84,6 @@ describe("member management", () => {
     });
   });
 
-  it("toggles active member status through the correct endpoint", async () => {
-    const memberApi = vi.fn().mockResolvedValue({ data: member });
-
-    await toggleMemberStatus({ member, memberApi });
-    await toggleMemberStatus({ member: { ...member, is_active: false }, memberApi });
-
-    expect(memberApi).toHaveBeenCalledWith("/members/member-1/deactivate", { method: "POST" });
-    expect(memberApi).toHaveBeenCalledWith("/members/member-1/activate", { method: "POST" });
-  });
-
   it("enrolls a member into a cycle and validates choices", async () => {
     const memberApi = vi.fn().mockResolvedValue({ data: { id: "cycle-member-1" } });
 
@@ -129,7 +118,7 @@ describe("member management", () => {
     expect(html).toContain("Members");
     expect(html).toContain("Membership applications");
     expect(html).toContain("Member cards");
-    expect(html).toContain("Create Member");
+    expect(html).toContain("Add member");
     expect(html).toContain("Enroll Member");
     expect(html).toContain("Member list quick actions");
     expect(html).toContain("Search members");
@@ -137,7 +126,7 @@ describe("member management", () => {
     expect(html).toContain("Details");
     expect(html).toContain("Enrolled");
     expect(html).toContain("Enrolled in 2026 Main Cycle");
-    expect(html).toContain("Deactivate");
+    expect(html).toContain("Manage access");
     expect(html).toContain("K15,000");
   });
 

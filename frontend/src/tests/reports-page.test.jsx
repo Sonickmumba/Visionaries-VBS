@@ -76,7 +76,7 @@ describe("reports screens", () => {
   });
 
   it("formats monetary and date report values", () => {
-    expect(formatReportValue("amount_assessed", "100")).toBe("K100");
+    expect(formatReportValue("amount_assessed", "100")).toBe("K100.00");
     expect(formatReportValue("submitted_at", "2026-01-31T10:00:00Z")).toBe("2026-01-31");
     expect(formatReportValue("status", "BORROWED_BELOW_MINIMUM")).toBe("Borrowed Below Minimum");
   });
@@ -129,7 +129,7 @@ describe("reports screens", () => {
 
     expect(source).toContain("requestedReport");
     expect(source).toContain("REPORT_DEFINITIONS[requestedReport]");
-    expect(source).toContain("loadReport(requestedReport)");
+    expect(source).toContain("setReport(requestedReport)");
   });
 
   it("keeps the reports mobile responsive contract", () => {

@@ -1,3 +1,22 @@
+const palette = {
+  forest: "#0D3B2E",
+  emerald: "#127A5A",
+  emeraldDark: "#0B6047",
+  gold: "#D9A227",
+  cream: "#F6F8FA",
+  paper: "#FFFFFF",
+  mist: "#E2E8E6",
+  charcoal: "#172B26",
+  alert: "#B42318",
+  info: "#1D4ED8",
+  violet: "#6046B7",
+  teal: "#0F766E",
+  muted: "#52636B",
+  mint: "#EAF7F1",
+  warning: "#92400E",
+  highlight: "#FFCE6B",
+};
+
 /** @type {import('tailwindcss').Config} */
 module.exports = {
   content: ["./index.html", "./src/**/*.{js,jsx}"],
@@ -6,38 +25,18 @@ module.exports = {
   },
   theme: {
     extend: {
-      colors: {
-        forest: "#0D3B2E",
-        emerald: "#127A5A",
-        gold: "#D9A227",
-        cream: "#F7F4EE",
-        paper: "#FFFFFF",
-        mist: "#E6E8EB",
-        charcoal: "#1F2933",
-        alert: "#E25D5D",
-        info: "#2F6FB0",
-        violet: "#6D5BD0",
-        teal: "#0F766E",
-        brand: {
-          forest: "#0D3B2E",
-          emerald: "#127A5A",
-          gold: "#D9A227",
-          cream: "#F7F4EE",
-          mist: "#E6E8EB",
-          charcoal: "#1F2933",
-          alert: "#E25D5D",
-        },
-      },
+      colors: { ...palette, brand: palette },
       fontFamily: {
-        sans: ["Poppins", "Inter", "system-ui", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "sans-serif"],
+        brand: ["Poppins", "system-ui", "sans-serif"],
+        sans: ["Inter Variable", "system-ui", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "sans-serif"],
       },
       boxShadow: {
         soft: "0 6px 18px rgba(31, 41, 51, 0.06)",
         lift: "0 16px 40px rgba(31, 41, 51, 0.13)",
       },
       borderRadius: {
-        app: "8px",
-        mobile: "10px",
+        app: "12px",
+        mobile: "12px",
       },
     },
   },

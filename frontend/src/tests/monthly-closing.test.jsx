@@ -9,6 +9,7 @@ import {
   closingRunPayload,
   closingStepIndex,
   MonthlyClosingPage,
+  LoanBreakdown,
   runMonthlyClosing,
   validateClosingRun,
 } from "../pages/admin/MonthlyClosingPage.jsx";
@@ -140,13 +141,14 @@ describe("monthly closing screens", () => {
       <MonthlyClosingPage
         initialCycles={[cycle]}
         initialCycleDetail={{ months: [month] }}
-        initialPreview={preview}
+        initialPreview={{ ...preview, exactTotals: { accumulatedSavings: "1168019.6375" } }}
         initialResult={result}
       />
     );
 
     expect(html).toContain("Monthly Closing");
     expect(html).toContain("Month 1 closing preview");
+    expect(html).toContain("K1,168,019.6375");
     expect(html).toContain("Refresh Preview");
     expect(html).toContain("Run Closing");
     expect(html).toContain("Lock month after approval");
@@ -169,4 +171,21 @@ describe("monthly closing screens", () => {
     expect(css).toContain(".closing-desktop-table");
     expect(css).toContain("@media (max-width: 767px)");
   });
+});
+
+it("blocks an uncovered common-interest pool and explains how to resolve it", () => {
+  const allocationError = "No active members qualify. Review eligibility.";
+  const preview = {cycle:{id:"c"},cycleMonth:{id:"m"},checks:{allocationError}};
+  expect(validateClosingRun({preview,allocationMethod:"ONLY_NON_BORROWERS_EQUAL"}).allocationMethod).toBe(allocationError);
+});
+
+it("separates penalties and repayments from the unrounded closing loan", () => {
+  const html = renderToStaticMarkup(<LoanBreakdown member={{
+    penaltiesAssessed:200, penaltiesPaid:50, pendingPenalty:0, convertedPenaltyLoanAmount:0,
+    principalRepaid:100, interestRepaid:400, exact:{loanBalance:"39675.125"},
+  }} />);
+  expect(html).toContain("Penalties already assessed</dt><dd>K200.00");
+  expect(html).toContain("Penalties converted to loans</dt><dd>K0.00");
+  expect(html).toContain("Interest repaid</dt><dd>K400.00");
+  expect(html).toContain("K39,675.125");
 });

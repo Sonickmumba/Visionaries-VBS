@@ -164,7 +164,8 @@ declarationsRouter.get("/queue", requireRole("ADMIN", "AUDITOR"), async (req, re
     }
 
     const month = await query(
-      `SELECT cm.*, c.name AS cycle_name
+      `SELECT cm.*, c.name AS cycle_name,
+         (SELECT COUNT(*)::int FROM cycle_members roster WHERE roster.cycle_id=cm.cycle_id AND participates_in_month(roster.id,roster.status,cm.id)) AS expected_members
        FROM cycle_months cm
        JOIN cycles c ON c.id = cm.cycle_id
        WHERE cm.id = $1${cycleFilter}`,
@@ -206,7 +207,7 @@ declarationsRouter.get("/queue", requireRole("ADMIN", "AUDITOR"), async (req, re
        FROM cycle_members cm
        JOIN members m ON m.id = cm.member_id
        LEFT JOIN penalty_types pt ON pt.cycle_id = cm.cycle_id AND pt.code = 'FAILURE_TO_DECLARE'
-       WHERE cm.status = 'ACTIVE'
+       WHERE participates_in_month(cm.id,cm.status,$1::uuid)
          AND cm.cycle_id = (SELECT cycle_id FROM cycle_months WHERE id = $1)
          AND NOT EXISTS (
            SELECT 1 FROM declarations d
@@ -625,6 +626,10 @@ declarationsRouter.get("/:id", async (req, res, next) => {
       `SELECT d.*, m.first_name, m.last_name, m.member_code, cm.member_id,
         c.name AS cycle_name, c.minimum_borrowing_amount,
         c.savings_cap, cycle_months.month_number, cycle_months.status AS cycle_month_status,
+        (SELECT snapshot.loan_carried_forward FROM cycle_months prior
+         JOIN member_monthly_snapshots snapshot ON snapshot.cycle_month_id=prior.id
+         WHERE prior.cycle_id=d.cycle_id AND prior.month_number=cycle_months.month_number-1
+           AND snapshot.cycle_member_id=d.cycle_member_id) AS previous_loan,
         EXISTS (
           SELECT 1 FROM loan_requests lr
           WHERE lr.declaration_id = d.id

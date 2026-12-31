@@ -1,0 +1,158 @@
+.signin-page {
+  display: grid;
+  grid-template-columns: minmax(0, 41.5%) minmax(0, 1fr);
+  min-height: 100svh;
+  background: white;
+  color: #103b30;
+  font: 16px/1.5 var(--ui-font, sans-serif);
+}
+.signin-visual {
+  background: #043527 center bottom / cover no-repeat;
+  color: white;
+  padding: clamp(28px, 4.15vw, 84px);
+}
+.signin-brand, .signin-control, .signin-help, .signin-form button {
+  display: flex;
+  align-items: center;
+}
+.signin-brand { justify-content: space-between; }
+.signin-brand .brand-wordmark strong { font-size: 21px; color: white; font-family: var(--ui-font); }
+.signin-brand .brand-wordmark small { font-size: 14px; color: #d9ede6; font-weight: 400; }
+.signin-intro { margin-top: min(10.9svh, 9vw); }
+.signin-intro strong { font-size: clamp(25px, 3.45vw, 62px); line-height: 1.25; }
+.signin-intro span { color: #ffd264; }
+.signin-intro p { max-width: 410px; font-size: clamp(16px, 1.55vw, 24px); margin: 22px 0 0; }
+.signin-form {
+  place-self: center;
+  width: min(412px, calc(100% - 64px));
+  display: grid;
+  gap: 30px;
+  padding-block: 48px;
+}
+.signin-heading { margin-bottom: 12px; }
+.signin-heading h1 { margin: 0; font-size: clamp(30px, 2.95vw, 40px); letter-spacing: -.02em; line-height: 1.2; color: #0d3b2e; }
+.signin-heading p, .signin-register { color: #506860; margin: 8px 0 0; }
+.signin-field { display: grid; gap: 7px; }
+.signin-field label { font-weight: 600; }
+.signin-control {
+  min-height: 57px;
+  padding-inline: 16px 8px;
+  gap: 12px;
+  border: 1px solid #afc5bb;
+  border-radius: 10px;
+  color: #506860;
+}
+.signin-control input {
+  min-width: 0;
+  width: 100%;
+  flex: 1;
+  color: #16362d;
+  font-size: 16px;
+  border: 0;
+  background: transparent;
+  outline: none;
+}
+.signin-control input::placeholder { color: #536c64; }
+.signin-control:focus-within { border-color: #117557; box-shadow: 0 0 0 3px #11755725; }
+.signin-control:has([aria-invalid=true]) { border-color: #ae3434; }
+.signin-field small { color: #a12828; }
+.signin-form button {
+  min-height: 44px;
+  min-width: 44px;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #086749;
+  font-size: 15px;
+  font-weight: 600;
+}
+.signin-form button:focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }
+.signin-form button:disabled { opacity: .65; cursor: default; }
+.signin-brand button { display: flex; padding: 0; color: white; text-align: left; border: 0; background: transparent; }
+.signin-brand .brand-mark { width: 48px; height: 48px; background: #205a49; box-shadow: none; }
+.signin-brand .brand-mark::before { content: none; }
+.signin-brand .brand-mark-people { transform: translateY(-7px); }
+.signin-brand .brand-mark-coin { bottom: 4px; right: 12px; width: 24px; height: 24px; color: #ffd264; }
+.signin-brand .brand-wordmark { gap: 5px; }
+.signin-brand .brand-lockup { gap: 12px; }
+.signin-form .verification-shortcut:not(:focus) { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; min-width: 0; min-height: 0; overflow: hidden; }
+.signin-form .signin-register { margin: -6px 0 0; font-size: 16px; }
+.signin-control input { padding: 0; }
+.signin-form .signin-submit:focus-visible { outline-color: var(--ui-forest); }
+.signin-control button { color: inherit; }
+.signin-help { flex-wrap: wrap; gap: 12px; margin-block: -18px; }
+.signin-help button:last-child { margin-left: auto; }
+.signin-page .signin-submit {
+  background: #107759;
+  color: white;
+  min-height: 50px;
+  border-radius: 10px;
+  gap: 14px;
+  font-size: 16px;
+  outline-color: #0d3b2e;
+}
+.signin-page .signin-submit:hover:enabled { background: #095b44; }
+.signin-register { text-align: center; font-size: 15px; }
+.signin-register button { display: inline-flex; margin-left: 4px; margin-right: 20px; }
+@media (min-width: 801px) and (max-height: 720px) {
+  .signin-intro { margin-top: 36px; }
+  .signin-intro strong { font-size: 32px; }
+  .signin-intro p { font-size: 17px; }
+}
+@media (max-width: 800px) {
+  .signin-page { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .signin-visual { padding: 18px 24px; background-position: center 25%; }
+  .signin-intro { display: none; }
+  .signin-form { width: min(412px, calc(100% - 40px)); padding-block: 28px; gap: 18px; }
+  .signin-heading { margin-bottom: 4px; }
+}
+
+@media (min-width: 801px) {
+  .signin-visual { background-position: center 48%; }
+  .signin-form { padding-block: 36px 58px; }
+  .signin-heading { margin-bottom: 12px; }
+  .signin-help { margin-block: -15px; }
+  .signin-field { gap: 8px; }
+  .signin-heading p { font-size: 16.5px; }
+  .signin-intro p { font-size: clamp(16px, 1.55vw, 24px); }
+}
+.access-panel {
+  width: min(460px, calc(100% - 40px));
+  place-self: center;
+  min-width: 0;
+  padding-block: 36px max(36px, env(safe-area-inset-bottom));
+  display: grid;
+  gap: 18px;
+}
+.access-panel h1 { color: var(--ui-forest); margin: 4px 0 8px; font-size: clamp(26px, 3vw, 36px); line-height: 1.2; }
+.access-panel p { margin: 0; }
+.access-panel header p { color: var(--ui-muted); }
+.access-panel header small { color: var(--ui-emerald-dark); font-weight: 600; }
+.access-panel .auth-mobile-summary { display: block; margin: 0; font-size: 14px; color: var(--ui-forest); background: var(--ui-mint); padding: 12px; border-radius: 10px; }
+.access-panel fieldset { display: grid; gap: 12px; min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.access-panel legend { font-size: 17px; font-weight: 600; padding: 0 0 8px; }
+.access-panel .btn { min-height: 48px; border-radius: 10px; }
+.access-panel .btn.primary { background: #107759; color: white; }
+.access-panel .btn.primary:hover { background: #095b44; }
+.access-panel .btn.secondary { color: var(--ui-forest); background: white; border: 1px solid var(--ui-mist); }
+.access-panel summary { padding: 12px 0; cursor: pointer; font-weight: 600; color: var(--ui-emerald-dark); }
+.access-steps { display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 0; margin: 0; list-style: none; font-size: 14px; color: var(--ui-muted); }
+.access-steps li[aria-current] { color: var(--ui-emerald-dark); font-weight: 700; border-bottom: 2px solid; }
+@media (min-width: 801px) {
+  .access-page .signin-visual { height: 100svh; position: sticky; top: 0; }
+}
+@media (max-width: 480px) {
+  .signin-form { width: calc(100% - 32px); }
+  .signin-register button { margin-right: 0; }
+  .access-panel { width: calc(100% - 32px); padding-top: 24px; }
+}
+
+.signin-control input:focus-visible { outline: none; }
+.signin-brand button:focus-visible { outline: 3px solid #ffd264; outline-offset: 4px; }
+.signin-form input[autocomplete="one-time-code"] { letter-spacing: .35em; font-variant-numeric: tabular-nums; font-size: 20px; }
+.signin-form input[autocomplete="one-time-code"]::placeholder { letter-spacing: normal; font-size: 16px; }
+.signin-heading p { overflow-wrap: anywhere; }
+@media (max-height: 500px) and (min-width: 801px) {
+  .access-page .signin-visual { height: auto; position: static; }
+}

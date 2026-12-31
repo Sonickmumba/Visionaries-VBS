@@ -1,6 +1,7 @@
+import { NotificationBoundary, NotificationDestination } from "./contexts/NotificationDestination.jsx";
 import React, { Suspense, lazy, useMemo } from "react";
 import { EmptyState, Skeleton } from "./components/ui/index.jsx";
-import { AppLayout, routeLabel } from "./layouts/AppLayouts.jsx";
+import { AppLayout, routeLabel, navigationFor } from "./layouts/AppLayouts.jsx";
 
 function lazyNamed(loader, exportName) {
   return lazy(() => loader().then((module) => ({ default: module[exportName] })));
@@ -49,38 +50,38 @@ function UnknownPage({ title }) {
   );
 }
 
-function screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout, user) {
+function screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout, user, setQueues, leaveGuard) {
   switch (page) {
     case "dashboard":
-      return <AdminDashboardPage setPage={setPage} />;
+      return <AdminDashboardPage setPage={setPage} auditor={user.role === "AUDITOR"} onQueues={setQueues} />;
     case "cycles":
       return <CycleScreensPage />;
     case "members":
       return <MemberManagementPage />;
     case "declarations":
-      return <DeclarationScreensPage />;
+      return <DeclarationScreensPage initialTab={navigationIntent?.tab} />;
     case "savings":
       return <SavingsContributionPage />;
     case "loans":
-      return <LoanScreensPage />;
+      return <LoanScreensPage pendingCycleId={navigationIntent?.pendingCycleId} />;
     case "common-interest":
       return <CommonInterestPage />;
     case "penalties":
       return <PenaltyScreensPage />;
     case "expenses":
-      return <ExpensesPage user={user} />;
+      return <ExpensesPage initialStatus={navigationIntent?.status} user={user} />;
     case "closing":
-      return <MonthlyClosingPage />;
+      return <MonthlyClosingPage reviewer={user} />;
     case "ledger":
-      return <LedgerPage />;
+      return <LedgerPage reference={navigationIntent?.sourceId} />;
     case "reports":
-      return <ReportsPage requestedReport={navigationIntent?.report} />;
+      return <ReportsPage setPage={setPage} requestedReport={navigationIntent?.report} />;
     case "shareout":
-      return <ShareoutPage />;
+      return <ShareoutPage auditor={user.role === "AUDITOR"} readOnly={user.role === "AUDITOR"} />;
     case "audit":
       return <AuditTrailPage />;
     case "settings":
-      return <SettingsPage onLogout={onLogout} />;
+      return <SettingsPage leaveGuard={leaveGuard} setPage={setPage} onLogout={onLogout} />;
     case "notifications":
       return <NotificationsPage setPage={setPage} role={user.role} />;
     case "member-dashboard":
@@ -88,13 +89,13 @@ function screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout, us
     case "my-declaration":
       return <MemberDeclarationPage setPage={setPage} />;
     case "my-statement":
-      return <MemberStatementScreen setPage={setPage} />;
+      return <MemberStatementScreen reversalReference={navigationIntent?.sourceId} setPage={setPage} />;
     case "my-penalties":
       return <MemberPenaltiesPage setPage={setPage} />;
     case "my-reports":
-      return <MemberReportsPage setPage={setPage} requestedReport={navigationIntent?.report} />;
+      return <MemberReportsPage initialPeriod={navigationIntent} setPage={setPage} requestedReport={navigationIntent?.report} />;
     case "my-shareout":
-      return <MemberShareoutPage setPage={setPage} />;
+      return <MemberShareoutPage initialPeriod={navigationIntent} setPage={setPage} />;
     case "my-notifications":
       return <NotificationsPage setPage={setPage} role="MEMBER" />;
     case "my-savings":
@@ -108,14 +109,47 @@ function screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout, us
   }
 }
 
-export function PortalApp({ user, page, setPage, navigationIntent = null, onLogout }) {
+export function PortalApp({ user, page: requested, setPage, navigationIntent = null, onLogout }) {
+  const routes = navigationFor(user.role);
+  const page = routes.some(([id]) => id === requested) ? requested : routes[0][0];
+  const [queues, setQueues] = React.useState(null);
   const pageTitle = useMemo(() => routeLabel(page), [page]);
 
+  const leaveGuard = React.useRef(null);
+  const session = React.useRef(null);
+  React.useEffect(() => {
+    session.current = crypto.randomUUID?.() ?? String(Date.now());
+    window.history.replaceState({ workspace: session.current, page }, "");
+    function restore(event) {
+      if (event.state?.workspace === session.current && routes.some(([id]) => id === event.state.page)) {
+        if (leaveGuard.current && !leaveGuard.current()) {
+          window.history.pushState({workspace:session.current,page:"settings"}, "");
+          return;
+        }
+        setPage(event.state.page);
+      }
+    }
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, [routes]);
+
+  function navigate(destination, intent) {
+    if (!routes.some(([id]) => id === destination)) return;
+    if (destination !== page && leaveGuard.current && !leaveGuard.current()) return;
+    if (destination !== page) window.history.pushState({ workspace: session.current, page: destination }, "");
+    setPage(destination, intent);
+  }
+
   return (
-    <AppLayout user={user} page={page} setPage={setPage} onLogout={onLogout}>
-      <Suspense fallback={<PageLoadingFallback />}>
-        {screenForRoute(page, setPage, pageTitle, navigationIntent, onLogout, user)}
-      </Suspense>
+    <AppLayout queues={page === "dashboard" ? queues : null} initialPeriod={["declarations", "closing", "expenses", "reports", "shareout", "common-interest"].includes(page) ? navigationIntent : null} user={user} page={page} setPage={navigate} onLogout={onLogout}>
+      <NotificationBoundary key={page} onBack={navigationIntent?.fromInbox
+        ? () => navigate(user.role === "MEMBER" ? "my-notifications" : "notifications") : null}>
+        <NotificationDestination key={navigationIntent?.receiptId || page} notificationId={navigationIntent?.receiptId}>
+          <Suspense fallback={<PageLoadingFallback />}>
+            {screenForRoute(page, navigate, pageTitle, navigationIntent, onLogout, user, setQueues, leaveGuard)}
+          </Suspense>
+        </NotificationDestination>
+      </NotificationBoundary>
     </AppLayout>
   );
 }

@@ -1,3 +1,4 @@
+import { notificationDetail } from "../../services/notificationDetail.js";
 import { channels } from "./channels.js";
 import { financialWrite } from "../../services/idempotencyService.js";
 import { enqueueActivity } from "../../services/notificationOutbox.js";
@@ -16,7 +17,7 @@ notificationsRouter.use("/channels", channels);
 const inboxSchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).optional(),
   cursor: z.string().uuid().optional(),
-  filter: z.enum(["all", "unread", "declarations", "loans", "financial", "reminders"]).optional(),
+  filter: z.enum(["all", "mine", "group", "announcements", "unread", "declarations", "loans", "financial", "reminders"]).optional(),
   includeCount: z.enum(["0", "1"]).optional().transform(value => value !== "0"),
 });
 
@@ -63,7 +64,17 @@ notificationsRouter.get("/unread-count", async (req, res, next) => {
 });
 
 notificationsRouter.get("/stream", (req, res) => {
-  streamNotifications(req, res, query);
+  streamNotifications(req, res);
+});
+
+notificationsRouter.get("/:id/detail", async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    const data = id.success && await notificationDetail(query, req.user, id.data);
+    res.set("Cache-Control", "private, no-store");
+    if (!data) return res.status(404).json({ message: "Notification record unavailable." });
+    res.json({ data });
+  } catch (error) { next(error); }
 });
 
 const read = all => async (req, res, next) => {

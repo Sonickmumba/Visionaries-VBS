@@ -1,3 +1,4 @@
+import { reviewLedger } from "../../services/interestReconciliation.js";
 import { enqueueActivity } from "../../services/notificationOutbox.js";
 import { financialWrite } from "../../services/idempotencyService.js";
 import express from "express";
@@ -10,6 +11,7 @@ import {
   buildShareoutPreview,
   calculateGroupSurplusSchedule,
   getShareout,
+  getShareoutReadiness,
   postShareout,
 } from "../../services/shareoutService.js";
 import { forbidden, notFound } from "../../utils/httpError.js";
@@ -45,6 +47,18 @@ async function resolveCycleId(req) {
   );
   return cycle.rows[0]?.id || null;
 }
+
+// Read-only cycle context. These ledger figures are never added to settlement amounts.
+shareoutRouter.get("/review", requireRole("ADMIN", "AUDITOR"), async (req, res, next) => {
+  try {
+    const cycleId = z.string().uuid().parse(req.query.cycleId);
+    const ledger = await reviewLedger(query, cycleId, true);
+    const readiness = await getShareoutReadiness(query, cycleId, ledger);
+    res.json({data: {readiness, ledger}});
+  } catch (error) {
+    next(error);
+  }
+});
 
 shareoutRouter.get("/surplus", async (req, res, next) => {
   try {

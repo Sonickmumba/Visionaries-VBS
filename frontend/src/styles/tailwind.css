@@ -1,17 +1,80 @@
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+}
+
 @tailwind base;
+
+/* Shared by legacy styles, utility classes and lazy-loaded workspaces. */
+:root {
+  --ui-font: theme("fontFamily.sans");
+  --ui-brand-font: theme("fontFamily.brand");
+  --ui-forest: theme("colors.forest");
+  --ui-emerald: theme("colors.emerald");
+  --ui-emerald-dark: theme("colors.emeraldDark");
+  --ui-gold: theme("colors.gold");
+  --ui-cream: theme("colors.cream");
+  --ui-paper: theme("colors.paper");
+  --ui-mist: theme("colors.mist");
+  --ui-charcoal: theme("colors.charcoal");
+  --ui-alert: theme("colors.alert");
+  --ui-info: theme("colors.info");
+  --ui-violet: theme("colors.violet");
+  --ui-teal: theme("colors.teal");
+  --ui-muted: theme("colors.muted");
+  --ui-mint: theme("colors.mint");
+  --ui-warning: theme("colors.warning");
+  --ui-highlight: theme("colors.highlight");
+  --ui-radius-lg: theme("borderRadius.app");
+  --ui-shadow: theme("boxShadow.soft");
+  --ui-shadow-raised: theme("boxShadow.lift");
+  --ui-forest-deep: #062f24;
+  --ui-success: var(--ui-emerald);
+  --ui-hero: repeating-radial-gradient(circle at 105% 119%, transparent 0 11px,
+    rgb(144 205 181 / 14%) 11px 12px) right bottom / 42% 100% no-repeat var(--ui-forest);
+  --ui-radius-xs: 6px;
+  --ui-radius: 8px;
+  --ui-radius-dialog: 16px;
+  --ui-space-1: 4px;
+  --ui-space-2: 8px;
+  --ui-space-3: 12px;
+  --ui-space-4: 16px;
+  --ui-space-5: 20px;
+  --ui-space-6: 24px;
+  --ui-space-7: 32px;
+  --ui-space-8: 40px;
+  --ui-brand-size: 20px;
+  --ui-page-size: 26px;
+  --ui-section-size: 18px;
+  --ui-balance-size: clamp(32px, 2.5vw, 36px);
+  --ui-metric-size: clamp(24px, 1.8vw, 28px);
+  --ui-input-size: 16px;
+  --ui-support-size: 13px;
+  --ui-label-size: 12px;
+  --ui-table-size: 14px;
+  --ui-control-mobile: 48px;
+  --ui-control-sm: 36px;
+  --ui-control: 44px;
+  --ui-control-lg: 52px;
+  --ui-content-max: 1540px;
+}
+
 @tailwind components;
 @tailwind utilities;
 
 @layer components {
   .tw-app-card {
-    @apply rounded-app border border-mist bg-cream shadow-soft;
+    @apply rounded-app border border-mist bg-paper shadow-soft;
   }
 
   .tw-mobile-panel {
-    @apply rounded-mobile border border-mist bg-cream shadow-soft;
+    @apply rounded-mobile border border-mist bg-paper shadow-soft;
   }
 
   .tw-primary-action {
-    @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-app bg-emerald px-4 py-2 font-extrabold text-cream shadow-soft transition;
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-emerald px-4 py-2 font-semibold text-paper shadow-soft transition;
   }
 }

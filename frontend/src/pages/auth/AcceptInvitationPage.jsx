@@ -5,7 +5,6 @@ import { api } from "../../api/client.js";
 import { Alert, Button } from "../../components/ui/index.jsx";
 import { landingPageForRole } from "./LoginPage.jsx";
 import { AuthAccessField, AuthAccessShell } from "./AuthAccessShell.jsx";
-import "../../styles/auth.css";
 
 export function validateAcceptInviteForm({ password, confirmPassword }) {
   const errors = {};
@@ -35,6 +34,7 @@ export function AcceptInvitationPage({ token = "", onAccepted, onBackToLogin, au
 
   async function submit(event) {
     event.preventDefault();
+    if (loading || !token) return;
     setError("");
     const nextErrors = validateAcceptInviteForm(form);
     setErrors(nextErrors);
@@ -43,11 +43,12 @@ export function AcceptInvitationPage({ token = "", onAccepted, onBackToLogin, au
     try {
       const response = await acceptInvitation({ token, password: form.password, authApi });
       if (response.signInRequired) return onBackToLogin?.();
+      if (!response.user) { setError("Unable to confirm this invitation. Try signing in."); return; }
       onAccepted?.(response.user, landingPageForRole(response.user?.role));
     } catch (err) {
       setError(/expired|already been used|invalid or|no longer available/i.test(err.message)
         ? "This invitation is no longer valid. If you already accepted, sign in. Otherwise ask your administrator for another invitation."
-        : err.message || "Invitation could not be accepted.");
+        : "Invitation could not be accepted. Please try again later.");
     } finally {
       setLoading(false);
     }
@@ -57,9 +58,8 @@ export function AcceptInvitationPage({ token = "", onAccepted, onBackToLogin, au
     <AuthAccessShell
       eyebrow="Account invitation"
       title="Set your password"
-      description="Accept your invitation and create a secure password for your account."
+      description="Use the account named in your Visionaries invitation. This single-use link is checked when you accept. You may need to sign in afterwards."
       note="Use at least 10 characters with uppercase and lowercase letters, a number and a symbol."
-      icon={UserCheck}
     >
       <form className="grid gap-4" onSubmit={submit} noValidate>
         {!token ? <Alert tone="danger" title="Missing invitation">This invitation link is missing a token.</Alert> : null}

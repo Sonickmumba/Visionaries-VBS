@@ -15,7 +15,7 @@
 
 .top-title-block .top-eyebrow {
   color: var(--portal-accent, #127A5A);
-  font-size: 11px;
+  font-size: var(--ui-label-size);
   font-weight: 900;
   text-transform: uppercase;
 }
@@ -60,7 +60,7 @@
 
 .sidebar-profile span {
   color: #F7F4EE;
-  font-size: 11px;
+  font-size: var(--ui-label-size);
   font-weight: 900;
   text-transform: uppercase;
 }
@@ -89,7 +89,7 @@
 }
 
 .top-selectors .field span {
-  font-size: 10px;
+  font-size: var(--ui-label-size);
 }
 
 .top-selectors select {
@@ -135,7 +135,7 @@
 .top-member-summary span,
 .top-member-summary small {
   color: #1F2933;
-  font-size: 11px;
+  font-size: var(--ui-label-size);
   font-weight: 850;
   text-transform: uppercase;
   white-space: nowrap;
@@ -171,12 +171,12 @@
   height: 18px;
   border: 2px solid #F7F4EE;
   border-radius: 999px;
-  background: #E25D5D;
-  color: #F7F4EE !important;
+  background: var(--ui-alert);
+  color: var(--ui-paper) !important;
   display: inline-grid;
   place-items: center;
   padding: 0 4px;
-  font-size: 10px !important;
+  font-size: var(--ui-label-size) !important;
   font-weight: 900;
   line-height: 1;
 }
@@ -310,7 +310,7 @@
     place-items: center;
     gap: 3px;
     cursor: pointer;
-    font-size: 10px;
+    font-size: var(--ui-label-size);
     font-weight: 900;
     position: relative;
   }
@@ -338,12 +338,12 @@
     height: 18px;
     border: 2px solid #F7F4EE;
     border-radius: 999px;
-    background: #E25D5D;
-    color: #F7F4EE;
+    background: var(--ui-alert);
+    color: var(--ui-paper);
     display: inline-grid;
     place-items: center;
     padding: 0 4px;
-    font-size: 10px;
+    font-size: var(--ui-label-size);
     font-weight: 900;
     line-height: 1;
     box-shadow: 0 8px 18px rgba(226, 93, 93, 0.28);
@@ -365,5 +365,110 @@
   .mobile-bottom-nav {
     bottom: max(8px, env(safe-area-inset-bottom));
     width: min(452px, calc(100vw - 16px));
+  }
+}
+
+.app-shell .sidebar nav .sidebar-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  padding: 0 10px;
+  background: transparent;
+  border: 0;
+  color: #b9dacf;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: .03em;
+  text-align: left;
+}
+
+.app-shell .sidebar nav .sidebar-toggle:hover {
+  color: white;
+  background: #215746;
+}
+
+.app-shell .topbar .top-context {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.period-header, .period-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.period-summary {
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--ui-mist);
+  color: var(--ui-forest);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.period-summary span {
+  background: var(--ui-mint);
+  border-radius: 8px;
+  padding: 4px 8px;
+}
+
+@media (max-width: 1023px) {
+  .app-shell .sidebar:not(.open) { visibility: hidden; }
+  .app-shell .sidebar nav .sidebar-toggle { min-height: 44px; }
+}
+
+.period-summary button {
+  min-height: 36px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-emerald);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.sidebar .nav-count {
+  margin-inline-start: auto;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: var(--ui-label-size);
+  font-variant-numeric: tabular-nums;
+  background: var(--ui-mint);
+  color: var(--ui-forest);
+}
+
+.period-notice {
+  display: none;
+  background: var(--ui-mint);
+  color: var(--ui-forest);
+  padding: var(--ui-space-3);
+  border-radius: var(--ui-radius);
+  font-size: var(--ui-support-size);
+  overflow-wrap: anywhere;
+}
+
+.period-notice.historical {
+  display: block;
+  background: #fff2d5;
+  color: var(--ui-warning);
+}
+
+@media (max-width: 1023px) {
+  .period-notice { display: block; }
+}
+
+.workspace-caption {
+  margin: 0 0 var(--ui-space-3);
+  color: var(--ui-muted);
+  font-size: var(--ui-support-size);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 767px) {
+  .period-notice.historical {
+    position: sticky;
+    top: calc(60px + env(safe-area-inset-top));
+    z-index: 2;
   }
 }

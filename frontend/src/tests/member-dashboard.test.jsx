@@ -26,6 +26,7 @@ const portal = {
   },
   activeMembership: membership,
   statement: {
+    member: { declaration_context: { month: 4, status: "DRAFT" } },
     totals: {
       savings_principal: "15000",
       savings_interest: "2250",
@@ -39,6 +40,7 @@ const portal = {
       penalties_paid: "40",
     },
     financialPosition: {
+      source: "LIVE",
       month_number: 2,
       pool_contributions: "25000",
       loans_issued: "10000",
@@ -112,8 +114,7 @@ describe("member dashboard", () => {
 
     expect(data.activeMembership).toBe(membership);
     expect(memberApi).toHaveBeenCalledWith("/reports/member-statement/cm-1");
-    expect(memberApi).toHaveBeenCalledWith("/savings/member/cm-1");
-    expect(memberApi).toHaveBeenCalledWith("/loans/member/cm-1");
+    expect(memberApi).toHaveBeenCalledTimes(3);
     expect(memberApi).toHaveBeenCalledWith("/penalties/member/cm-1");
   });
 
@@ -123,10 +124,14 @@ describe("member dashboard", () => {
     expect(html).toContain("My Dashboard");
     expect(html).toContain("Welcome back, Mary Phiri");
     expect(html).toContain("member-dashboard-hero");
-    expect(html).toContain("Submit Declaration");
+    expect(html).toContain("Draft · Open declaration");
     expect(html).toContain("View Statement");
     expect(html).toContain("member-mobile-dashboard");
-    expect(html).toContain("Good Morning");
+    expect(html).toContain("Hello, Mary");
+    expect(html).toContain("Month 4 declaration");
+    expect(html).toContain("Continue declaration");
+    expect(html).toContain("Group finances");
+    expect(html).toContain("Member activity");
     expect(html).toContain("Quick Actions");
     expect(html).toContain("Declare");
     expect(html).toContain("aria-label=\"Member financial summary\"");
@@ -136,7 +141,7 @@ describe("member dashboard", () => {
     expect(html).toContain("K17,250");
     expect(html).toContain("K9,000");
     expect(html).toContain("Group Pool Snapshot up to Month 2");
-    expect(html).toContain("Latest Calculated");
+    expect(html).toContain("Live estimate");
     expect(html).toContain("Group Accumulated Savings");
     expect(html).toContain("K45,000");
     expect(html).toContain("Cycle Position");
@@ -165,4 +170,26 @@ describe("member dashboard", () => {
 
     expect(html).toContain("No active cycle membership");
   });
+});
+
+it("keeps activity independent of submission and uses the group outstanding snapshot when present", () => {
+  const statement = {
+    ...portal.statement,
+    member: { declaration_context: { month: 4, period: "2026-10-01", stage: "OPEN", status: null } },
+    financialPosition: { loans_issued: 9000, summary_outstanding_loans: 0 },
+    transactions: [{ transaction_type: "SAVINGS_DEPOSIT", amount: 100 }],
+  };
+  const html = renderToStaticMarkup(<MemberDashboardPage initialPortal={{ ...portal, statement }} />);
+  expect(html).toContain("October declaration");
+  expect(html).toContain("No declaration");
+  expect(html).not.toContain("Submitted");
+  expect(html).toContain("Group loans</dt><dd>K0.00");
+  expect(html).toContain("K9,000.00");
+});
+
+it("does not invite edits to a closed month", () => {
+  const statement = { ...portal.statement, member: { declaration_context: { month: 1, stage: "LOCKED", status: "DRAFT" } } };
+  const html = renderToStaticMarkup(<MemberDashboardPage initialPortal={{ ...portal, statement }} />);
+  expect(html).toContain("View declaration");
+  expect(html).not.toContain("Continue declaration");
 });

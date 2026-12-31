@@ -198,3 +198,15 @@ describe("design system components", () => {
     expect(actions).toContain("Save draft");
   });
 });
+
+it.each([
+  ["Approved", "green"], ["Paid", "green"], ["Pending", "amber"],
+  ["UNDER_REVIEW", "blue"], ["Rejected", "red"], ["Overdue", "red"],
+  ["Draft", "gray"], ["Locked", "slate"], ["Reversed", "gray"],
+  ["Preview", "blue"], ["Custom", "purple"],
+])("preserves the label and applies the shared tone for %s", (text, tone) => {
+  const html = renderToStaticMarkup(<Badge text={text} tone="purple" />);
+  expect(html).toContain(`badge ${tone} `);
+  expect(html).toContain(text);
+  expect(html.includes("<svg")).toBe(["Locked", "Reversed"].includes(text));
+});

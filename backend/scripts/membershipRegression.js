@@ -65,15 +65,22 @@ try {
   const path = users+"/"+memberId;
   await query("INSERT INTO user_sessions(sid,sess,expire) VALUES ('a1',$1,now()+interval '1 hour')",
     [JSON.stringify({passport:{user:id}})]);
-  await staff.post(path+"/deactivate").expect(200);
+  const changeMembership = async action => {
+    const { revision } = (await staff.get(path+"/impact").expect(200)).body.data;
+    const review = { revision, reason: "Regression review", acknowledgeParticipation: true };
+    await staff.post(path+"/"+action).send(review).expect(200);
+    await staff.post(path+"/"+action).send(review).expect(409);
+  };
+  await staff.post(path+"/deactivate").send({}).expect(400);
+  await changeMembership("deactivate");
   assert.equal((await query("SELECT FROM user_sessions WHERE sid='a1'")).rowCount,0);
   await member.get("/api/notifications").expect(401);
   await anonymous.post(auth+"login").send({email,password}).expect(401);
-  await staff.post(path+"/activate").expect(200);
+  await changeMembership("activate");
   await anonymous.post(auth+"login").send({email,password}).expect(200);
   await staff.patch("/api/settings/users/"+id).send({isActive:false,reason:"Separate administrative suspension"}).expect(200);
-  await staff.post(path+"/deactivate").expect(200);
-  await staff.post(path+"/activate").expect(200);
+  await changeMembership("deactivate");
+  await changeMembership("activate");
   await anonymous.post(auth+"login").send({email,password}).expect(401);
   const rejected = await signup("declined@example.com");
   await staff.post(applications+"/"+rejected).send({decision:"reject"}).expect(200);

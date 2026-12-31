@@ -1,5 +1,7 @@
+import { useNotificationReady } from "../../contexts/NotificationDestination.jsx";
+import { money } from "../../utils/money.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Banknote, ClipboardCheck, FileText, PiggyBank, Receipt, RefreshCw, RotateCcw, Scale, Send, UploadCloud } from "lucide-react";
+import { ArrowRight, FileCheck, ArrowLeft, Banknote, ClipboardCheck, FileText, PiggyBank, Receipt, RefreshCw, RotateCcw, Scale, Send, UploadCloud } from "lucide-react";
 import { api } from "../../api/client.js";
 import {
   Alert,
@@ -9,11 +11,12 @@ import {
   DataTable,
   Pagination,
   EmptyState,
-  MobileMetricCard,
+
   MobileScreenShell,
   MobileStepper,
+  Modal,
   MobileStickyActionBar,
-  MobileUploadCard,
+
   Select,
   Skeleton,
   Textarea,
@@ -22,7 +25,6 @@ import { Page } from "../../layouts/AppLayouts.jsx";
 import { chooseActiveMembership } from "./MemberDashboardPage.jsx";
 import "../../styles/member-declaration.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const dateOnly = (value) => value ? String(value).slice(0, 10) : "-";
 const titleCase = (value) => String(value || "-").replaceAll("_", " ").toLowerCase().replace(/\b\w/g, (char) => char.toUpperCase());
 
@@ -92,6 +94,7 @@ function requiredProofTypes(form) {
 function proofFileError(file) {
   if (!file) return "";
   if (!proofContentTypes.includes(file.type)) return "Use JPG, PNG, WEBP, or PDF.";
+  if (!file.size) return "Select a non-empty file.";
   if (file.size > proofMaxBytes) return "Proof must be 5 MB or less.";
   return "";
 }
@@ -140,7 +143,8 @@ export async function submitMemberDeclaration({ form, activeMembership, selected
   });
 }
 
-export async function uploadDeclarationProof({ declarationId, attachmentType, file, memberApi = api }) {
+export async function uploadDeclarationProof({ declarationId, attachmentType, file, memberApi = api, pending }) {
+  if (pending?.confirmation) return memberApi(pending.url, pending.confirmation);
   const signatureResponse = await memberApi(`/declarations/${declarationId}/attachments/upload-signature`, {
     method: "POST",
     body: {
@@ -159,7 +163,8 @@ export async function uploadDeclarationProof({ declarationId, attachmentType, fi
   const uploaded = await uploadResponse.json().catch(() => ({}));
   if (!uploadResponse.ok) throw new Error(uploaded.error?.message || "Payment proof upload failed.");
 
-  return memberApi(`/declarations/${declarationId}/attachments`, {
+  const url = `/declarations/${declarationId}/attachments`;
+  const confirmation = {
     method: "POST",
     body: {
       attachmentType,
@@ -178,7 +183,10 @@ export async function uploadDeclarationProof({ declarationId, attachmentType, fi
         secureUrl: uploaded.secure_url || null,
       },
     },
-  });
+  };
+  // Retry a lost acknowledgement with the same public ID, never a second declaration.
+  if (pending) Object.assign(pending, { url, confirmation });
+  return memberApi(url, confirmation);
 }
 
 export async function loadMemberDeclarationData({ memberApi = api } = {}) {
@@ -243,7 +251,7 @@ function MemberDeclarationMobileHero({
       <div className="member-declaration-topbar grid min-h-[42px] grid-cols-[42px_1fr_42px] items-center gap-2">
         <button type="button" className="inline-grid h-[38px] w-[38px] place-items-center rounded-app border border-cream/20 bg-white/10 text-cream" aria-label="Back to dashboard" onClick={() => setPage?.("member-dashboard")}><ArrowLeft size={18} aria-hidden="true" /></button>
         <h1 className="m-0 text-center text-[17px] font-extrabold leading-tight text-cream">Declaration</h1>
-        <button type="button" className="inline-grid h-[38px] w-[38px] place-items-center rounded-app border border-cream/20 bg-white/10 text-cream" aria-label="Refresh declaration" onClick={load}><RefreshCw size={18} aria-hidden="true" /></button>
+        <button type="button" className="inline-grid h-[38px] w-[38px] place-items-center rounded-app border border-cream/20 bg-white/10 text-cream" aria-label="Refresh declaration" disabled={!load} onClick={load}><RefreshCw size={18} aria-hidden="true" /></button>
       </div>
       <div className="member-declaration-hero-head flex items-center justify-between gap-3 rounded-mobile border border-mist bg-cream p-4 text-charcoal shadow-soft">
         <div>
@@ -268,57 +276,110 @@ function monthLabel(month) {
 }
 
 function ProofUploadField({ type, existing, proofFiles, setProofFiles, errors, setErrors, closedDeclaration }) {
+  const input = useRef(null);
   return (
     <label className={`proof-upload ${errors[type] ? "has-error" : ""} grid min-w-0 gap-2 rounded-app border border-mist bg-cream p-3.5 ${errors[type] ? "border-alert" : ""}`}>
       <span className="flex items-center gap-2 text-sm font-extrabold text-charcoal"><UploadCloud size={17} aria-hidden="true" /> {proofTypeLabels[type]}</span>
       <input
+        ref={input}
         type="file"
         accept="image/jpeg,image/png,image/webp,application/pdf"
         disabled={closedDeclaration}
         onChange={(event) => {
-          const file = event.target.files?.[0] || null;
+          const file = event.target.files?.[0];
+          if (!file) return;
           setProofFiles((current) => ({ ...current, [type]: file }));
           if (errors[type]) setErrors((current) => ({ ...current, [type]: "" }));
         }}
       />
+      {proofFiles[type] && <button type="button" onClick={() => { input.current.value = ""; setProofFiles(current => ({ ...current, [type]: null })); setErrors(current => ({...current,[type]:""})); }}>Remove selection</button>}
       <small className="break-words text-xs font-semibold text-charcoal/70">{proofFiles[type]?.name || existing?.original_filename || "JPG, PNG, WEBP, or PDF up to 5 MB"}</small>
-      {existing ? <Badge text="Uploaded" tone="green" /> : null}
+      {existing && !proofFiles[type] ? <Badge text="Uploaded" tone="green" /> : null}
       {errors[type] ? <small className="field-error">{errors[type]}</small> : null}
     </label>
   );
 }
 
-function MobileProofUploadField({ type, existing, proofFiles, setProofFiles, errors, setErrors, closedDeclaration }) {
-  const inputRef = useRef(null);
-  const status = errors[type]
-    || proofFiles[type]?.name
-    || existing?.original_filename
-    || "JPG, PNG, WEBP, or PDF up to 5 MB";
+const borrowingFields = new Set(["loanRequestAmount", "loanTopUpAmount"]);
+const paymentFields = ["savingsAmount", "loanInterestRepaymentAmount", "principalRepaymentAmount",
+  "commonInterestPaymentAmount", "otherObligationAmount"].map(key => amountFields.find(field => field[0] === key));
 
+function SelectedProof({ file }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    if (proofFileError(file) || !URL.createObjectURL) return;
+    const link = URL.createObjectURL(file);
+    setUrl(link);
+    return () => URL.revokeObjectURL(link);
+  }, [file]);
+  return <span>{file.name} · Selected {url && <a href={url} target="_blank" rel="noopener noreferrer">View</a>}</span>;
+}
+
+function DeclarationReview({ proofOnly, form, month, membership, files, attachments, monthCount, memberApi, problems, onEdit, onSubmit, onDraft }) {
+  const requests = amountFields.filter(([key]) => borrowingFields.has(key) && Number(form[key]) > 0);
+  const proofs = new Set(requiredProofTypes(form));
+  const total = paymentFields.reduce((sum, [key]) => sum + Number(form[key] || 0), 0);
+  const [viewError, setViewError] = useState("");
+  async function viewProof(id) {
+    try {
+      const response = await memberApi(`/declarations/attachments/${id}/download-url`);
+      window.open(response.data.url, "_blank", "noopener,noreferrer");
+    } catch { setViewError("Could not open this proof. Try again."); }
+  }
+  const issues = Object.values(problems);
+  const [expanded, setExpanded] = useState(false);
+  const bundle = proofs.size > 1 && !issues.length;
+  const labels = { savingsAmount:"Savings deposit", loanInterestRepaymentAmount:"Loan interest",
+    principalRepaymentAmount:"Loan principal", commonInterestPaymentAmount:"Common interest", loanRequestAmount:"New loan request" };
+  const row = ([key, label]) => (
+    <div key={key}><dt>{labels[key] || label}</dt><dd>{money(form[key] || 0)}</dd></div>
+  );
   return (
-    <div className={errors[type] ? "mobile-proof has-error grid gap-1.5" : "mobile-proof grid gap-1.5"}>
-      <MobileUploadCard
-        label={proofTypeLabels[type]}
-        fileName={proofFiles[type]?.name || existing?.original_filename}
-        status={status}
-        disabled={closedDeclaration}
-        onChooseFile={() => inputRef.current?.click()}
-      />
-      <input
-        ref={inputRef}
-        className="mobile-proof-input"
-        type="file"
-        accept="image/jpeg,image/png,image/webp,application/pdf"
-        disabled={closedDeclaration}
-        onChange={(event) => {
-          const file = event.target.files?.[0] || null;
-          setProofFiles((current) => ({ ...current, [type]: file }));
-          if (errors[type]) setErrors((current) => ({ ...current, [type]: "" }));
-        }}
-      />
-      {existing ? <Badge text="Uploaded" tone="green" /> : null}
-      {errors[type] ? <small className="field-error">{errors[type]}</small> : null}
-    </div>
+    <Modal open title="Monthly declaration" size="declaration-review" onClose={onEdit}
+      footer={<>
+        <Button type="button" disabled={issues.length > 0} onClick={onSubmit}>{proofOnly ? "Attach proofs" : "Confirm and submit"}<ArrowRight size={18} aria-hidden="true" /></Button>
+        {onDraft && <Button type="button" variant="secondary" onClick={onDraft}>Save draft and exit</Button>}
+      </>}>
+      <p className="review-month">{month.period_start ? new Date(month.period_start).toLocaleDateString("en-GB", {month:"long", year:"numeric", timeZone:"UTC"}) : membership.cycle_name} · Month {month.month_number}{monthCount ? " of " + monthCount : ""}</p>
+      <ol className="review-steps" aria-label="Declaration review">
+        <li>✓ Details</li><li>{issues.length ? "2." : "✓"} Proof</li><li aria-current="step">3. Review</li>
+      </ol>
+      <h2>Review your payment</h2>
+      {issues.length > 0 && <Alert tone="danger" title="Edit before submitting">
+        {issues.map(issue => <p key={issue}>{issue}</p>)}
+      </Alert>}
+      <section>
+        <div className="review-edit"><h3>Payment breakdown</h3><button type="button" onClick={onEdit}>Edit</button></div>
+        <dl className="financial-breakdown">
+          {paymentFields.map(row)}
+          <div className="review-total"><dt>Total payment</dt><dd>{money(total)}</dd></div>
+        </dl>
+      </section>
+      {requests.length > 0 && <section className="review-borrowing">
+
+        <dl className="financial-breakdown">{requests.map(row)}</dl>
+        <p>Separate from your payment. Subject to administrator approval.</p>
+      </section>}
+      {proofs.size > 0 && <section>
+        {viewError && <p role="alert">{viewError}</p>}
+        {bundle && <button type="button" className="proof-bundle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          <FileCheck size={20} aria-hidden="true" />
+          <span><strong>Payment proofs attached</strong><small>{proofs.size} files · {[...proofs].some(type => files[type]) ? "Selected for review" : "Uploaded"}</small></span>
+          <b>{expanded ? "Hide" : "View"}</b>
+        </button>}
+        {(!bundle || expanded) && [...proofs].map(type => {
+          const existing = attachments.find(item => item.attachment_type === type);
+          return <div key={type} className="review-proof">
+            <FileCheck size={20} aria-hidden="true" /><strong>{proofTypeLabels[type]}</strong>
+            {files[type] ? <SelectedProof file={files[type]} /> : existing ? (
+              <span>{existing.original_filename} · Uploaded {existing.id && <button type="button" onClick={() => viewProof(existing.id)}>View</button>}</span>
+            ) : <span>Missing</span>}
+          </div>;
+        })}
+      </section>}
+      {form.notes && <section><h3>Notes</h3><p>{form.notes}</p></section>}
+      <p className="review-notice">{proofOnly ? "These files will be added to your existing declaration." : "Your declaration will be sent to the administrator for review."}</p>
+    </Modal>
   );
 }
 
@@ -334,9 +395,22 @@ export function MemberDeclarationPage({
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(initialData === null);
+  useNotificationReady(!loading && !error && Boolean(data));
+  const [proofStep, setProofStep] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
   const [saving, setSaving] = useState("");
   const [proofFiles, setProofFiles] = useState({});
   const [proofAttachments, setProofAttachments] = useState([]);
+  const [recovery, setRecovery] = useState(null);
+  useEffect(() => {
+    if (!recovery) return;
+    const warn = event => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [recovery]);
+  const [revision, setRevision] = useState(0);
+  const [proofError, setProofError] = useState("");
+  const savingRef = useRef(false);
   const [proofLoading, setProofLoading] = useState(false);
 
   const months = data?.months || [];
@@ -360,13 +434,14 @@ export function MemberDeclarationPage({
   );
   const currentDeclaration = (data?.activeDeclarations || declarations).find((declaration) => declaration.cycle_month_id === selectedMonth?.id) || null;
 
-  async function load() {
+  async function load(retainMonth = false) {
     setLoading(true);
     setError("");
     try {
       const next = await loadMemberDeclarationData({ memberApi });
       setData(next);
-      setSelectedMonthId(next.selectedMonth?.id || "");
+      setRevision(n => n + 1);
+      setSelectedMonthId(retainMonth === true && next.months.some(m => m.id === selectedMonthId) ? selectedMonthId : next.selectedMonth?.id || "");
     } catch (err) {
       setError(err.message || "Could not load declaration data.");
     } finally {
@@ -379,17 +454,20 @@ export function MemberDeclarationPage({
   }, []);
 
   useEffect(() => {
+    setReviewing(false);
+    setProofStep(false);
     setForm(formFromDeclaration(currentDeclaration));
     setProofFiles({});
     setErrors({});
-    setMessage("");
   }, [currentDeclaration?.id, selectedMonth?.id]);
 
   useEffect(() => {
     let active = true;
     async function loadProofs() {
+      setProofAttachments([]);
+      setProofError("");
       if (!currentDeclaration?.id) {
-        setProofAttachments([]);
+        setProofLoading(false);
         return;
       }
       setProofLoading(true);
@@ -397,7 +475,7 @@ export function MemberDeclarationPage({
         const response = await memberApi(`/declarations/${currentDeclaration.id}/attachments`);
         if (active) setProofAttachments(response.data || []);
       } catch {
-        if (active) setProofAttachments([]);
+        if (active) setProofError("Could not verify existing proofs. Refresh before submitting.");
       } finally {
         if (active) setProofLoading(false);
       }
@@ -406,7 +484,7 @@ export function MemberDeclarationPage({
     return () => {
       active = false;
     };
-  }, [currentDeclaration?.id, memberApi]);
+  }, [currentDeclaration?.id, memberApi, revision]);
 
   function updateForm(key) {
     return (value) => {
@@ -417,29 +495,78 @@ export function MemberDeclarationPage({
     };
   }
 
-  async function save(saveAsDraft) {
+  function validationProblems(saveAsDraft) {
+    const proofErrors = validateMemberDeclarationForm(form, { saveAsDraft, activeMembership, selectedMonth });
+    Object.entries(proofFiles).forEach(([type, file]) => {
+      if (!visibleProofTypes.includes(type)) return;
+      const error = proofFileError(file);
+      if (error) proofErrors[type] = error;
+    });
+    if (!saveAsDraft) {
+      if (proofError) proofErrors.proof = proofError;
+      requiredProofTypes(form).forEach((type) => {
+        const hasExisting = accepted.some((attachment) => attachment.attachment_type === type);
+        if (!proofFiles[type] && !hasExisting) proofErrors[type] = `${proofTypeLabels[type]} is required.`;
+      });
+    }
+    return proofErrors;
+  }
+
+  function review() {
+    setErrors(validationProblems(false));
+    setReviewing(true);
+  }
+
+  async function sendProofs(batch) {
+    const { id, jobs, draft, exit } = batch;
+    setError("");
+    setSaving("proof");
+    let completed = batch.completed;
+    try {
+      for (; completed < jobs.length; completed++) {
+        setRecovery({ ...batch, completed });
+        const job = jobs[completed];
+        const result = await uploadDeclarationProof({ declarationId: id, ...job, memberApi, pending: job });
+        if (!result?.data?.id) throw new Error("Unconfirmed proof");
+      }
+    } catch {
+      setRecovery({ ...batch, completed });
+      setError("Declaration saved. Proof incomplete. Retry the remaining files here without resubmitting.");
+      return;
+    } finally {
+      setSaving("");
+    }
+    setRecovery(null);
+    setProofFiles({});
+    setMessage((draft ? "Declaration draft saved." : batch.proofOnly ? "Existing declaration retained." : "Declaration submitted for admin review.") +
+      (jobs.length ? " All selected proofs confirmed." : ""));
+    if (exit && setPage) setPage("member-dashboard");
+    else await load(true);
+  }
+
+  async function retryProofs() {
+    if (!recovery || savingRef.current) return;
+    savingRef.current = true;
+    try { await sendProofs(recovery); }
+    finally { savingRef.current = false; }
+  }
+
+  async function save(saveAsDraft, exit = false) {
+    if ((saveAsDraft && !draftAllowed) || savingRef.current || recovery || closedDeclaration || (!saveAsDraft && !reviewing)) return;
+    savingRef.current = true;
+    setReviewing(false);
     setSaving(saveAsDraft ? "draft" : "submit");
     setError("");
     setMessage("");
     setErrors({});
     try {
-      const proofErrors = {};
-      Object.entries(proofFiles).forEach(([type, file]) => {
-        const error = proofFileError(file);
-        if (error) proofErrors[type] = error;
-      });
-      if (!saveAsDraft) {
-        requiredProofTypes(form).forEach((type) => {
-          const hasExisting = proofAttachments.some((attachment) => attachment.attachment_type === type);
-          if (!proofFiles[type] && !hasExisting) proofErrors[type] = `${proofTypeLabels[type]} is required.`;
-        });
-      }
+      const proofErrors = validationProblems(saveAsDraft);
       if (Object.keys(proofErrors).length) {
         setErrors(proofErrors);
         return;
       }
 
-      const response = await submitMemberDeclaration({
+      const response = !saveAsDraft && proofOnly ? { data: currentDeclaration } : await submitMemberDeclaration({
         form,
         activeMembership: data?.activeMembership,
         selectedMonth,
@@ -447,27 +574,21 @@ export function MemberDeclarationPage({
         memberApi,
       });
       const savedDeclaration = response.data || response;
-      const filesToUpload = Object.entries(proofFiles).filter(([, file]) => file);
-      for (const [attachmentType, file] of filesToUpload) {
-        await uploadDeclarationProof({
-          declarationId: savedDeclaration.id,
-          attachmentType,
-          file,
-          memberApi,
-        });
-      }
-      setProofFiles({});
-      setMessage(saveAsDraft ? "Declaration draft saved." : "Declaration submitted for admin review.");
-      await load();
+      if (!savedDeclaration.id) throw new Error("Save reference unavailable. Refresh and verify the record before continuing.");
+      const jobs = visibleProofTypes.filter(type => proofFiles[type])
+        .map(attachmentType => ({ attachmentType, file: proofFiles[attachmentType] }));
+      await sendProofs({ id: savedDeclaration.id, jobs, completed: 0, draft: saveAsDraft, exit, proofOnly });
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
       else setError(err.message || "Declaration could not be saved.");
     } finally {
+      savingRef.current = false;
       setSaving("");
     }
   }
 
   function clearForm() {
+    setProofStep(false);
     setForm({ ...MEMBER_DECLARATION_EMPTY_FORM });
     setProofFiles({});
     setErrors({});
@@ -476,9 +597,40 @@ export function MemberDeclarationPage({
   }
 
   const activeMembership = data?.activeMembership;
-  const closedDeclaration = ["APPROVED", "CANCELLED", "MISSED"].includes(currentDeclaration?.status);
+  const rosterEntry = data?.cycleDetail?.members?.find(m => m.id === activeMembership?.id);
+  const nextChange = rosterEntry?.participation_history?.find(e => e.from_month > selectedMonth?.month_number);
+  const participation = nextChange?.previous_status ?? rosterEntry?.status ?? activeMembership?.status;
+  const pendingExit = rosterEntry?.exit_pending_from && selectedMonth?.month_number >= rosterEntry.exit_pending_from;
+  const settlementOnly = pendingExit || participation === "INACTIVE" || participation === "REMOVED";
+  const closedDeclaration = selectedMonth?.status === "LOCKED" || ["APPROVED", "CANCELLED", "MISSED"].includes(currentDeclaration?.status);
   const declarationStatus = currentDeclaration?.status || "NEW";
   const visibleProofTypes = requiredProofTypes(form);
+  // The server returns newest first. A rejected replacement must not revive an older proof.
+  const latestProofs = useMemo(() => {
+    const latest = new Map();
+    for (const file of proofAttachments) {
+      if (!latest.has(file.attachment_type)) latest.set(file.attachment_type, file);
+    }
+    return [...latest.values()];
+  }, [proofAttachments]);
+  const accepted = latestProofs.filter(file => ["UPLOADED", "REVIEWED"].includes(file.status));
+  const draftAllowed = !currentDeclaration || currentDeclaration.status === "DRAFT";
+  const original = formFromDeclaration(currentDeclaration);
+  const proofOnly = ["SUBMITTED", "LATE"].includes(currentDeclaration?.status)
+    && visibleProofTypes.some(type => proofFiles[type])
+    && Object.keys(original).every(key => form[key] === original[key]);
+  const disabled = closedDeclaration || Boolean(saving) || Boolean(recovery);
+  const payment = paymentFields.reduce((sum, [key]) => sum + Number(form[key] || 0), 0);
+  const previous = selectedMonth?.previous_loan;
+  const remaining = previous == null ? null : Math.max(0, Number(previous) - Number(form.principalRepaymentAmount || 0));
+  function moveToProof(next) {
+    setProofStep(next);
+    requestAnimationFrame(() => {
+      const heading = document.querySelector(".payment-journey h2");
+      heading?.focus({ preventScroll: true });
+      heading?.scrollIntoView?.({ block: "start" });
+    });
+  }
   const enteredSavings = Number(form.savingsAmount || 0);
   const enteredLoans = Number(form.loanRequestAmount || 0) + Number(form.loanTopUpAmount || 0);
   const enteredRepayments = Number(form.principalRepaymentAmount || 0) + Number(form.loanInterestRepaymentAmount || 0);
@@ -489,14 +641,28 @@ export function MemberDeclarationPage({
       title="My Declaration"
       actions={(
         <>
-          <Button type="button" icon={Send} onClick={() => save(false)} disabled={loading || !activeMembership || closedDeclaration} loading={saving === "submit"}>Submit Declaration</Button>
-          <Button type="button" variant="secondary" icon={FileText} onClick={() => save(true)} disabled={loading || !activeMembership || closedDeclaration} loading={saving === "draft"}>Save Draft</Button>
-          <Button type="button" variant="secondary" icon={RotateCcw} onClick={clearForm} disabled={loading || closedDeclaration}>Clear</Button>
-          <Button type="button" variant="secondary" icon={RefreshCw} onClick={load} loading={loading}>Refresh</Button>
+          <Button type="button" icon={Send} onClick={review} disabled={loading || disabled || proofLoading || !activeMembership || closedDeclaration} loading={saving === "submit"}>Review declaration</Button>
+          <Button type="button" variant="secondary" icon={FileText} onClick={() => save(true)} disabled={!draftAllowed || loading || disabled || proofLoading || !activeMembership || closedDeclaration} loading={saving === "draft"}>Save Draft</Button>
+          <Button type="button" variant="secondary" icon={RotateCcw} onClick={clearForm} disabled={loading || disabled}>Clear</Button>
+          <Button type="button" variant="secondary" icon={RefreshCw} onClick={load} disabled={Boolean(saving || recovery)} loading={loading}>Refresh</Button>
         </>
       )}
     >
-      {error ? <Alert tone="danger" title="Declaration failed">{error}</Alert> : null}
+      {reviewing && activeMembership && !closedDeclaration && (
+        <DeclarationReview proofOnly={proofOnly} form={form} month={selectedMonth} membership={activeMembership}
+          files={proofFiles} attachments={accepted} monthCount={months.length} memberApi={memberApi} problems={errors}
+          onEdit={() => { setReviewing(false); setProofStep(false); }} onDraft={draftAllowed ? () => save(true, true) : null} onSubmit={() => save(false)} />
+      )}
+      {proofError && <Alert tone="danger" title="Proof unavailable">{proofError}</Alert>}
+      {recovery && <section className="proof-progress" role="status">
+        <strong>{recovery.draft ? "Draft" : "Declaration"} saved · {recovery.id}</strong>
+        <progress value={recovery.completed} max={recovery.jobs.length || 1} />
+        <p>{recovery.completed} of {recovery.jobs.length} proofs confirmed</p>
+        {recovery.jobs.map((job,i) => <p key={job.attachmentType}>{job.file.name} · {i < recovery.completed ? "Confirmed" :
+          i === recovery.completed && saving ? "Uploading" : "Pending"}</p>)}
+        {!saving && <Button type="button" onClick={retryProofs}>Retry remaining proofs</Button>}
+      </section>}
+      {error ? <Alert tone="danger" title={recovery ? "Upload interrupted" : "Declaration failed"}>{error}</Alert> : null}
       {errors.activity ? <Alert tone="danger" title="Declaration needs activity">{errors.activity}</Alert> : null}
       {message ? <Alert tone="success" title="Declaration saved">{message}</Alert> : null}
 
@@ -513,123 +679,12 @@ export function MemberDeclarationPage({
                 enteredLoans={enteredLoans}
                 enteredRepayments={enteredRepayments}
                 form={form}
-                load={load}
+                load={saving || recovery ? undefined : load}
                 setPage={setPage}
               />
 
-              <MobileStepper
-                active={closedDeclaration ? 2 : currentDeclaration ? 1 : 0}
-                steps={["Prepare", "Review", "Admin"]}
-                label="Declaration progress"
-              />
-
-              <Alert tone="info" title="Loan requests are always open">
-                Loan requests and top-ups may be submitted on any day in the selected month. Other payments still follow the declaration window.
-              </Alert>
-
-              {closedDeclaration ? <Alert tone="info" title="Declaration is closed">Approved, missed, or cancelled declarations cannot be replaced from the member portal.</Alert> : null}
-
-              <section className="member-mobile-section">
-                <div className="member-mobile-section-head flex items-center justify-between gap-3">
-                  <h2 className="text-base font-extrabold text-charcoal">Month Context</h2>
-                  <Badge text={titleCase(declarationStatus)} tone={statusTone(declarationStatus)} />
-                </div>
-                <div className="member-mobile-position grid gap-2.5">
-                  <Select
-                    label="Cycle month"
-                    value={selectedMonthId}
-                    onChange={setSelectedMonthId}
-                    options={months.map((month) => ({ value: month.id, label: monthLabel(month) }))}
-                    placeholder="Select month"
-                    error={errors.selectedMonth}
-                  />
-                  <FieldSummary label="Savings Cap" value={money(activeMembership.savings_cap)} />
-                  <FieldSummary label="Minimum Borrowing" value={money(activeMembership.minimum_borrowing_amount)} />
-                  <FieldSummary label="Cycle" value={activeMembership.cycle_name || "-"} />
-                </div>
-              </section>
-
-              <section className="member-mobile-section">
-                <div className="member-mobile-section-head flex items-center justify-between gap-3">
-                  <h2 className="text-base font-extrabold text-charcoal">Amounts</h2>
-                  <Badge text={currentDeclaration ? "Existing Record" : "New Record"} tone={currentDeclaration ? "amber" : "blue"} />
-                </div>
-                <div className="member-declaration-mobile-summary grid grid-cols-2 gap-2.5" aria-label="Declaration amount summary">
-                  <MobileMetricCard label="Savings" value={money(enteredSavings)} note="Requires proof when submitted" icon={PiggyBank} />
-                  <MobileMetricCard label="Loans" value={money(enteredLoans)} note="Request or top-up" icon={Banknote} tone="blue" />
-                  <MobileMetricCard label="Repayments" value={money(enteredRepayments)} note="Principal plus interest" icon={Receipt} tone="amber" />
-                  <MobileMetricCard label="Common Interest" value={money(form.commonInterestPaymentAmount)} note="Payment declaration" icon={Scale} tone="purple" />
-                </div>
-                <div className="member-declaration-mobile-form mt-2.5 grid gap-2.5">
-                  <CurrencyInput label="Savings amount" value={form.savingsAmount} onChange={updateForm("savingsAmount")} error={errors.savingsAmount} disabled={closedDeclaration} />
-                  <CurrencyInput label="Loan request" value={form.loanRequestAmount} onChange={updateForm("loanRequestAmount")} error={errors.loanRequestAmount} disabled={closedDeclaration} />
-                  <CurrencyInput label="Loan top-up" value={form.loanTopUpAmount} onChange={updateForm("loanTopUpAmount")} error={errors.loanTopUpAmount} disabled={closedDeclaration} />
-                  <CurrencyInput label="Principal repayment" value={form.principalRepaymentAmount} onChange={updateForm("principalRepaymentAmount")} error={errors.principalRepaymentAmount} disabled={closedDeclaration} />
-                  <CurrencyInput label="Loan interest repayment" value={form.loanInterestRepaymentAmount} onChange={updateForm("loanInterestRepaymentAmount")} error={errors.loanInterestRepaymentAmount} disabled={closedDeclaration} />
-                  <CurrencyInput label="Common-interest payment" value={form.commonInterestPaymentAmount} onChange={updateForm("commonInterestPaymentAmount")} error={errors.commonInterestPaymentAmount} disabled={closedDeclaration} />
-                  <CurrencyInput label="Other obligation" value={form.otherObligationAmount} onChange={updateForm("otherObligationAmount")} error={errors.otherObligationAmount} disabled={closedDeclaration} />
-                  <Textarea label="Notes" value={form.notes} onChange={updateForm("notes")} rows={3} placeholder="Optional declaration note" disabled={closedDeclaration} />
-                </div>
-              </section>
-
-              {visibleProofTypes.length ? (
-                <section className="member-mobile-section">
-                  <div className="member-mobile-section-head flex items-center justify-between gap-3">
-                    <h2 className="text-base font-extrabold text-charcoal">Proof of Payment</h2>
-                    <Badge text={proofLoading ? "Loading proofs" : `${proofAttachments.length} uploaded`} tone="blue" />
-                  </div>
-                  <div className="member-mobile-list grid gap-2.5">
-                    {visibleProofTypes.map((type) => (
-                      <MobileProofUploadField
-                        key={type}
-                        type={type}
-                        existing={proofAttachments.find((attachment) => attachment.attachment_type === type)}
-                        proofFiles={proofFiles}
-                        setProofFiles={setProofFiles}
-                        errors={errors}
-                        setErrors={setErrors}
-                        closedDeclaration={closedDeclaration}
-                      />
-                    ))}
-                  </div>
-                </section>
-              ) : null}
-
-              <section className="member-mobile-section">
-                <div className="member-mobile-section-head flex items-center justify-between gap-3">
-                  <h2 className="text-base font-extrabold text-charcoal">History</h2>
-                  <Badge text={`${history?.total ?? declarations.length} records`} tone="blue" />
-                </div>
-                <div className="member-mobile-list grid gap-2.5">
-                  {historyPager}
-                  {declarations.length ? declarations.map((declaration) => (
-                    <article key={declaration.id} className="member-mobile-history-card flex items-center justify-between gap-2.5 rounded-mobile border border-mist bg-cream p-3 shadow-soft">
-                      <div className="grid min-w-0 gap-1">
-                        <strong>{declaration.month_number ? `Month ${declaration.month_number}` : dateOnly(declaration.submitted_at)}</strong>
-                        <span>{dateOnly(declaration.submitted_at)}</span>
-                      </div>
-                      <div className="grid justify-items-end gap-1 text-right">
-                        <strong>{money(Number(declaration.savings_amount || 0) + Number(declaration.loan_request_amount || 0) + Number(declaration.loan_top_up_amount || 0))}</strong>
-                        <Badge text={titleCase(declaration.status)} tone={statusTone(declaration.status)} />
-                      </div>
-                    </article>
-                  )) : <p className="muted">No declarations found.</p>}
-                </div>
-              </section>
-
-              <MobileStickyActionBar
-                primaryLabel="Submit Declaration"
-                secondaryLabel="Save Draft"
-                onPrimary={() => save(false)}
-                onSecondary={() => save(true)}
-                primaryDisabled={loading || !activeMembership || closedDeclaration}
-                secondaryDisabled={loading || !activeMembership || closedDeclaration}
-                loading={saving === "submit"}
-              />
             </MobileScreenShell>
           </div>
-
-          <div className="member-declaration-desktop">
           <section className="panel member-declaration-context mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
             <div className="panel-head mb-3 flex items-center justify-between gap-3">
               <h2 className="text-lg font-extrabold text-charcoal">Declaration Window</h2>
@@ -639,7 +694,12 @@ export function MemberDeclarationPage({
               <Select
                 label="Cycle month"
                 value={selectedMonthId}
-                onChange={setSelectedMonthId}
+                disabled={Boolean(saving || recovery)} onChange={id => {
+                  if (!id || id === selectedMonthId) return;
+                  if ((Object.values(proofFiles).some(Boolean) || Object.keys(original).some(key => form[key] !== original[key]))
+                    && !window.confirm("Discard unsaved changes and switch month?")) return;
+                  setMessage(""); setError(""); setSelectedMonthId(id);
+                }}
                 options={months.map((month) => ({
                   value: month.id,
                   label: monthLabel(month),
@@ -653,55 +713,60 @@ export function MemberDeclarationPage({
               <FieldSummary label="Minimum Borrowing" value={money(activeMembership.minimum_borrowing_amount)} />
               <FieldSummary label="Existing Status" value={titleCase(declarationStatus)} />
             </div>
-            <Alert tone="info" title="Loan requests are always open">
+            {settlementOnly ? <Alert tone="info" title="Repayments only">
+              {pendingExit ? "Exit pending settlement. Interest and penalties continue. " : ""}You can settle existing obligations. Savings and new borrowing are unavailable for this month.
+            </Alert> : <Alert tone="info" title="Loan requests are always open">
               Loan requests and top-ups may be submitted on any day in the selected month. Savings, repayments, loan-interest payments, common-interest payments, and other obligations still follow the declaration window.
-            </Alert>
-            {closedDeclaration ? <Alert tone="info" title="Declaration is closed">Approved, missed, or cancelled declarations cannot be replaced from the member portal.</Alert> : null}
+            </Alert>}
+            {closedDeclaration ? <Alert tone="info" title="Declaration is closed">Locked months and approved, missed or cancelled declarations cannot be edited.</Alert> : null}
           </section>
 
-          <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
-            <div className="panel-head mb-3 flex items-center justify-between gap-3">
-              <h2 className="text-lg font-extrabold text-charcoal">Declaration Details</h2>
-              <Badge text={currentDeclaration ? "Existing month record" : "New month record"} tone={currentDeclaration ? "amber" : "blue"} />
+          <div className="declaration-live" aria-label="Declaration amount summary" aria-live="polite">
+            <div>Payment<strong>{money(payment)}</strong></div>
+            <div>Borrowing<strong>{money(enteredLoans)}</strong></div>
+            <div>Prior debt after principal<strong>{money(remaining)}</strong></div>
+          </div>
+          <section className="panel payment-journey">
+            <MobileStepper steps={["Details", "Proof", "Review"]} active={proofStep ? 1 : 0} label="Declaration progress" />
+            {!proofStep ? <>
+              <h2 tabIndex={-1}>Your obligations</h2>
+              <p>Previous loan balance · {money(previous)}. The preview deducts only your proposed principal repayment.
+                Current interest and penalties are not included.</p>
+              <h3>Savings and repayments</h3>
+              <div className="journey-fields">
+                {paymentFields.map(([key,label]) => <CurrencyInput key={key} label={label} value={form[key]}
+                  onChange={updateForm(key)} error={errors[key]} disabled={disabled || (settlementOnly && (key === "savingsAmount" || borrowingFields.has(key)))} />)}
+              </div>
+              <h3>Borrowing</h3>
+              <p>Loan requests and top-ups are separate from your payment.</p>
+              <div className="journey-fields">
+                {amountFields.filter(([key]) => borrowingFields.has(key)).map(([key,label]) =>
+                  <CurrencyInput key={key} label={label} value={form[key]} onChange={updateForm(key)} error={errors[key]} disabled={disabled || (settlementOnly && (key === "savingsAmount" || borrowingFields.has(key)))} />)}
+              </div>
+              <Textarea label="Notes" value={form.notes} onChange={updateForm("notes")} rows={3} disabled={disabled} />
+            </> : <>
+              <h2 tabIndex={-1}>Proof of payment</h2>
+              {proofLoading ? <Skeleton lines={3} /> : !visibleProofTypes.length ? <p>No proof required for these entries.</p> :
+                <div className="journey-fields">
+                  {visibleProofTypes.map(type => <ProofUploadField key={type} type={type}
+                    existing={accepted.find(file => file.attachment_type === type)}
+                    proofFiles={proofFiles} setProofFiles={setProofFiles} errors={errors} setErrors={setErrors} closedDeclaration={disabled} />)}
+                </div>}
+              {latestProofs.filter(file => file.status === "REJECTED").map(file =>
+                <p key={file.id}>{file.original_filename} · Rejected {file.rejection_reason || ""}</p>)}
+              <Button variant="secondary" type="button" onClick={() => moveToProof(false)}>Back to details</Button>
+            </>}
+            <div className="journey-actions">
+              {!proofStep ? <Button type="button" onClick={() => moveToProof(true)}>Continue to proof</Button> :
+                <Button type="button" disabled={disabled || proofLoading} onClick={review}>Review declaration</Button>}
             </div>
-            <div className="form-grid three grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-              <CurrencyInput label="Savings amount" value={form.savingsAmount} onChange={updateForm("savingsAmount")} error={errors.savingsAmount} disabled={closedDeclaration} />
-              <CurrencyInput label="Loan request" value={form.loanRequestAmount} onChange={updateForm("loanRequestAmount")} error={errors.loanRequestAmount} disabled={closedDeclaration} />
-              <CurrencyInput label="Loan top-up" value={form.loanTopUpAmount} onChange={updateForm("loanTopUpAmount")} error={errors.loanTopUpAmount} disabled={closedDeclaration} />
-              <CurrencyInput label="Principal repayment" value={form.principalRepaymentAmount} onChange={updateForm("principalRepaymentAmount")} error={errors.principalRepaymentAmount} disabled={closedDeclaration} />
-              <CurrencyInput label="Loan interest repayment" value={form.loanInterestRepaymentAmount} onChange={updateForm("loanInterestRepaymentAmount")} error={errors.loanInterestRepaymentAmount} disabled={closedDeclaration} />
-              <CurrencyInput label="Common-interest payment" value={form.commonInterestPaymentAmount} onChange={updateForm("commonInterestPaymentAmount")} error={errors.commonInterestPaymentAmount} disabled={closedDeclaration} />
-              <CurrencyInput label="Other obligation" value={form.otherObligationAmount} onChange={updateForm("otherObligationAmount")} error={errors.otherObligationAmount} disabled={closedDeclaration} />
-            </div>
-            <Textarea label="Notes" value={form.notes} onChange={updateForm("notes")} rows={3} placeholder="Optional declaration note" disabled={closedDeclaration} />
           </section>
-
-          {visibleProofTypes.length ? (
-            <section className="panel payment-proof-panel mt-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
-              <div className="panel-head mb-3 flex items-center justify-between gap-3">
-                <h2 className="text-lg font-extrabold text-charcoal">Proof of Payment</h2>
-                <Badge text={proofLoading ? "Loading proofs" : `${proofAttachments.length} uploaded`} tone="blue" />
-              </div>
-              <div className="proof-grid grid gap-3 md:grid-cols-2">
-                {visibleProofTypes.map((type) => {
-                  const existing = proofAttachments.find((attachment) => attachment.attachment_type === type);
-                  return (
-                    <ProofUploadField
-                      key={type}
-                      type={type}
-                      existing={existing}
-                      proofFiles={proofFiles}
-                      setProofFiles={setProofFiles}
-                      errors={errors}
-                      setErrors={setErrors}
-                      closedDeclaration={closedDeclaration}
-                    />
-                  );
-                })}
-              </div>
-            </section>
-          ) : null}
-
+          <div className="member-declaration-mobile">
+            <MobileStickyActionBar primaryLabel={proofStep ? "Review declaration" : "Continue to proof"}
+              secondaryLabel="Save Draft" onPrimary={proofStep ? review : () => moveToProof(true)} onSecondary={() => save(true)}
+              primaryDisabled={Boolean(saving || recovery || proofLoading || (proofStep && closedDeclaration))}
+              secondaryDisabled={!draftAllowed || disabled || proofLoading} loading={saving === "submit"} />
+          </div>
           <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
             <div className="panel-head mb-3 flex items-center justify-between gap-3">
               <h2 className="text-lg font-extrabold text-charcoal">My Declaration History</h2>
@@ -725,7 +790,6 @@ export function MemberDeclarationPage({
 
           <div className="button-row flex flex-wrap items-center gap-2.5">
             <Button type="button" variant="secondary" icon={ClipboardCheck} onClick={() => setPage?.("member-dashboard")}>Back to Dashboard</Button>
-          </div>
           </div>
         </>
       )}

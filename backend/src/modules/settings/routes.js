@@ -1,3 +1,4 @@
+import { shouldRequireAdminMfa } from "../../services/adminMfaService.js";
 import { revokeStreams } from "../../services/notificationService.js";
 import express from "express";
 import crypto from "node:crypto";
@@ -32,8 +33,28 @@ async function assertAtLeastOneActiveAdminRemains(client, { targetUserId, nextRo
   }
 }
 
+// Keep existing unpaged clients compatible. Settings requests only the visible accounts.
+async function accountPage(input) {
+  const {page, search} = z.object({
+    page:z.coerce.number().int().min(1).max(10000000),
+    search:z.string().trim().max(254).default(""),
+  }).parse(input);
+  const match = "membership_state='APPROVED' AND ($1::text='' OR strpos(lower(email),lower($1))>0)";
+  const [accounts,counts] = await Promise.all([
+    query(`SELECT id,email,role,is_active,email_verified_at,invited_at,invitation_accepted_at,created_at
+      FROM users WHERE ${match} ORDER BY created_at DESC,id DESC LIMIT 50 OFFSET $2`,[search,(page-1)*50]),
+    query(`SELECT count(*)::int AS total, count(*) FILTER (WHERE is_active)::int AS active,
+      count(*) FILTER (WHERE ${match})::int AS matches FROM users WHERE membership_state='APPROVED'`,[search]),
+  ]);
+  return {rows:accounts.rows,counts:counts.rows[0]};
+}
+
 settingsRouter.get("/users", async (req, res, next) => {
   try {
+    if (req.query.page) {
+      const {rows,counts} = await accountPage(req.query);
+      return res.json({data:rows,counts});
+    }
     const { rows } = await query(
       `SELECT id, email, role, is_active, email_verified_at, email_verification_sent_at,
         invited_by, invited_at, invitation_accepted_at, created_at
@@ -47,7 +68,7 @@ settingsRouter.get("/users", async (req, res, next) => {
 
 settingsRouter.get("/context", async (req, res, next) => {
   try {
-    const users = await query(
+    const users = req.query.page ? await accountPage(req.query) : await query(
       `SELECT id, email, role, is_active, email_verified_at, email_verification_sent_at,
         invited_by, invited_at, invitation_accepted_at, created_at
        FROM users WHERE membership_state='APPROVED' ORDER BY created_at DESC`
@@ -64,16 +85,18 @@ settingsRouter.get("/context", async (req, res, next) => {
     const penaltyTypes = cycleId
       ? await query("SELECT * FROM penalty_types WHERE cycle_id = $1 ORDER BY code", [cycleId])
       : { rows: [] };
-    const appSettings = await query("SELECT key, value, description, updated_at FROM app_settings ORDER BY key");
+    const appSettings = await query("SELECT key, value, description, updated_at FROM app_settings WHERE key IN ('notification_preferences','active_cycle_defaults') ORDER BY key");
     res.json({
       data: {
         users: users.rows,
+        accountCounts: users.counts,
         activeCycle: activeCycle.rows[0] || null,
         cycles: cycles.rows,
         selectedCycleId: cycleId,
         penaltyTypes: penaltyTypes.rows,
         appSettings: appSettings.rows.reduce((acc, row) => ({ ...acc, [row.key]: row.value }), {}),
         roundingModes: [...ROUNDING_MODES],
+        adminMfaRequired: shouldRequireAdminMfa(req.user),
       },
     });
   } catch (error) {

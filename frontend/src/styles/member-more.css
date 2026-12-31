@@ -88,96 +88,8 @@
   font-weight: 800;
 }
 
-.member-cycle-position {
-  position: relative;
-  z-index: 2;
-  border: 1px solid rgba(230, 232, 235, 0.92);
-  border-radius: 22px;
-  background: #F7F4EE;
-  box-shadow: 0 14px 34px rgba(31, 41, 51, 0.08);
-  padding: 14px;
-  display: grid;
-  gap: 12px;
-}
-
-.member-cycle-position-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.member-cycle-position-head > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: #0D3B2E;
-  font-weight: 950;
-}
-
-.member-cycle-position-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 10px;
-}
-
-.member-cycle-position-grid div {
-  border: 0;
-  border-bottom: 1px solid #E6E8EB;
-  border-radius: 0;
-  background: transparent;
-  padding: 12px 2px;
-  display: grid;
-  grid-template-columns: 34px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-}
-
-.member-cycle-position-grid div:last-child {
-  border-bottom: 0;
-}
-
-.member-cycle-position-grid strong {
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 850;
-  text-transform: uppercase;
-}
-
-.member-cycle-position-grid div > span:last-child {
-  color: var(--text);
-  font-size: 15px;
-  font-weight: 950;
-  overflow-wrap: anywhere;
-  text-align: right;
-}
-
-.member-cycle-position-icon {
-  width: 32px;
-  height: 32px;
-  border-radius: 12px;
-  background: #F7F4EE;
-  color: #127A5A;
-  display: inline-grid;
-  place-items: center;
-}
-
-.member-cycle-position-icon.amber {
-  background: #F7F4EE;
-  color: #D9A227;
-}
-
-.member-cycle-position-icon.purple {
-  background: #F7F4EE;
-  color: #127A5A;
-}
-
 .member-more-menu {
   display: grid;
-  gap: 10px;
-}
-
-.member-more-menu {
   border: 1px solid rgba(230, 232, 235, 0.92);
   border-radius: 22px;
   background: #F7F4EE;
@@ -268,4 +180,19 @@
     max-width: 480px;
     margin: 0 auto;
   }
+}
+
+.member-support {
+  display: grid;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-4);
+  background: var(--ui-paper);
+  border-radius: var(--ui-radius-lg);
+}
+
+.member-support summary {
+  cursor: pointer;
+  min-height: var(--ui-control-mobile);
+  padding-block: var(--ui-space-3);
+  font-weight: 600;
 }

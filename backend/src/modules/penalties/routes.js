@@ -44,13 +44,13 @@ penaltiesRouter.get("/", requireRole("ADMIN", "AUDITOR"), async (req, res, next)
     );
     const listParams = [...params, pagination.limit, pagination.offset];
     const { rows } = await query(
-      `SELECT p.*, pt.name AS penalty_name, m.first_name, m.last_name
+      `SELECT p.*, (SELECT month_number FROM cycle_months WHERE id=p.cycle_month_id) AS month_number, pt.name AS penalty_name, m.first_name, m.last_name
        FROM penalties p
        JOIN penalty_types pt ON pt.id = p.penalty_type_id
        JOIN cycle_members cm ON cm.id = p.cycle_member_id
        JOIN members m ON m.id = cm.member_id
        ${whereSql}
-       ORDER BY p.assessed_at DESC
+       ORDER BY (p.status IN ('ASSESSED','PARTIALLY_PAID')) DESC, p.assessed_at DESC, p.id DESC
        LIMIT $${listParams.length - 1} OFFSET $${listParams.length}`,
       listParams
     );
@@ -64,7 +64,12 @@ penaltiesRouter.get("/member/:cycleMemberId", requireCycleMemberAccessFromParam(
   try {
     const pagination = getPagination(req.query, { defaultLimit: 50, maxLimit: 500 });
     const total = await query(
-      `SELECT COUNT(*)::int AS total
+      `SELECT COUNT(*)::int AS total, coalesce(sum(amount_assessed),0) AS assessed,
+         coalesce(sum(amount_paid),0) AS paid,
+         coalesce(sum(greatest(amount_assessed-amount_paid,0))
+           FILTER (WHERE status IN ('ASSESSED','PARTIALLY_PAID')),0) AS outstanding,
+         coalesce(sum(amount_assessed-amount_paid)
+           FILTER (WHERE status='CONVERTED_TO_LOAN'),0) AS converted
        FROM penalties p
        WHERE p.cycle_member_id = $1`,
       [req.params.cycleMemberId]
@@ -77,11 +82,11 @@ penaltiesRouter.get("/member/:cycleMemberId", requireCycleMemberAccessFromParam(
        JOIN penalty_types pt ON pt.id = p.penalty_type_id
        JOIN cycle_months cmn ON cmn.id = p.cycle_month_id
        WHERE p.cycle_member_id = $1
-       ORDER BY p.assessed_at DESC
+       ORDER BY (p.status IN ('ASSESSED','PARTIALLY_PAID')) DESC, p.assessed_at DESC, p.id DESC
        LIMIT $2 OFFSET $3`,
       [req.params.cycleMemberId, pagination.limit, pagination.offset]
     );
-    res.json({ data: rows, pagination: paginationMeta({ ...pagination, total: total.rows[0].total }) });
+    res.json({ data: rows, summary: total.rows[0], pagination: paginationMeta({ ...pagination, total: total.rows[0].total }) });
   } catch (error) {
     next(error);
   }

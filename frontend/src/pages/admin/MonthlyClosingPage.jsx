@@ -1,3 +1,10 @@
+import { PoolThroughMonth } from "../../components/PoolFunds.jsx";
+import { ClosingReadiness, describeChecks } from "./ClosingReadiness.jsx";
+import { methods } from "./interestReview.js";
+import { FinancialReview } from "../../components/ui/FinancialReview.jsx";
+import { financialError, financialMessages } from "../../utils/financialFeedback.js";
+import { money, exactMoney } from "../../utils/money.js";
+import { PeriodFields, usePeriod } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -27,24 +34,22 @@ import {
 import { Page } from "../../layouts/AppLayouts.jsx";
 import "../../styles/monthly-closing.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const dateOnly = (value) => value ? String(value).slice(0, 10) : "-";
 
-export const CLOSING_ALLOCATION_METHODS = [
-  { value: "ONLY_NON_BORROWERS_EQUAL", label: "Only non-borrowers equal" },
-  { value: "NON_BORROWERS_AND_BELOW_MINIMUM_PROPORTIONAL", label: "Shortfall proportional" },
-  { value: "ALL_MEMBERS_EQUAL", label: "All members equal" },
+export const CLOSING_ALLOCATION_METHODS = methods;
+export const CLOSING_STEPS = [
+  "Select month", "Validate transactions", "Review exceptions", "Review calculations",
+  "Confirm closing", "Processing", "Closing receipt",
 ];
 
-export const CLOSING_STEPS = [
-  "Validate Inputs",
-  "Assess Declarations",
-  "Post Penalties",
-  "Calculate Interest",
-  "Allocate Common Interest",
-  "Create Snapshots",
-  "Approve and Lock",
-];
+function storedJob(key) {
+  try { return sessionStorage.getItem(key); } catch { return null; }
+}
+
+function approvedFor(data, monthId) {
+  return data?.run?.status === "APPROVED" && data.run.id &&
+    (!data.run.cycle_month_id || data.run.cycle_month_id === monthId);
+}
 
 function memberName(item) {
   return `${item?.first_name || ""} ${item?.last_name || ""}`.trim() || "Member";
@@ -70,8 +75,9 @@ function statusTone(status) {
   return "gray";
 }
 
-export function closingPreviewQuery({ cycleId, cycleMonthId }) {
+export function closingPreviewQuery({ cycleId, cycleMonthId, allocationMethod }) {
   const params = new URLSearchParams();
+  if (allocationMethod) params.set("allocationMethod", allocationMethod);
   if (cycleId) params.set("cycleId", cycleId);
   if (cycleMonthId) params.set("cycleMonthId", cycleMonthId);
   const query = params.toString();
@@ -82,6 +88,7 @@ export function validateClosingRun({ preview, allocationMethod }) {
   const errors = {};
   if (!preview?.cycle?.id) errors.cycleId = "Choose a cycle.";
   if (!preview?.cycleMonth?.id) errors.cycleMonthId = "Choose a month.";
+  if (preview?.checks?.allocationError) errors.allocationMethod = preview.checks.allocationError;
   if (!allocationMethod) errors.allocationMethod = "Choose a common-interest allocation method.";
   if (preview?.cycleMonth?.status === "LOCKED") errors.locked = "This month is already locked.";
   return errors;
@@ -96,7 +103,7 @@ export function closingRunPayload({ preview, allocationMethod, lockMonth }) {
   };
 }
 
-export async function runMonthlyClosing({ preview, allocationMethod, lockMonth, closingApi = api }) {
+export async function runMonthlyClosing({ preview, allocationMethod, lockMonth, closingApi = api, onClosingJob }) {
   const errors = validateClosingRun({ preview, allocationMethod });
   if (Object.keys(errors).length) {
     const error = new Error("Validation failed");
@@ -106,6 +113,7 @@ export async function runMonthlyClosing({ preview, allocationMethod, lockMonth, 
 
   return closingApi("/monthly-closing/run", {
     method: "POST",
+    ...(onClosingJob ? { onClosingJob } : {}),
     body: closingRunPayload({ preview, allocationMethod, lockMonth }),
   });
 }
@@ -162,6 +170,30 @@ function OverviewStrip({ totals }) {
   );
 }
 
+export function LoanBreakdown({ member }) {
+  const rows = [
+    ["Opening loan", member.loanBroughtForward],
+    ["New borrowing", member.newLoanAmount],
+    ["Top-ups", member.topUpAmount],
+    ["Penalties converted to loans", member.convertedPenaltyLoanAmount],
+    ["Principal repaid", member.principalRepaid],
+    ["Interest repaid", member.interestRepaid],
+    ["Loan interest assessed", member.loanInterest],
+    ["Closing loan", member.loanCarriedForward],
+    ["Penalties already assessed", member.penaltiesAssessed],
+    ["Penalties paid", member.penaltiesPaid],
+    ["New penalty at closing", member.pendingPenalty],
+  ];
+  return <details className="closing-precision">
+    <summary>Loan and penalty details</summary>
+    <p>Only penalties converted to loans enter the loan balance. Payments and assessments shown are for this month.</p>
+    <dl className="financial-breakdown">
+      {rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{money(value)}</dd></div>)}
+      {member.exact?.loanBalance != null && <div><dt>Unrounded closing loan</dt><dd>{exactMoney(member.exact.loanBalance)}</dd></div>}
+    </dl>
+  </details>;
+}
+
 function MemberSnapshotCards({ members }) {
   if (!members.length) return null;
   return (
@@ -180,6 +212,8 @@ function MemberSnapshotCards({ members }) {
               <Badge text={statusLabel(member.declarationStatus)} tone={statusTone(member.declarationStatus)} />
             </div>
             <div className="closing-card-values grid grid-cols-2 gap-2.5">
+              <DetailValue label="Opening savings" value={money(member.savingsBroughtForward)} />
+              <DetailValue label="Closing savings" value={money(member.accumulatedSavingsCarriedForward)} />
               <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Loan B/F</span><strong className="break-words text-base font-extrabold text-charcoal">{money(member.loanBroughtForward)}</strong></div>
               <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">New Loan</span><strong className="break-words text-base font-extrabold text-charcoal">{money(newLoan)}</strong></div>
               <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Loan Interest</span><strong className="break-words text-base font-extrabold text-charcoal">{money(member.loanInterest)}</strong></div>
@@ -187,6 +221,7 @@ function MemberSnapshotCards({ members }) {
               <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Loan C/F</span><strong className="break-words text-base font-extrabold text-charcoal">{money(member.loanCarriedForward)}</strong></div>
               <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Penalty</span><strong className="break-words text-base font-extrabold text-charcoal">{money(member.penaltyAmount)}</strong></div>
             </div>
+            <LoanBreakdown member={member} />
             <Badge text={statusLabel(member.borrowingStatus)} tone={statusTone(member.borrowingStatus)} />
           </article>
         );
@@ -212,8 +247,8 @@ function ExceptionCards({ exceptions }) {
               <Badge text={missed ? "Penalty" : "Compliance"} tone={missed ? "red" : "amber"} />
             </div>
             <div className="closing-card-values grid grid-cols-2 gap-2.5">
-              <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Action</span><strong className="break-words text-base font-extrabold text-charcoal">{missed ? "Assess penalty" : "Carry status"}</strong></div>
-              <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Amount</span><strong className="break-words text-base font-extrabold text-charcoal">{missed ? money(member.penaltyAmount) : money(member.borrowingShortfall)}</strong></div>
+              <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Action</span><strong className="break-words text-base font-extrabold text-charcoal">{missed ? (member.pendingPenalty === 0 ? "No new penalty" : "Assess penalty") : "Carry status"}</strong></div>
+              <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Amount</span><strong className="break-words text-base font-extrabold text-charcoal">{missed ? money(member.pendingPenalty ?? member.penaltyAmount) : money(member.borrowingShortfall)}</strong></div>
             </div>
           </article>
         );
@@ -238,6 +273,7 @@ function RunResult({ result }) {
         </div>
         <Badge text={run.status || "APPROVED"} tone="green" />
       </div>
+      {result.commonInterest?.poolBreakdown && <PoolThroughMonth totals={result.commonInterest.poolBreakdown} />}
       <div className="detail-grid closing-detail-grid grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         <DetailValue label="Run Number" value={run.run_number || "-"} />
         <DetailValue label="Approved" value={dateOnly(run.approved_at || run.completed_at)} />
@@ -268,18 +304,24 @@ function RunResult({ result }) {
 }
 
 export function MonthlyClosingPage({
+  reviewer,
   closingApi = api,
   initialCycles = undefined,
   initialCycleDetail = null,
   initialPreview = null,
   initialResult = null,
 }) {
-  const [cycles, setCycles] = useState(initialCycles || []);
-  const [cycleDetail, setCycleDetail] = useState(initialCycleDetail || { months: [] });
-  const [cycleId, setCycleId] = useState(initialCycles?.[0]?.id || initialPreview?.cycle?.id || "");
-  const [cycleMonthId, setCycleMonthId] = useState(initialCycleDetail?.months?.[0]?.id || initialPreview?.cycleMonth?.id || "");
+  const workspace = usePeriod(initialCycles, initialCycleDetail, initialPreview);
+  const { cycleId, cycleMonthId } = workspace;
   const [allocationMethod, setAllocationMethod] = useState("NON_BORROWERS_AND_BELOW_MINIMUM_PROPORTIONAL");
+  const [review, setReview] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
   const [lockMonth, setLockMonth] = useState(false);
+  const mounted = React.useRef(true);
+  const sequence = React.useRef(0);
+  const key = "vb:closing:" + reviewer?.id + ":" + cycleMonthId;
+  const [jobId, setJobId] = useState(() => storedJob(key));
+  const [checks, setChecks] = useState(() => describeChecks(initialPreview?.checks));
   const [preview, setPreview] = useState(initialPreview);
   const [result, setResult] = useState(initialResult);
   const [page, setPage] = useState(1);
@@ -290,77 +332,130 @@ export function MonthlyClosingPage({
   const [loading, setLoading] = useState(initialPreview === null);
   const [busy, setBusy] = useState("");
 
-  async function loadCycles() {
+  function remember(id) {
+    setJobId(id);
     try {
-      const response = await closingApi("/cycles");
-      const rows = response.data || [];
-      setCycles(rows);
-      const selected = rows.find((cycle) => cycle.status === "ACTIVE") || rows[0];
-      if (selected && !cycleId) setCycleId(selected.id);
-    } catch (err) {
-      setError(err.message || "Cycles could not load.");
-    }
+      if (id) sessionStorage.setItem(key, id);
+      else sessionStorage.removeItem(key);
+    } catch { /* Current-tab state still supports a status check. */ }
   }
 
-  async function loadCycleDetail(id = cycleId) {
-    if (!id) return;
-    try {
-      const response = await closingApi(`/cycles/${id}`);
-      const months = response.months || [];
-      setCycleDetail({ months });
-      const selected = months.find((month) => ["DECLARATION_PERIOD", "OPEN", "PAYOUT_PERIOD"].includes(month.status)) || months[0];
-      if (selected && !cycleMonthId) setCycleMonthId(selected.id);
-    } catch (err) {
-      setError(err.message || "Cycle months could not load.");
-    }
-  }
-
-  async function loadPreview({ clearResult = true } = {}) {
+  async function loadPreview({ confirm = false, method = allocationMethod } = {}) {
+    const ticket = ++sequence.current;
     setLoading(true);
+    setChecks(null);
     setErrors({});
     setError("");
     try {
-      const response = await closingApi(closingPreviewQuery({ cycleId, cycleMonthId }));
+      const response = await closingApi(closingPreviewQuery({ cycleId, cycleMonthId, allocationMethod:method }));
+      if (ticket !== sequence.current) return;
+      if (response.data?.cycle?.id !== cycleId || response.data?.cycleMonth?.id !== cycleMonthId) {
+        throw new Error("Preview unavailable for the selected period. Refresh before continuing.");
+      }
       setPage(1);
-      setPreview(response.data);
-      if (clearResult) setResult(null);
+      const current = response.data;
+      if (current.cycleMonth.status !== workspace.month?.status) workspace.refreshMonths?.();
+      setPreview(current);
+      setChecks(describeChecks(current.checks));
+      if (confirm && current.cycleMonth.status !== "LOCKED") {
+        const changed = JSON.stringify([preview.totals, preview.exactTotals, preview.members, preview.checks])
+          !== JSON.stringify([current.totals, current.exactTotals, current.members, current.checks]);
+        if (changed) {
+          setError("The preview changed. Review the updated figures before confirming.");
+          setActiveTab("overview");
+        } else setReview(true);
+      }
     } catch (err) {
-      setError(err.message || "Monthly closing preview could not load.");
+      if (ticket !== sequence.current) return;
+      setPreview(null);
+      setError(err.message?.startsWith("Preview unavailable") ? err.message : financialMessages[financialError(err, "calculation")]);
     } finally {
-      setLoading(false);
+      if (ticket === sequence.current) setLoading(false);
     }
   }
 
+  async function receive(data) {
+    if (!approvedFor(data, cycleMonthId)) {
+      const status = data?.run?.status;
+      const state = status === "REJECTED" ? "rejected" : status === "FAILED" ? "failed"
+        : ["QUEUED", "PENDING", "PROCESSING", "ACCEPTED"].includes(status) ? "accepted" : "unknown";
+      setUncertain(["accepted", "unknown"].includes(state));
+      setError(financialMessages[state]);
+      return;
+    }
+    if (!mounted.current) return;
+    remember(null);
+    setUncertain(false);
+    setResult(data);
+    setMessage("Monthly closing approved. Check the refreshed month status for the lock.");
+    setActiveTab("result");
+    await loadPreview();
+  }
+
+  async function checkJob() {
+    if (!jobId || busy) return;
+    setBusy("check");
+    setError("");
+    try {
+      const job = await closingApi("/monthly-closing/jobs/" + encodeURIComponent(jobId));
+      if (!mounted.current) return;
+      if (job.status === "COMPLETED") await receive(job.result);
+      else if (job.status === "FAILED") {
+        remember(null);
+        setUncertain(false);
+        setError("The closing job failed. Refresh the preview before retrying.");
+      } else setError("The job is still queued or processing. Check again shortly.");
+    } catch {
+      setError("Unable to check this job. Check again before submitting another closing.");
+    } finally { setBusy(""); }
+  }
+
   async function runClosing() {
+    if (!canRun) return;
     setBusy("run");
+    setResult(null);
     setMessage("");
     setError("");
     setErrors({});
     try {
-      const response = await runMonthlyClosing({ preview, allocationMethod, lockMonth, closingApi });
-      setResult(response.data);
-      setMessage(`Monthly closing approved. ${lockMonth ? "The month was locked." : "The month remains open for authorized review."}`);
-      setActiveTab("result");
-      await loadPreview({ clearResult: false });
+      const response = await runMonthlyClosing({ preview, allocationMethod, lockMonth, closingApi, onClosingJob:remember });
+      await receive(response?.data);
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
-      else setError(err.message || "Monthly closing could not be completed.");
+      if (err.jobFailed && mounted.current) remember(null);
+      const state = err.jobFailed ? "failed" : err.validationErrors ? "validation" : financialError(err, "validation");
+      setUncertain(["accepted", "unknown", "pending"].includes(state));
+      setError(financialMessages[state]);
     } finally {
+      setReview(false);
       setBusy("");
     }
   }
 
   useEffect(() => {
-    if (initialCycles === undefined) loadCycles();
-  }, []);
+    mounted.current = true;
+    setReview(false);
+    setLockMonth(false);
+    setJobId(storedJob(key));
+    setUncertain(false);
+    setMessage("");
+    setActiveTab("overview");
+    if (!initialPreview) {
+      setPreview(null);
+      setResult(null);
+      if (cycleId && cycleMonthId) loadPreview();
+      else setLoading(false);
+    }
+    return () => { mounted.current = false; ++sequence.current; };
+  }, [cycleId, cycleMonthId]);
 
-  useEffect(() => {
-    if (cycleId && initialCycleDetail === null) loadCycleDetail(cycleId);
-  }, [cycleId]);
-
-  useEffect(() => {
-    if (initialPreview === null) loadPreview();
-  }, [cycleMonthId]);
+  const canRun = !checks?.allocationError && !jobId && !uncertain && !loading && !busy && Boolean(cycleMonthId) &&
+    preview?.cycle?.id === cycleId && preview?.cycleMonth?.id === cycleMonthId && preview.cycleMonth.status !== "LOCKED";
+  function openReview() {
+    if (!canRun) return;
+    if (!initialPreview || preview.generatedAt) loadPreview({confirm:true});
+    else setReview(true);
+  }
 
   const totals = preview?.totals || {};
   const members = preview?.members || [];
@@ -368,7 +463,9 @@ export function MonthlyClosingPage({
   const visible = activeTab === "exceptions" ? exceptions : members;
   const pageCount = Math.ceil(visible.length / 50);
   const pageRows = visible.slice((page - 1) * 50, page * 50);
-  const stepIndex = closingStepIndex(preview, result);
+  const stepIndex = jobId || busy === "run" ? 5 : review ? 4 : activeTab === "exceptions" ? 2 :
+    activeTab === "members" ? 3 : closingStepIndex(preview, result);
+  const receipt = approvedFor(result, cycleMonthId);
 
   return (
     <Page
@@ -376,57 +473,70 @@ export function MonthlyClosingPage({
       className="monthly-closing-page grid gap-0"
       actions={(
         <>
-          <Button type="button" icon={RefreshCw} onClick={loadPreview} loading={loading}>Refresh Preview</Button>
-          <Button type="button" variant="danger" icon={FileCheck2} onClick={runClosing} loading={busy === "run"} disabled={loading || !preview?.cycleMonth || preview.cycleMonth.status === "LOCKED"}>
+          <Button type="button" icon={RefreshCw} onClick={() => loadPreview()} loading={loading} disabled={Boolean(busy)}>Refresh Preview</Button>
+          <Button type="button" variant="primary" icon={FileCheck2} onClick={openReview} loading={busy === "run"} disabled={!canRun}>
             Run Closing
           </Button>
         </>
       )}
     >
+      {jobId && !busy && <section className="panel mb-3">
+        <p role="status">Closing submitted · Awaiting a confirmed receipt</p>
+        <Button type="button" onClick={checkJob}>Check closing status</Button>
+      </section>}
+      {review && preview && <FinancialReview action="Monthly closing"
+        variant={lockMonth ? "danger" : "primary"}
+        confirmLabel={(lockMonth ? "Close and lock Month " : "Close Month ") + preview.cycleMonth.month_number}
+        progress={jobId ? "Queued · Waiting for a committed closing receipt…" : "Submitting closing…"}
+        subject={members.length + " members · " + (CLOSING_ALLOCATION_METHODS.find(item => item.value === allocationMethod)?.label || statusLabel(allocationMethod))}
+        period={preview.cycle.name + " · Month " + preview.cycleMonth.month_number}
+        amounts={[
+          { label: "Savings interest", value: totals.savingsInterest },
+          { label: "Loan interest", value: totals.loanInterest },
+          { label: "Penalties", value: totals.penalties },
+          { label: "Closing savings", value: totals.closingSavings },
+          { label: "Closing loans", value: totals.closingLoans },
+          { label: "Common interest preview", value: checks?.pool },
+          { label: "Gross pool contributions", value: checks?.totalPoolContributions },
+          { label: "Expenses to date", value: checks?.netPostedExpenses },
+          { label: "Net pool funds", value: checks?.netPoolFunds },
+          { label: "Posted expenses this month", value: checks?.posted },
+        ]}
+        consequence={<>Reviewer · {reviewer?.email || reviewer?.id || "Signed-in administrator"}<br />
+          {exceptions.length} members flagged · {totals.missed ?? "—"} missed declarations.<br />
+          {checks?.warning} {!checks?.allocationError && checks?.existing_pool != null && "Existing assessments may be reused."}
+          Closing posts the approved amounts and creates member snapshots. {lockMonth ? "Locking also prevents further changes to this month." : "The month will remain unlocked."}</>}
+        onCancel={() => setReview(false)} onConfirm={runClosing} />}
       {message ? <Alert tone="success" title="Monthly closing complete">{message}</Alert> : null}
-      {error ? <Alert tone="danger" title="Monthly closing failed">{error}</Alert> : null}
+      {error ? <Alert tone="danger" title={uncertain || jobId ? "Closing status unconfirmed" : "Closing needs attention"}>{error}</Alert> : null}
       {errors.locked ? <Alert tone="warning" title="Month locked">{errors.locked}</Alert> : null}
 
       {busy === "run" && <p role="status">Processing monthly closing. Waiting for the final ledger totals…</p>}
       <ClosingHero preview={preview} totals={totals} exceptions={exceptions} />
 
       <div className="admin-mobile-action-row closing-mobile-actions-row mobile-only flex gap-2" aria-label="Monthly closing quick actions">
-        <Button type="button" icon={RefreshCw} onClick={loadPreview} loading={loading}>Refresh</Button>
-        <Button type="button" variant="danger" icon={FileCheck2} onClick={runClosing} loading={busy === "run"} disabled={loading || !preview?.cycleMonth || preview.cycleMonth.status === "LOCKED"}>
+        <Button type="button" icon={RefreshCw} onClick={() => loadPreview()} loading={loading} disabled={Boolean(busy)}>Refresh</Button>
+        <Button type="button" variant="primary" icon={FileCheck2} onClick={openReview} loading={busy === "run"} disabled={!canRun}>
           Run
         </Button>
       </div>
 
-      <fieldset disabled={busy === "run"} className="panel closing-context mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
+      <fieldset disabled={Boolean(busy)} className="panel closing-context mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
         <div className="form-grid three grid gap-3 md:grid-cols-3">
+          <PeriodFields period={workspace} disabled={Boolean(busy)} errors={errors} />
           <Select
-            label="Cycle"
-            value={cycleId}
-            onChange={(value) => { setCycleId(value); setCycleMonthId(""); }}
-            placeholder="Choose cycle"
-            error={errors.cycleId}
-            options={cycles.map((cycle) => ({ value: cycle.id, label: `${cycle.name} - ${cycle.status}` }))}
-          />
-          <Select
-            label="Month"
-            value={cycleMonthId}
-            onChange={setCycleMonthId}
-            placeholder="Choose month"
-            error={errors.cycleMonthId}
-            options={(cycleDetail.months || []).map((month) => ({ value: month.id, label: `Month ${month.month_number} - ${statusLabel(month.status)}` }))}
-          />
-          <Select
-            label="Common-interest method"
+            disabled={Boolean(jobId)} label="Common-interest method"
             value={allocationMethod}
-            onChange={setAllocationMethod}
+            onChange={value => { setAllocationMethod(value); loadPreview({ method:value }); }}
             error={errors.allocationMethod}
             options={CLOSING_ALLOCATION_METHODS}
           />
         </div>
         <label className="closing-lock-toggle mt-3.5 inline-flex items-center gap-2.5 text-sm font-extrabold text-charcoal">
-          <input type="checkbox" checked={lockMonth} onChange={(event) => setLockMonth(event.target.checked)} />
+          <input type="checkbox" disabled={Boolean(jobId)} checked={lockMonth} onChange={(event) => setLockMonth(event.target.checked)} />
           <span><Lock size={15} aria-hidden="true" /> Lock month after approval</span>
         </label>
+        <p className="mt-2 text-sm">Closing posts balances and interest. Locking prevents further changes to the month.</p>
       </fieldset>
 
       <section className="panel closing-steps-panel mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
@@ -435,8 +545,10 @@ export function MonthlyClosingPage({
           <Badge text={preview?.cycleMonth ? statusLabel(preview.cycleMonth.status) : "No month"} tone={statusTone(preview?.cycleMonth?.status)} />
         </div>
         <Stepper steps={CLOSING_STEPS} active={stepIndex} />
+        <p className="mt-2 text-sm">These steps guide your review. Only an approved run produces a closing receipt.</p>
       </section>
 
+      {receipt && !loading && !preview && <RunResult result={result} />}
       {loading ? <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft"><Skeleton lines={9} /></section> : !preview ? (
         <EmptyState title="No monthly closing preview" message="Choose a cycle month and refresh the preview before running closing." />
       ) : (
@@ -446,9 +558,11 @@ export function MonthlyClosingPage({
             <Card title="Missed" value={totals.missed || 0} note="Penalty candidates" tone={Number(totals.missed || 0) ? "red" : "green"} icon={AlertTriangle} />
             <Card title="Savings Interest" value={money(totals.savingsInterest)} note="To post this month" tone="teal" icon={PiggyBank} />
             <Card title="Loan Interest" value={money(totals.loanInterest)} note="Loan interest assessment" tone="blue" icon={Banknote} />
-            <Card title="Penalties" value={money(totals.penalties)} note="Failure-to-declare preview" tone="amber" icon={Scale} />
+            <Card title="Penalties" value={money(totals.penalties)} note="Assessed plus new closing penalties" tone="amber" icon={Scale} />
           </div>
 
+          <ClosingReadiness preview={preview} checks={checks} count={members.length} exceptions={exceptions.length}
+            onReview={() => { setPage(1); setActiveTab("exceptions"); }} />
           <Tabs
             active={activeTab}
             onChange={tab => { setPage(1); setActiveTab(tab); }}
@@ -474,6 +588,20 @@ export function MonthlyClosingPage({
                 <DetailValue label="Allocation Method" value={CLOSING_ALLOCATION_METHODS.find((item) => item.value === allocationMethod)?.label || "-"} />
               </div>
               <OverviewStrip totals={totals} />
+              {preview.exactTotals && (
+                <details className="closing-precision">
+                  <summary>View full precision for reconciliation</summary>
+                  <p>Summary amounts are displayed to two decimal places. These are the unrounded preview totals.</p>
+                  <dl className="financial-breakdown">
+                    {Object.entries({
+                      savingsInterest: "Savings interest", accumulatedSavings: "Accumulated savings",
+                      loanInterest: "Loan interest", loanBalance: "Outstanding loans",
+                    }).map(([field, label]) => (
+                      <div key={field}><dt>{label}</dt><dd>{exactMoney(preview.exactTotals[field])}</dd></div>
+                    ))}
+                  </dl>
+                </details>
+              )}
               <div className="closing-desktop-table">
                 <DataTable
                   columns={["Declared", "Missed", "Savings Deposits", "Savings Interest", "Loan Interest", "Penalties"]}
@@ -502,15 +630,17 @@ export function MonthlyClosingPage({
               <MemberSnapshotCards members={pageRows} />
               <div className="closing-desktop-table">
                 <DataTable
-                  columns={["Member", "Declaration", "Loan B/F", "New Loan", "Loan Interest", "Repayments", "Loan C/F", "Borrowing Status", "Penalty"]}
+                  columns={["Member", "Declaration", "Opening savings", "Closing savings", "Loan B/F", "New Loan", "Loan Interest", "Repayments", "Loan C/F", "Borrowing Status", "Penalty"]}
                   rows={pageRows.map((member) => [
                     memberName(member),
                     <Badge text={statusLabel(member.declarationStatus)} tone={statusTone(member.declarationStatus)} />,
+                    money(member.savingsBroughtForward),
+                    money(member.accumulatedSavingsCarriedForward),
                     money(member.loanBroughtForward),
                     money(Number(member.newLoanAmount || 0) + Number(member.topUpAmount || 0) + Number(member.convertedPenaltyLoanAmount || 0)),
                     money(member.loanInterest),
                     money(Number(member.principalRepaid || 0) + Number(member.interestRepaid || 0)),
-                    money(member.loanCarriedForward),
+                    <><strong>{money(member.loanCarriedForward)}</strong><LoanBreakdown member={member} /></>,
                     <Badge text={statusLabel(member.borrowingStatus)} tone={statusTone(member.borrowingStatus)} />,
                     money(member.penaltyAmount),
                   ])}
@@ -535,8 +665,8 @@ export function MonthlyClosingPage({
                     return [
                       memberName(member),
                       missed ? "Missed declaration" : statusLabel(member.borrowingStatus),
-                      missed ? "Assess failure-to-declare penalty" : "Carry borrowing compliance status forward",
-                      missed ? money(member.penaltyAmount) : money(member.borrowingShortfall),
+                      missed ? (member.pendingPenalty === 0 ? "No new penalty" : "Assess failure-to-declare penalty") : "Carry borrowing compliance status forward",
+                      missed ? money(member.pendingPenalty ?? member.penaltyAmount) : money(member.borrowingShortfall),
                     ];
                   })}
                   empty="No declaration or borrowing exceptions found."
@@ -546,7 +676,10 @@ export function MonthlyClosingPage({
           ) : null}
 
           {activeTab === "result" ? (
-            result ? <RunResult result={result} /> : (
+            receipt ? <>
+              <p className="mb-2 break-all font-bold">Receipt {result.run.id} · Month {preview.cycleMonth.month_number} · {statusLabel(preview.cycleMonth.status)}</p>
+              <RunResult result={result} />
+            </> : (
               <EmptyState title="No approved run yet" message="Run monthly closing after reviewing the preview, exceptions, and member snapshots." />
             )
           ) : null}

@@ -1,6 +1,10 @@
+import { PoolFunds } from "../../components/PoolFunds.jsx";
+import { poolSource } from "../../utils/poolSource.js";
+import { displayAmount, money } from "../../utils/money.js";
 import React, { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Banknote, Bell, CheckCircle2, ChevronDown, ClipboardList, FileBarChart, FileText, Menu, PiggyBank, Receipt, RefreshCw, Scale } from "lucide-react";
+import { AlertTriangle, Banknote, Bell, Eye, EyeOff, ChevronDown, ClipboardList, FileBarChart, FileText, Users, ArrowRight, PiggyBank, Receipt, RefreshCw, Scale } from "lucide-react";
 import { api } from "../../api/client.js";
+import { useNotificationUnread } from "../../contexts/NotificationUnreadContext.jsx";
 import { BrandMark } from "../../components/BrandMark.jsx";
 import {
   Alert,
@@ -18,7 +22,6 @@ import {
 import { Page } from "../../layouts/AppLayouts.jsx";
 import "../../styles/member-dashboard.css";
 
-const money = (value) => `K${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const dateOnly = (value) => value ? String(value).slice(0, 10) : "-";
 
 function titleCase(value) {
@@ -47,10 +50,8 @@ export async function loadMemberPortalData({ memberApi = api } = {}) {
     return { me, activeMembership: null, statement: null, savings: [], loans: [], penalties: [] };
   }
 
-  const [statement, savings, loans, penalties] = await Promise.all([
+  const [statement, penalties] = await Promise.all([
     memberApi(`/reports/member-statement/${activeMembership.id}`),
-    memberApi(`/savings/member/${activeMembership.id}`),
-    memberApi(`/loans/member/${activeMembership.id}`),
     memberApi(`/penalties/member/${activeMembership.id}`),
   ]);
 
@@ -58,8 +59,6 @@ export async function loadMemberPortalData({ memberApi = api } = {}) {
     me,
     activeMembership,
     statement: statement.data,
-    savings: savings.data || [],
-    loans: loans.data || [],
     penalties: penalties.data || [],
   };
 }
@@ -105,6 +104,31 @@ export function memberDashboardTotals(portal) {
   };
 }
 
+// Availability is a display concern. Preserve the original totals for all financial logic.
+export function dashboardDisplay(portal) {
+  const result = memberDashboardTotals(portal);
+  const values = portal?.statement?.totals || {};
+  const membership = portal?.activeMembership;
+  const pool = portal?.statement?.financialPosition || {};
+  return {
+    ...result,
+    savingsPrincipal: values.savings_principal,
+    savingsInterest: values.savings_interest,
+    accumulatedSavings: displayAmount(result.accumulatedSavings, values.savings_principal, values.savings_interest),
+    outstandingLoan: displayAmount(result.outstandingLoan, values.borrowed, values.principal_repaid, values.loan_interest_assessed, values.loan_interest_repaid),
+    penaltyDue: displayAmount(result.penaltyDue, values.penalties, values.penalties_paid),
+    commonInterestDue: displayAmount(result.commonInterestDue, values.common_interest, values.common_interest_paid),
+    savingsCapRemaining: displayAmount(result.savingsCapRemaining, membership?.savings_cap, values.savings_principal),
+    borrowed: values.borrowed,
+    borrowingShortfall: displayAmount(result.borrowingShortfall, values.borrowed, membership?.minimum_borrowing_amount),
+    groupPool: {
+      poolContributions: pool.pool_contributions, loansIssued: pool.loans_issued,
+      unborrowedMoney: pool.unborrowed_money, commonInterestPool: pool.common_interest_pool,
+      totalAccumulatedSavings: pool.total_accumulated_savings,
+    },
+  };
+}
+
 function statusTone(status) {
   if (status === "AT_OR_ABOVE_MINIMUM") return "green";
   if (status === "BORROWED_BELOW_MINIMUM") return "amber";
@@ -128,60 +152,100 @@ function MobileDisclosure({ title, badge, children, ariaLabel }) {
   );
 }
 
-function nextRequiredAction(totals) {
-  if (totals.penaltyDue > 0) return "Resolve penalty";
-  if (totals.commonInterestDue > 0) return "Declare common interest";
-  if (totals.outstandingLoan > 0) return "Track repayment";
-  return "Ready for declaration";
+function SavingsSummary({ totals, hidden, setHidden }) {
+  const Icon = hidden ? EyeOff : Eye;
+  const display = value => hidden ? "••••" : money(value);
+  return (
+    <section className="personal-savings" aria-label="My Accumulated Savings">
+      <header>
+        Accumulated savings
+        <button type="button" aria-label={hidden ? "Show savings summary" : "Hide savings summary"}
+          onClick={() => setHidden(value => !value)}>
+          <Icon size={20} aria-hidden="true" />
+        </button>
+      </header>
+      <strong>{display(totals.accumulatedSavings)}</strong>
+      <dl>
+        <div><dt>Deposits</dt><dd>{display(totals.savingsPrincipal)}</dd></div>
+        <div><dt>Interest earned</dt><dd>{display(totals.savingsInterest)}</dd></div>
+      </dl>
+    </section>
+  );
 }
 
-function declarationDisplay(transactions) {
-  return transactions?.length ? "Submitted" : "Open";
-}
-
-function MemberMobileHero({ portal, totals, activeMembership, setPage }) {
+function MemberMobileHero({ portal, setPage }) {
+  const { unreadCount } = useNotificationUnread();
   const name = memberName(portal?.me?.member);
   return (
     <section className="member-mobile-hero grid min-h-[246px] content-start gap-5 rounded-b-[34px] bg-gradient-to-br from-forest to-emerald px-[18px] pb-[84px] pt-[18px] text-cream shadow-lift" aria-label="Member dashboard summary">
       <div className="member-mobile-hero-head grid grid-cols-[38px_minmax(0,1fr)_38px] items-center gap-3">
         <button type="button" className="member-mobile-menu inline-grid h-[38px] w-[38px] place-items-center rounded-app border border-cream/20 bg-white/10 text-cream" onClick={() => setPage?.("member-more")} aria-label="Open menu">
-          <Menu size={18} aria-hidden="true" />
+          {name.split(/\s+/).slice(0, 2).map(word => word[0]).join("").toUpperCase()}
         </button>
         <div>
-          <span hidden>Good Morning</span>
-          <span>Good morning,</span>
-          <h2>{name}</h2>
+          <span>Visionaries</span>
+          <h2>Hello, {portal?.me?.member?.first_name || name}</h2>
         </div>
-        <button type="button" className="member-mobile-bell inline-grid h-[38px] w-[38px] place-items-center rounded-app border border-cream/20 bg-white/10 text-cream" onClick={() => setPage?.("my-notifications")} aria-label="Notifications">
+        <button type="button" className="member-mobile-bell inline-grid h-[38px] w-[38px] place-items-center rounded-app border border-cream/20 bg-white/10 text-cream" onClick={() => setPage?.("my-notifications")} aria-label={unreadCount ? "Notifications, " + unreadCount + " unread" : "Notifications"}>
+          {unreadCount > 0 && <i className="dashboard-unread" aria-hidden="true" />}
           <Bell size={18} aria-hidden="true" />
         </button>
-      </div>
-      <div className="member-mobile-community-card grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-mobile border border-cream/20 bg-white/10 p-3 backdrop-blur" aria-label="Cycle identity">
-        <div className="member-mobile-community-pin grid h-[34px] w-[34px] place-items-center rounded-full bg-white/10 text-cream" aria-hidden="true">
-          <PiggyBank size={16} />
-        </div>
-        <div>
-          <strong>Visionaries Savings Group</strong>
-          <small>{activeMembership?.cycle_name || "Cycle 2026"}</small>
-        </div>
-        <Badge text={`${activeMembership?.current_month_label || totals.groupPoolScope}`} tone="green" />
       </div>
     </section>
   );
 }
 
-function MemberDashboardMobile({ portal, totals, transactions, penalties, activeMembership, setPage, loading, load }) {
+function MemberDashboardMobile({ savingsSummary, portal, totals, transactions, penalties, activeMembership, setPage, loading, load }) {
+  const declaration = portal?.statement?.member?.declaration_context;
+  const month = declaration?.period
+    ? new Date(declaration.period).toLocaleString("en-GB", { month: "long", timeZone: "UTC" })
+    : declaration?.month ? "Month " + declaration.month : "Monthly";
+  const closed = ["CLOSED", "LOCKED"].includes(declaration?.stage);
+  const position = portal?.statement?.financialPosition;
   return (
     <div className="member-mobile-dashboard">
       <MobileScreenShell>
-        <MemberMobileHero portal={portal} totals={totals} activeMembership={activeMembership} setPage={setPage} />
+        <MemberMobileHero portal={portal} setPage={setPage} />
 
-        <div className="member-mobile-metrics mockup-grid grid grid-cols-2 gap-2.5" aria-label="Member financial summary">
-          <MobileMetricCard label="Accumulated Savings" value={money(totals.accumulatedSavings)} note="Total with interest" icon={PiggyBank} tone="green" />
-          <MobileMetricCard label="My Loan Balance" value={money(totals.outstandingLoan)} note="Outstanding loan" icon={Banknote} tone="amber" />
-          <MobileMetricCard label="Declaration Status" value={declarationDisplay(transactions)} note="Latest activity" icon={CheckCircle2} tone="green" />
-          <MobileMetricCard label="Next Required Action" value={nextRequiredAction(totals)} note="Cycle task" icon={Receipt} tone="amber" />
-        </div>
+        {savingsSummary}
+        <dl className="personal-obligations" aria-label="Member financial summary">
+          <div><dt>Outstanding loan</dt><dd>{money(totals.outstandingLoan)}</dd></div>
+          <div><dt>Penalties due</dt><dd>{money(totals.penaltyDue)}</dd></div>
+        </dl>
+        <section className="member-next-action">
+          <div className="flex items-center justify-between gap-2">
+            <strong>{month} declaration</strong>
+            {declaration && <Badge text={declaration.status ? titleCase(declaration.status) : "No declaration"} tone={declaration.status === "DRAFT" ? "amber" : statusTone(declaration.status)} />}
+          </div>
+          <small>{activeMembership.cycle_name}{declaration?.month && " · Month " + declaration.month}
+            {declaration?.monthCount ? " of " + declaration.monthCount : ""}{closed && " · Closed"}</small>
+          <Button type="button" onClick={() => setPage?.("my-declaration")}>
+            {closed ? "View declaration" : declaration?.status === "DRAFT" ? "Continue declaration" : "Open declaration"} <ArrowRight size={19} aria-hidden="true" />
+          </Button>
+        </section>
+
+        {totals.commonInterestDue > 0 && <p>Common interest due · {money(totals.commonInterestDue)}</p>}
+        <section className="mobile-group-finances" aria-label={"Group finances " + totals.groupPoolScope}>
+          <div><h2>Group finances</h2><button type="button" onClick={() => setPage?.("my-reports")}>Reports →</button></div>
+
+          <dl className="financial-breakdown">
+            <div><dt><PiggyBank size={18} aria-hidden="true" />Group savings</dt><dd>{money(position?.total_accumulated_savings)}</dd></div>
+            <div><dt><Banknote size={18} aria-hidden="true" />{position?.summary_outstanding_loans != null ? "Group loans" : "Loans issued"}</dt><dd>{money(position?.summary_outstanding_loans ?? position?.loans_issued)}</dd></div>
+            <div><dt><Users size={18} aria-hidden="true" />Member activity</dt><dd><button type="button" onClick={() => setPage?.("my-notifications")}>View all →</button></dd></div>
+          </dl>
+        </section>
+        <PoolFunds position={position} />
+        <MobileDisclosure
+          title={`Group Pool Snapshot ${totals.groupPoolScope}`}
+          badge={<Badge text={poolSource(portal?.statement?.financialPosition)} tone="blue" />}
+        >
+          <div className="member-mobile-pool">
+            <MobileMetricCard label="Loans Issued" value={money(totals.groupPool.loansIssued)} note={totals.groupPoolScope} icon={Banknote} tone="blue" />
+            <MobileMetricCard label="Unborrowed Money" value={money(totals.groupPool.unborrowedMoney)} note="Carried-forward pool" icon={Scale} tone="amber" />
+            <MobileMetricCard label="CI Pool" value={money(totals.groupPool.commonInterestPool)} note={poolSource(position)} icon={Scale} tone="purple" />
+            <MobileMetricCard label="Group Accumulated Savings" value={money(totals.groupPool.totalAccumulatedSavings)} note="All members" icon={PiggyBank} />
+          </div>
+        </MobileDisclosure>
 
         <section className="member-mobile-section" aria-label="Quick actions">
           <div className="member-mobile-section-head flex items-center justify-between gap-3">
@@ -213,19 +277,6 @@ function MemberDashboardMobile({ portal, totals, transactions, penalties, active
             )) : <p className="muted">No recent activity found.</p>}
           </div>
         </section>
-
-        <MobileDisclosure
-          title={`Group Pool Snapshot ${totals.groupPoolScope}`}
-          badge={<Badge text="Latest Calculated" tone="blue" />}
-        >
-          <div className="member-mobile-pool">
-            <MobileMetricCard label="Pool Contributions" value={money(totals.groupPool.poolContributions)} note={totals.groupPoolScope} icon={PiggyBank} />
-            <MobileMetricCard label="Loans Issued" value={money(totals.groupPool.loansIssued)} note={totals.groupPoolScope} icon={Banknote} tone="blue" />
-            <MobileMetricCard label="Unborrowed Money" value={money(totals.groupPool.unborrowedMoney)} note="Carried-forward pool" icon={Scale} tone="amber" />
-            <MobileMetricCard label="CI Pool" value={money(totals.groupPool.commonInterestPool)} note="Common interest charge" icon={Scale} tone="purple" />
-            <MobileMetricCard label="Group Accumulated Savings" value={money(totals.groupPool.totalAccumulatedSavings)} note="All members" icon={PiggyBank} />
-          </div>
-        </MobileDisclosure>
 
         <MobileDisclosure
           title="Cycle Position"
@@ -286,11 +337,14 @@ export function MemberDashboardPage({
     if (initialPortal === null) load();
   }, []);
 
-  const totals = useMemo(() => memberDashboardTotals(portal), [portal]);
+  const totals = useMemo(() => dashboardDisplay(portal), [portal]);
+  const [hidden, setHidden] = useState(false);
+  const savingsSummary = <SavingsSummary totals={totals} hidden={hidden} setHidden={setHidden} />;
   const transactions = portal?.statement?.transactions || [];
   const penalties = portal?.penalties || [];
   const activeMembership = portal?.activeMembership;
   const hasMembership = Boolean(activeMembership);
+  const context = portal?.statement?.member?.declaration_context;
 
   return (
     <Page
@@ -298,7 +352,7 @@ export function MemberDashboardPage({
       title="My Dashboard"
       actions={(
         <>
-          <Button type="button" icon={ClipboardList} onClick={() => setPage?.("my-declaration")}>Submit Declaration</Button>
+          <Button type="button" icon={ClipboardList} onClick={() => setPage?.("my-declaration")}>{context?.status ? titleCase(context.status) + " · Open declaration" : "Submit Declaration"}</Button>
           <Button type="button" variant="secondary" onClick={() => setPage?.("my-statement")}>View Statement</Button>
           <Button type="button" variant="secondary" icon={RefreshCw} onClick={load} loading={loading}>Refresh</Button>
         </>
@@ -311,6 +365,7 @@ export function MemberDashboardPage({
       ) : (
         <>
           <MemberDashboardMobile
+            savingsSummary={savingsSummary}
             portal={portal}
             totals={totals}
             transactions={transactions}
@@ -329,15 +384,10 @@ export function MemberDashboardPage({
                 <h2 className="my-1 text-[27px] font-extrabold leading-tight text-cream">Welcome back, {memberName(portal?.me?.member)}</h2>
                 <p className="m-0 text-sm font-extrabold text-cream/90">{activeMembership?.cycle_name || "Active cycle"} · {titleCase(totals.borrowingStatus)}</p>
               </div>
-              <div className="member-dashboard-hero-value grid gap-1 rounded-mobile border border-cream/20 bg-white/10 p-4 backdrop-blur">
-                <span className="text-xs font-black uppercase text-cream">My Accumulated Savings</span>
-                <strong className="break-words text-[26px] font-extrabold leading-tight text-cream">{money(totals.accumulatedSavings)}</strong>
-                <small className="font-extrabold text-cream/85">{money(totals.savingsPrincipal)} savings principal</small>
-              </div>
+              {savingsSummary}
             </section>
 
             <div className="metrics member-dashboard-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-              <Card title="My Accumulated Savings" value={money(totals.accumulatedSavings)} note={`${money(totals.savingsPrincipal)} principal`} icon={PiggyBank} />
               <Card title="My Loan Balance" value={money(totals.outstandingLoan)} note={`${money(totals.borrowingShortfall)} shortfall`} tone="blue" icon={Banknote} />
               <Card title="Common Interest Due" value={money(totals.commonInterestDue)} note="Assessed less paid" tone="amber" icon={Scale} />
               <Card title="Penalty Due" value={money(totals.penaltyDue)} note="Outstanding penalties" tone={totals.penaltyDue > 0 ? "red" : "green"} icon={AlertTriangle} />
@@ -346,13 +396,13 @@ export function MemberDashboardPage({
           <section className="panel member-pool-panel mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
             <div className="panel-head mb-3 flex items-center justify-between gap-3">
               <h2 className="text-lg font-extrabold text-charcoal">Group Pool Snapshot {totals.groupPoolScope}</h2>
-              <Badge text="Latest Calculated" tone="blue" />
+              <Badge text={poolSource(portal?.statement?.financialPosition)} tone="blue" />
             </div>
-            <div className="metrics member-pool-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-5">
-              <Card title="Pool Contributions" value={money(totals.groupPool.poolContributions)} note={`Calculated ${totals.groupPoolScope}`} icon={PiggyBank} />
+            <PoolFunds position={portal?.statement?.financialPosition} />
+            <div className="metrics member-pool-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
               <Card title="Loans Issued" value={money(totals.groupPool.loansIssued)} note={`Calculated ${totals.groupPoolScope}`} tone="blue" icon={Banknote} />
               <Card title="Unborrowed Money" value={money(totals.groupPool.unborrowedMoney)} note={`Balance ${totals.groupPoolScope}`} tone="amber" icon={Scale} />
-              <Card title="CI Pool" value={money(totals.groupPool.commonInterestPool)} note="Latest calculated month" tone="teal" icon={Scale} />
+              <Card title="CI Pool" value={money(totals.groupPool.commonInterestPool)} note={poolSource(portal?.statement?.financialPosition)} tone="teal" icon={Scale} />
               <Card title="Group Accumulated Savings" value={money(totals.groupPool.totalAccumulatedSavings)} note="All members" icon={PiggyBank} />
             </div>
           </section>

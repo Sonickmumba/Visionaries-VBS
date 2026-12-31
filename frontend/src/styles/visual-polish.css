@@ -1,23 +1,23 @@
 /* Shared portal polish. Keep business and financial behavior in page modules. */
 :root {
-  --portal-page: #F7F4EE;
-  --portal-surface: #FFFFFF;
+  --portal-page: var(--ui-cream);
+  --portal-surface: var(--ui-paper);
   --portal-surface-subtle: #F3F5F4;
-  --portal-text: #1F2933;
-  --portal-muted: #68727D;
-  --portal-line: #E6E8EB;
-  --portal-success: #127A5A;
-  --portal-warning: #D9A227;
-  --portal-danger: #E25D5D;
-  --portal-info: #2F6FB0;
-  --portal-violet: #6D5BD0;
-  --portal-teal: #0F766E;
-  --portal-shadow: 0 6px 18px rgba(31, 41, 51, 0.06);
-  --portal-shadow-raised: 0 16px 40px rgba(31, 41, 51, 0.13);
+  --portal-text: var(--ui-charcoal);
+  --portal-muted: var(--ui-muted);
+  --portal-line: var(--ui-mist);
+  --portal-success: var(--ui-emerald);
+  --portal-warning: var(--ui-gold);
+  --portal-danger: var(--ui-alert);
+  --portal-info: var(--ui-info);
+  --portal-violet: var(--ui-violet);
+  --portal-teal: var(--ui-teal);
+  --portal-shadow: var(--ui-shadow);
+  --portal-shadow-raised: var(--ui-shadow-raised);
 }
 
 html {
-  font-family: Poppins, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--ui-font);
   text-size-adjust: 100%;
 }
 
@@ -129,26 +129,6 @@ body {
   border-radius: 8px;
 }
 
-.app-shell .metric > span {
-  color: var(--portal-muted);
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: none;
-}
-
-.app-shell .metric > strong {
-  color: var(--portal-text);
-  font-size: clamp(20px, 1.8vw, 24px);
-  font-weight: 700;
-  line-height: 1.2;
-  overflow-wrap: anywhere;
-}
-
-.app-shell .metric > small {
-  color: var(--portal-muted);
-  font-weight: 500;
-}
-
 .app-shell .metric.blue {
   border-left-color: var(--portal-info);
   color: var(--portal-info);
@@ -167,31 +147,6 @@ body {
   line-height: 1.25;
   text-transform: none;
   white-space: normal;
-}
-
-.app-shell .badge.blue {
-  color: var(--portal-info);
-  background: color-mix(in srgb, var(--portal-info) 10%, white);
-}
-
-.app-shell .badge.purple {
-  color: var(--portal-violet);
-  background: color-mix(in srgb, var(--portal-violet) 10%, white);
-}
-
-.app-shell .badge.green {
-  color: var(--portal-success);
-  background: color-mix(in srgb, var(--portal-success) 10%, white);
-}
-
-.app-shell .badge.amber {
-  color: #6D4E00;
-  background: color-mix(in srgb, var(--portal-warning) 18%, white);
-}
-
-.app-shell .badge.red {
-  color: #B73333;
-  background: color-mix(in srgb, var(--portal-danger) 10%, white);
 }
 
 .app-shell .btn,
@@ -301,7 +256,7 @@ body {
 }
 
 .app-shell .metrics {
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: 14px;
 }
 
@@ -439,11 +394,6 @@ body {
 
 .admin-dashboard-page .admin-quick-actions button > span {
   background: var(--portal-surface-subtle);
-}
-
-.admin-dashboard-page .dashboard-priorities button {
-  background: var(--portal-surface-subtle);
-  box-shadow: none;
 }
 
 .admin-dashboard-page .dashboard-step {

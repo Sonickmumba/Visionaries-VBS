@@ -1,6 +1,13 @@
+import { reconcileShareout } from "./shareoutReconciliation.js";
+import { classifyEntitlements } from "./shareoutEntitlement.js";
+import { reviewLedger } from "./interestReconciliation.js";
+import { splitPool } from "./allocation.js";
 import { accrue, currencyPolicy, decimal, precise } from "./precision.js";
 import { money, roundingPolicyFromCycle } from "./finance.js";
-import { postLedger } from "./ledgerService.js";
+import { randomUUID } from "node:crypto";
+import { insertRows } from "../db/batch.js";
+import { lockInterestCycle } from "./interestGuard.js";
+import { postLedgerBatch } from "./ledgerService.js";
 import { badRequest, conflict, notFound } from "../utils/httpError.js";
 
 function runQuery(db) {
@@ -11,11 +18,12 @@ function memberName(row) {
   return `${row?.first_name || ""} ${row?.last_name || ""}`.trim() || "Member";
 }
 
-export function calculateSurplusMonth({ openingBalance, socialFundCollected, membershipCollected, penaltiesCollected, interestRate, roundingPolicy }) {
+export function calculateSurplusMonth({ openingBalance, socialFundCollected, membershipCollected, penaltiesCollected, netPostedExpenses = 0, interestRate, roundingPolicy }) {
   const base = decimal(openingBalance).plus(socialFundCollected ?? 0)
-    .plus(membershipCollected ?? 0).plus(penaltiesCollected ?? 0);
-  const exact = accrue(base, interestRate, roundingPolicy);
+    .plus(membershipCollected ?? 0).plus(penaltiesCollected ?? 0).minus(netPostedExpenses);
+  const exact = accrue(base, base.lt(0) ? 0 : interestRate, roundingPolicy);
   return {
+    netPostedExpenses: money(netPostedExpenses, roundingPolicy),
     exactOpening: precise(openingBalance, roundingPolicy),
     exactInterest: exact.interest,
     exactClosing: exact.closing,
@@ -52,17 +60,45 @@ async function getCycleMonths(db, cycleId) {
 async function getSurplusCollections(db, cycleId) {
   const query = runQuery(db);
   const result = await query(
-    `SELECT lt.cycle_month_id,
-       COALESCE(SUM(CASE WHEN lt.transaction_type = 'SOCIAL_FUND_PAYMENT' THEN lt.amount ELSE 0 END),0) AS social_fund_collected,
-       COALESCE(SUM(CASE WHEN lt.transaction_type = 'MEMBERSHIP_FEE_PAYMENT' THEN lt.amount ELSE 0 END),0) AS membership_collected,
-       COALESCE(SUM(CASE WHEN lt.transaction_type = 'PENALTY_ASSESSMENT' THEN lt.amount ELSE 0 END),0) AS penalties_collected
-     FROM ledger_transactions lt
-     LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id = lt.id
-     WHERE lt.cycle_id = $1
-       AND lt.transaction_type IN ('SOCIAL_FUND_PAYMENT','MEMBERSHIP_FEE_PAYMENT','PENALTY_ASSESSMENT')
-       AND lt.is_reversal = FALSE
-       AND rev.id IS NULL
-     GROUP BY lt.cycle_month_id`,
+    `WITH ledger AS (
+       SELECT lt.cycle_month_id, lt.cycle_member_id,
+         SUM(lt.amount) FILTER (WHERE transaction_type='SOCIAL_FUND_PAYMENT') AS social,
+         SUM(lt.amount) FILTER (WHERE transaction_type='MEMBERSHIP_FEE_PAYMENT') AS membership,
+         SUM(lt.amount) FILTER (WHERE transaction_type='GROUP_EXPENSE') AS expenses,
+         SUM(lt.amount) FILTER (WHERE transaction_type='PENALTY_ASSESSMENT') AS assessed,
+         SUM(lt.amount) FILTER (WHERE transaction_type='PENALTY_PAYMENT') AS paid,
+         SUM(lt.amount) FILTER (WHERE transaction_type='CONVERTED_PENALTY_LOAN') AS converted,
+         SUM(lt.amount) FILTER (WHERE transaction_type='ADMIN_ADJUSTMENT') AS waived
+       FROM ledger_transactions lt
+       WHERE lt.cycle_id=$1 AND NOT lt.is_reversal
+         AND (lt.transaction_type IN ('SOCIAL_FUND_PAYMENT','MEMBERSHIP_FEE_PAYMENT',
+              'GROUP_EXPENSE','PENALTY_ASSESSMENT','PENALTY_PAYMENT','CONVERTED_PENALTY_LOAN')
+              OR (lt.transaction_type='ADMIN_ADJUSTMENT' AND lt.source_table='penalties'))
+         AND NOT EXISTS (SELECT FROM ledger_transactions rev WHERE rev.reversed_transaction_id=lt.id)
+       GROUP BY lt.cycle_month_id,lt.cycle_member_id
+     ), register AS (
+       SELECT cycle_month_id,cycle_member_id,
+         SUM(amount_assessed) AS assessed, SUM(amount_paid) AS paid,
+         SUM(amount_assessed-amount_paid) FILTER (WHERE status='CONVERTED_TO_LOAN') AS converted,
+         SUM(amount_assessed-amount_paid) FILTER (WHERE status='WAIVED') AS waived,
+         SUM(amount_assessed-amount_paid) FILTER (WHERE status IN ('ASSESSED','PARTIALLY_PAID')) AS due
+       FROM penalties WHERE cycle_id=$1 AND status<>'REVERSED'
+       GROUP BY cycle_month_id,cycle_member_id
+     )
+     SELECT cycle_month_id, COALESCE(SUM(l.social),0) AS social_fund_collected,
+       COALESCE(SUM(l.membership),0) AS membership_collected,
+       COALESCE(SUM(l.expenses),0) AS net_posted_expenses,
+       COALESCE(SUM(l.assessed),0) AS penalties_collected,
+       COALESCE(SUM(l.paid),0) AS paid, COALESCE(SUM(l.converted),0) AS converted,
+       COALESCE(SUM(l.waived),0) AS waived, COALESCE(SUM(r.due),0) AS due,
+       COUNT(*) FILTER (WHERE COALESCE(l.assessed,0)<>COALESCE(r.assessed,0)
+         OR COALESCE(l.paid,0)<>COALESCE(r.paid,0)
+         OR COALESCE(l.converted,0)<>COALESCE(r.converted,0)
+         OR COALESCE(l.waived,0)<>COALESCE(r.waived,0)
+         OR COALESCE(r.assessed,0)<>COALESCE(r.paid,0)+COALESCE(r.converted,0)
+              +COALESCE(r.waived,0)+COALESCE(r.due,0)) AS mismatches
+     FROM ledger l FULL JOIN register r USING(cycle_month_id,cycle_member_id)
+     GROUP BY cycle_month_id`,
     [cycleId]
   );
   return new Map(result.rows.map((row) => [row.cycle_month_id, row]));
@@ -71,6 +107,11 @@ async function getSurplusCollections(db, cycleId) {
 export async function calculateGroupSurplusSchedule(db, { cycleId, calculatedBy = null, persist = false }) {
   const query = runQuery(db);
   const cycle = await getCycle(db, cycleId);
+  if (persist) {
+    await lockInterestCycle({ query }, cycleId);
+    const existingPosted = await query("SELECT id FROM cycle_shareouts WHERE cycle_id = $1 AND status = 'POSTED' LIMIT 1", [cycleId]);
+    if (existingPosted.rows[0]) throw conflict("This cycle already has a posted shareout");
+  }
   const months = await getCycleMonths(db, cycleId);
   const collections = await getSurplusCollections(db, cycleId);
   const roundingPolicy = currencyPolicy(roundingPolicyFromCycle(cycle));
@@ -83,6 +124,7 @@ export async function calculateGroupSurplusSchedule(db, { cycleId, calculatedBy 
       openingBalance,
       socialFundCollected: collected.social_fund_collected,
       membershipCollected: collected.membership_collected,
+      netPostedExpenses: collected.net_posted_expenses,
       penaltiesCollected: collected.penalties_collected,
       interestRate: cycle.common_interest_rate,
       roundingPolicy,
@@ -94,6 +136,16 @@ export async function calculateGroupSurplusSchedule(db, { cycleId, calculatedBy 
       month_number: month.month_number,
       interest_rate: cycle.common_interest_rate,
       ...calculated,
+      // The historical penaltiesCollected field holds assessments. Keep it
+      // unchanged for persisted schedules and expose explicit review fields.
+      penaltyReview: {
+        assessed: decimal(collected.penalties_collected).toFixed(),
+        paid: decimal(collected.paid).toFixed(),
+        converted: decimal(collected.converted).toFixed(),
+        waived: decimal(collected.waived).toFixed(),
+        due: decimal(collected.due).toFixed(),
+        mismatches: Number(collected.mismatches ?? 0),
+      },
     };
     rows.push(row);
     openingBalance = calculated.exactClosing;
@@ -103,9 +155,9 @@ export async function calculateGroupSurplusSchedule(db, { cycleId, calculatedBy 
         `INSERT INTO group_surplus_months
           (cycle_id, cycle_month_id, monthly_closing_run_id, month_number, interest_rate,
            opening_balance, social_fund_collected, membership_collected, penalties_collected,
-           interest_earned, closing_balance, calculated_by, calculated_at, updated_at,
+           net_posted_expenses, interest_earned, closing_balance, calculated_by, calculated_at, updated_at,
            exact_opening_balance, exact_interest_earned, exact_closing_balance)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now(),now(),$13,$14,$15)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now(),now(),$14,$15,$16)
          ON CONFLICT (cycle_month_id) DO UPDATE SET
            monthly_closing_run_id = EXCLUDED.monthly_closing_run_id,
            month_number = EXCLUDED.month_number,
@@ -117,6 +169,7 @@ export async function calculateGroupSurplusSchedule(db, { cycleId, calculatedBy 
            social_fund_collected = EXCLUDED.social_fund_collected,
            membership_collected = EXCLUDED.membership_collected,
            penalties_collected = EXCLUDED.penalties_collected,
+           net_posted_expenses = EXCLUDED.net_posted_expenses,
            interest_earned = EXCLUDED.interest_earned,
            closing_balance = EXCLUDED.closing_balance,
            calculated_by = EXCLUDED.calculated_by,
@@ -133,6 +186,7 @@ export async function calculateGroupSurplusSchedule(db, { cycleId, calculatedBy 
           row.socialFundCollected,
           row.membershipCollected,
           row.penaltiesCollected,
+          row.netPostedExpenses,
           row.interestEarned,
           row.closingBalance,
           calculatedBy,
@@ -142,20 +196,34 @@ export async function calculateGroupSurplusSchedule(db, { cycleId, calculatedBy 
     }
   }
 
+  const deficits = rows.filter(row => decimal(row.exactClosing).lt(0));
+  const warnings = [];
+  if (deficits.length) {
+    warnings.push(`Group surplus deficit in month(s) ${deficits.map(row => row.month_number).join(", ")}. Review expenses before posting share-out.`);
+  }
   return {
     cycle,
     rows,
+    warnings,
     totals: rows.reduce((acc, row) => ({
+      penaltyReview: {
+        ...Object.fromEntries(["assessed","paid","converted","waived","due"].map(key =>
+          [key, decimal(acc.penaltyReview[key]).plus(row.penaltyReview[key]).toFixed()])),
+        mismatches: acc.penaltyReview.mismatches + row.penaltyReview.mismatches,
+      },
       exactClosing: row.exactClosing,
       exactInterest: decimal(acc.exactInterest).plus(row.exactInterest).toFixed(),
       socialFundCollected: money(decimal(acc.socialFundCollected).plus(row.socialFundCollected), roundingPolicy),
       membershipCollected: money(decimal(acc.membershipCollected).plus(row.membershipCollected), roundingPolicy),
+      netPostedExpenses: money(decimal(acc.netPostedExpenses).plus(row.netPostedExpenses), roundingPolicy),
       penaltiesCollected: money(decimal(acc.penaltiesCollected).plus(row.penaltiesCollected), roundingPolicy),
       interestEarned: money(decimal(acc.exactInterest).plus(row.exactInterest), roundingPolicy),
       closingBalance: row.closingBalance,
     }), {
+      penaltyReview: { assessed:"0", paid:"0", converted:"0", waived:"0", due:"0", mismatches:0 },
       socialFundCollected: 0,
       membershipCollected: 0,
+      netPostedExpenses: 0,
       penaltiesCollected: 0,
       exactClosing: "0",
       exactInterest: "0",
@@ -165,12 +233,14 @@ export async function calculateGroupSurplusSchedule(db, { cycleId, calculatedBy 
   };
 }
 
-async function getShareoutReadiness(db, cycleId) {
+export async function getShareoutReadiness(db, cycleId, reviewedLedger, entitlement) {
+  entitlement ??= classifyEntitlements(await getMemberShareoutInputs(db,cycleId),true).summary;
   const query = runQuery(db);
   const result = await query(
     `SELECT
        COUNT(*) FILTER (WHERE status <> 'LOCKED')::int AS unlocked_months,
-       COUNT(*)::int AS total_months
+       COUNT(*)::int AS total_months,
+       (SELECT COUNT(*)::int FROM cycle_members WHERE cycle_id=$1 AND exit_pending_from IS NOT NULL) AS pending_exits
      FROM cycle_months
      WHERE cycle_id = $1`,
     [cycleId]
@@ -183,12 +253,21 @@ async function getShareoutReadiness(db, cycleId) {
     "SELECT COUNT(*)::int AS count FROM loan_requests WHERE cycle_id = $1 AND status = 'PENDING'",
     [cycleId]
   );
+  const ledger = reviewedLedger ?? await reviewLedger(query, cycleId);
   const warnings = [];
+  if (!entitlement.eligible) warnings.push("No active cycle participants are eligible for share-out.");
+  if (entitlement.unresolved) warnings.push(`${entitlement.unresolved} excluded participant(s) have balances or contributions to review before posting.`);
+  if (result.rows[0]?.pending_exits) warnings.push(`${result.rows[0].pending_exits} exit(s) pending settlement. Review before posting share-out.`);
+  if (decimal(ledger.inactive_due).gt(0)) warnings.push("Reconcile common interest owed by inactive or removed members before posting share-out.");
+  if (decimal(ledger.unassigned_due).gt(0)) warnings.push("Resolve unassigned common-interest charges before posting share-out.");
+  if (decimal(ledger.excess_paid).gt(0)) warnings.push("Resolve common-interest overpayments before posting share-out. Credits are not automatically refunded.");
   if (result.rows[0]?.total_months === 0) warnings.push("No cycle months have been generated.");
   if (result.rows[0]?.unlocked_months > 0) warnings.push(`${result.rows[0].unlocked_months} cycle month(s) are not locked.`);
   if (pendingDeclarations.rows[0]?.count > 0) warnings.push(`${pendingDeclarations.rows[0].count} declaration(s) are still awaiting review.`);
   if (pendingLoans.rows[0]?.count > 0) warnings.push(`${pendingLoans.rows[0].count} loan request(s) are still pending.`);
   return {
+    entitlement,
+    pendingExits: result.rows[0]?.pending_exits || 0,
     unlockedMonths: result.rows[0]?.unlocked_months || 0,
     totalMonths: result.rows[0]?.total_months || 0,
     pendingDeclarations: pendingDeclarations.rows[0]?.count || 0,
@@ -200,7 +279,7 @@ async function getShareoutReadiness(db, cycleId) {
 async function getMemberShareoutInputs(db, cycleId) {
   const query = runQuery(db);
   const result = await query(
-    `WITH latest_snapshots AS (
+    `SELECT * FROM (WITH latest_snapshots AS (
        SELECT DISTINCT ON (mms.cycle_member_id) mms.*
        FROM member_monthly_snapshots mms
        JOIN cycle_months cmn ON cmn.id = mms.cycle_month_id
@@ -209,6 +288,8 @@ async function getMemberShareoutInputs(db, cycleId) {
      ),
      ledger_totals AS (
        SELECT cm.id AS cycle_member_id,
+         COALESCE(SUM(lt.amount) FILTER (WHERE rev.id IS NULL AND lt.transaction_type='SOCIAL_FUND_PAYMENT'),0) AS social_fund,
+         COALESCE(SUM(lt.amount) FILTER (WHERE rev.id IS NULL AND lt.transaction_type='MEMBERSHIP_FEE_PAYMENT'),0) AS membership_fee,
          COALESCE(SUM(CASE WHEN lt.transaction_type = 'SAVINGS_DEPOSIT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS savings_principal,
          COALESCE(SUM(CASE WHEN lt.transaction_type = 'SAVINGS_INTEREST' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS savings_interest,
          COALESCE(SUM(CASE WHEN lt.transaction_type IN ('LOAN_DISBURSEMENT','LOAN_TOP_UP','CONVERTED_PENALTY_LOAN','LOAN_INTEREST_ASSESSMENT') AND rev.id IS NULL THEN lt.amount ELSE 0 END),0)
@@ -232,7 +313,10 @@ async function getMemberShareoutInputs(db, cycleId) {
        GROUP BY p.cycle_member_id
      )
      SELECT cm.id AS cycle_member_id, cm.member_id, cm.status AS cycle_member_status,
-       m.member_code, m.first_name, m.last_name,
+       m.member_code, m.first_name, m.last_name, m.is_active AS membership_active, cm.exit_pending_from,
+       lt.social_fund, lt.membership_fee, lt.outstanding_loan_balance AS ledger_loan,
+       lt.unpaid_common_interest AS common_balance,
+       COALESCE(ls.exact_loan_balance,ls.loan_carried_forward,lt.outstanding_loan_balance,0) AS signed_loan,
        COALESCE(ls.exact_accumulated_savings, ls.accumulated_savings_carried_forward, lt.savings_principal + lt.savings_interest, 0) AS accumulated_savings,
        COALESCE(lt.savings_principal,0) AS savings_principal,
        COALESCE(lt.savings_interest,0) AS savings_interest,
@@ -244,30 +328,34 @@ async function getMemberShareoutInputs(db, cycleId) {
      LEFT JOIN latest_snapshots ls ON ls.cycle_member_id = cm.id
      LEFT JOIN ledger_totals lt ON lt.cycle_member_id = cm.id
      LEFT JOIN penalty_totals pt ON pt.cycle_member_id = cm.id
-     WHERE cm.cycle_id = $1 AND cm.status = 'ACTIVE'
-     ORDER BY m.first_name, m.last_name`,
+     WHERE cm.cycle_id = $1
+     ) roster ORDER BY first_name, last_name, cycle_member_id`,
     [cycleId]
   );
   return result.rows;
 }
 
-export async function buildShareoutPreview(db, { cycleId, generatedBy = null, persist = true }) {
+export async function buildShareoutPreview(db, { cycleId, generatedBy = null, persist = true, forPosting = false }) {
   const cycle = await getCycle(db, cycleId);
   const roundingPolicy = currencyPolicy(roundingPolicyFromCycle(cycle));
   const surplus = await calculateGroupSurplusSchedule(db, { cycleId, calculatedBy: generatedBy, persist });
-  const readiness = await getShareoutReadiness(db, cycleId);
-  const members = await getMemberShareoutInputs(db, cycleId);
+  // The cycle lock serializes enrolment changes. Group deactivation separately
+  // locks the member, so hold those rows through the final entitlement check.
+  if (forPosting) {
+    await runQuery(db)(`SELECT m.id FROM members m JOIN cycle_members cm ON cm.member_id=m.id
+      WHERE cm.cycle_id=$1 ORDER BY m.id FOR SHARE OF m`,[cycleId]);
+  }
+  const {members,summary} = classifyEntitlements(await getMemberShareoutInputs(db,cycleId));
+  const readiness = await getShareoutReadiness(db, cycleId, undefined, summary);
+  readiness.warnings.push(...surplus.warnings);
+  if (forPosting && readiness.warnings.length) {
+    throw conflict("Shareout cannot be posted until readiness issues are resolved: " + readiness.warnings.join(" "));
+  }
+  const hasDeficit = surplus.warnings.length > 0;
   const eligibleMemberCount = members.length;
-  const equalSurplusShare = eligibleMemberCount
-    ? money(decimal(surplus.totals.exactClosing).div(eligibleMemberCount), roundingPolicy)
-    : 0;
-
-  let allocatedSoFar = 0;
+  const shares = splitPool(hasDeficit ? 0 : surplus.totals.closingBalance, eligibleMemberCount, roundingPolicy.scale);
   const memberRows = members.map((member, index) => {
-    const groupSurplusShare = index === members.length - 1
-      ? money(decimal(surplus.totals.closingBalance).minus(allocatedSoFar), roundingPolicy)
-      : equalSurplusShare;
-    allocatedSoFar = money(decimal(allocatedSoFar).plus(groupSurplusShare), roundingPolicy);
+    const groupSurplusShare = shares[index];
     const accumulatedSavings = money(member.accumulated_savings, roundingPolicy);
     const grossShareout = money(decimal(accumulatedSavings).plus(groupSurplusShare), roundingPolicy);
     const outstandingLoanBalance = money(member.outstanding_loan_balance, roundingPolicy);
@@ -319,8 +407,12 @@ export async function buildShareoutPreview(db, { cycleId, generatedBy = null, pe
     totalNetShareout: 0,
   });
 
+  if (eligibleMemberCount && !hasDeficit && !decimal(totals.totalSurplusAllocated).eq(totals.totalGroupSurplus)) {
+    throw conflict("Allocated surplus differs from the available group surplus. Review before posting.");
+  }
+
   // Reconciliation only. The existing settlement totals remain sums of
-  // individual member currency amounts, including the last-member residual.
+  // individual member currency amounts.
   const exactTotals = {
     accumulatedSavings: members.reduce((sum, m) => sum.plus(m.accumulated_savings), decimal(0)).toFixed(),
     outstandingLoans: members.reduce((sum, m) => sum.plus(m.outstanding_loan_balance), decimal(0)).toFixed(),
@@ -330,10 +422,23 @@ export async function buildShareoutPreview(db, { cycleId, generatedBy = null, pe
   let shareout = null;
   if (persist) {
     const query = runQuery(db);
-    const existingPosted = await query("SELECT id FROM cycle_shareouts WHERE cycle_id = $1 AND status = 'POSTED' LIMIT 1", [cycleId]);
-    if (existingPosted.rows[0]) throw conflict("This cycle already has a posted shareout");
     const existingDraft = await query("SELECT * FROM cycle_shareouts WHERE cycle_id = $1 AND status = 'DRAFT' LIMIT 1", [cycleId]);
     if (existingDraft.rows[0]) {
+      if (forPosting) {
+        const saved = await query(
+          "SELECT cycle_member_id,group_surplus_share,net_shareout,accumulated_savings,outstanding_loan_balance,unpaid_penalties,unpaid_common_interest FROM member_shareouts WHERE shareout_id=$1",
+          [existingDraft.rows[0].id]);
+        const draft = new Map(saved.rows.map(row => [row.cycle_member_id,row]));
+        if (draft.size !== memberRows.length || memberRows.some(row => {
+          const prior = draft.get(row.cycle_member_id);
+          return !prior || !decimal(prior.group_surplus_share).eq(row.groupSurplusShare)
+            || !decimal(prior.accumulated_savings).eq(row.accumulatedSavings)
+            || !decimal(prior.outstanding_loan_balance).eq(row.outstandingLoanBalance)
+            || !decimal(prior.unpaid_penalties).eq(row.unpaidPenalties)
+            || !decimal(prior.unpaid_common_interest).eq(row.unpaidCommonInterest)
+            || !decimal(prior.net_shareout).eq(row.netShareout);
+        })) throw conflict("Share-out participants or amounts changed. Generate and review a new preview.");
+      }
       shareout = (await query(
         `UPDATE cycle_shareouts SET
            total_accumulated_savings = $2,
@@ -392,45 +497,27 @@ export async function buildShareoutPreview(db, { cycleId, generatedBy = null, pe
       )).rows[0];
     }
 
-    for (const row of memberRows) {
-      const saved = (await query(
-        `INSERT INTO member_shareouts
-          (shareout_id, cycle_id, cycle_member_id, member_id, accumulated_savings, savings_principal,
-           savings_interest, group_surplus_share, outstanding_loan_balance, unpaid_penalties,
-           unpaid_common_interest, other_adjustments, gross_shareout, total_deductions, net_shareout)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-         RETURNING *`,
-        [
-          shareout.id,
-          cycleId,
-          row.cycle_member_id,
-          row.member_id,
-          row.accumulatedSavings,
-          row.savingsPrincipal,
-          row.savingsInterest,
-          row.groupSurplusShare,
-          row.outstandingLoanBalance,
-          row.unpaidPenalties,
-          row.unpaidCommonInterest,
-          row.otherAdjustments,
-          row.grossShareout,
-          row.totalDeductions,
-          row.netShareout,
-        ]
-      )).rows[0];
-      row.memberShareoutId = saved.id;
-      for (const item of row.lineItems) {
-        await query(
-          `INSERT INTO shareout_line_items
-            (member_shareout_id, shareout_id, cycle_id, cycle_member_id, line_item_type, label, amount, sort_order)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-          [saved.id, shareout.id, cycleId, row.cycle_member_id, item.type, item.label, item.amount, item.sortOrder]
-        );
-      }
-    }
+    for (const row of memberRows) row.memberShareoutId = randomUUID();
+    await insertRows({ query }, `INSERT INTO member_shareouts
+      (id, shareout_id, cycle_id, cycle_member_id, member_id, accumulated_savings, savings_principal,
+       savings_interest, group_surplus_share, outstanding_loan_balance, unpaid_penalties,
+       unpaid_common_interest, other_adjustments, gross_shareout, total_deductions, net_shareout)`,
+      memberRows.map(row => [
+        row.memberShareoutId, shareout.id, cycleId, row.cycle_member_id, row.member_id,
+        row.accumulatedSavings, row.savingsPrincipal, row.savingsInterest, row.groupSurplusShare,
+        row.outstandingLoanBalance, row.unpaidPenalties, row.unpaidCommonInterest,
+        row.otherAdjustments, row.grossShareout, row.totalDeductions, row.netShareout,
+      ]));
+    await insertRows({ query }, `INSERT INTO shareout_line_items
+      (member_shareout_id, shareout_id, cycle_id, cycle_member_id, line_item_type, label, amount, sort_order)`,
+      memberRows.flatMap(row => row.lineItems.map(item => [
+        row.memberShareoutId, shareout.id, cycleId, row.cycle_member_id,
+        item.type, item.label, item.amount, item.sortOrder,
+      ])));
   }
 
-  return { cycle, shareout, surplusRows: surplus.rows, surplusTotals: surplus.totals, readiness, members: memberRows, totals, exactTotals };
+  return { cycle, shareout, reconciliation: shareout ? reconcileShareout(shareout, memberRows) : null,
+    surplusRows: surplus.rows, surplusTotals: surplus.totals, readiness, members: memberRows, totals, exactTotals };
 }
 
 export async function getShareout(db, { cycleId, shareoutId = null, cycleMemberId = null }) {
@@ -446,6 +533,18 @@ export async function getShareout(db, { cycleId, shareoutId = null, cycleMemberI
   if (cycleMemberId) {
     memberParams.push(cycleMemberId);
     memberWhere += ` AND ms.cycle_member_id = $${memberParams.length}`;
+  }
+  if (shareout.status === "DRAFT") {
+    const changed = await query(
+      `SELECT EXISTS (
+        SELECT 1 FROM cycle_members cm JOIN members m ON m.id=cm.member_id
+        LEFT JOIN member_shareouts ms ON ms.cycle_member_id=cm.id AND ms.shareout_id=$1
+        WHERE cm.cycle_id=$2 AND ((cm.status='ACTIVE' AND m.is_active) IS DISTINCT FROM (ms.id IS NOT NULL))
+      ) AS stale`,[shareout.id,shareout.cycle_id]);
+    if (changed.rows[0]?.stale) {
+      return {shareout:{...shareout, warnings:[...(shareout.warnings || []),
+        "Eligibility changed. Generate a new preview before reviewing allocations."]},members:[]};
+    }
   }
   const members = await query(
     `SELECT ms.*, m.member_code, m.first_name, m.last_name
@@ -471,18 +570,15 @@ export async function getShareout(db, { cycleId, shareoutId = null, cycleMemberI
   }
   return {
     shareout,
+    ...(!cycleMemberId && { reconciliation: reconcileShareout(shareout, members.rows) }),
     members: members.rows.map((member) => ({ ...member, lineItems: linesByMember.get(member.id) || [] })),
   };
 }
 
 export async function postShareout(db, { cycleId, postedBy = null, notes = null, req = null, auditFn = null }) {
   const query = runQuery(db);
-  const preview = await buildShareoutPreview(db, { cycleId, generatedBy: postedBy, persist: true });
+  const preview = await buildShareoutPreview(db, { cycleId, generatedBy: postedBy, persist: true, forPosting: true });
   if (!preview.shareout) throw badRequest("Generate a shareout preview before posting");
-  if (preview.readiness.warnings.length) {
-    throw conflict(`Shareout cannot be posted until readiness issues are resolved: ${preview.readiness.warnings.join(" ")}`);
-  }
-
   const lockedCycle = (await query("SELECT * FROM cycles WHERE id = $1 FOR UPDATE", [cycleId])).rows[0];
   if (!lockedCycle) throw notFound("Cycle not found");
   const postedExisting = await query("SELECT id FROM cycle_shareouts WHERE cycle_id = $1 AND status = 'POSTED' AND id <> $2 LIMIT 1", [cycleId, preview.shareout.id]);
@@ -497,11 +593,11 @@ export async function postShareout(db, { cycleId, postedBy = null, notes = null,
     [preview.shareout.id]
   );
 
+  const postings = [];
   for (const member of members.rows) {
     const amount = Math.max(0, money(member.net_shareout, roundingPolicyFromCycle(lockedCycle)));
-    let ledger = null;
     if (amount > 0) {
-      ledger = await postLedger(db, {
+      postings.push({
         cycleId,
         cycleMemberId: member.cycle_member_id,
         transactionType: "SHAREOUT_POSTING",
@@ -516,11 +612,15 @@ export async function postShareout(db, { cycleId, postedBy = null, notes = null,
         ],
       });
     }
-    await query(
-      "UPDATE member_shareouts SET status = 'POSTED', posted_ledger_transaction_id = $2, updated_at = now() WHERE id = $1",
-      [member.id, ledger?.id || null]
-    );
   }
+  const ids = await postLedgerBatch({ query }, postings);
+  const byMember = new Map(postings.map((posting, i) => [posting.sourceId, ids[i]]));
+  await query(
+    `UPDATE member_shareouts ms SET status = 'POSTED', posted_ledger_transaction_id = batch.tx, updated_at = now()
+     FROM unnest($1::uuid[], $2::uuid[]) AS batch(id,tx)
+     WHERE ms.id = batch.id AND ms.shareout_id = $3`,
+    [members.rows.map(m => m.id), members.rows.map(m => byMember.get(m.id) ?? null), preview.shareout.id]
+  );
 
   const shareout = (await query(
     `UPDATE cycle_shareouts

@@ -15,6 +15,7 @@ const dashboardData = {
     penalties: "100",
   },
   financialPosition: {
+    source: "LOCKED",
     month_number: 2,
     pool_contributions: "25000",
     loans_issued: "10000",
@@ -23,10 +24,14 @@ const dashboardData = {
     total_accumulated_savings: "17250",
   },
   pendingLoans: 2,
+  savingsHistory: [{ month: 1, amount: "0" }, { month: 2, amount: "17250.12" }],
+  recentActivity: [{ member: "Test Member", type: "LOAN_TOP_UP", date: "2026-07-01", status: "Reversed", amount: "1200" }],
   declarationStats: {
     approved: 8,
     awaiting_review: 3,
-    current_month_missed: 1,
+    current_month_missed: 9,
+    current_month_missing: 1,
+    current_month_review: 4,
     current_month_approved: 4,
   },
 };
@@ -38,24 +43,26 @@ describe("admin dashboard", () => {
     expect(view.cycleName).toBe("2026 Main Cycle");
     expect(view.monthLabel).toBe("Month 3");
     expect(view.monthStatus).toBe("DECLARATION PERIOD");
-    expect(view.heroStats.map((item) => item.label)).toEqual(["Savings", "Loans", "Pending"]);
+    expect(view.heroStats.map((item) => item.label)).toEqual(["Unborrowed Money", "Total Accumulated Savings", "Loans Outstanding"]);
+    expect(view.heroStats.map(item => item.value)).toEqual(["K15,000.00", "K17,250.00", "K4,000.00"]);
+    expect(view.heroStats[0].scope).toBe("up to Month 2");
     expect(view.quickActions.map((item) => item.label)).toEqual(["Review Declarations", "Approve Loans", "Run Monthly Closing", "View Reports"]);
     expect(view.cards.map((card) => card.title)).toContain("Loans Outstanding");
     expect(view.financialPositionScope).toBe("up to Month 2");
-    expect(view.poolCards.map((card) => card.title)).toContain("Pool Contributions");
-    expect(view.poolCards.find((card) => card.title === "Loans Issued").value).toBe("K10,000");
-    expect(view.poolCards.find((card) => card.title === "CI Pool").value).toBe("K2,250");
-    expect(view.priorities.find((item) => item.label === "Approve Loans")).toMatchObject({
-      detail: "2 pending loan requests",
-      urgent: true,
-      page: "loans",
-    });
+    expect(view.poolCards.find((card) => card.title === "Loans Issued").value).toBe("K10,000.00");
+    expect(view.poolCards.find((card) => card.title === "CI Pool").note).toBe("Locked month");
+    expect(view.poolCards.find((card) => card.title === "CI Pool").value).toBe("K2,250.00");
+    expect(view.priorities.map(({ label, count }) => [label, count])).toEqual([
+      ["Declarations to review", 4],
+      ["Pending loan requests", 2],
+      ["Missing declarations", 1],
+    ]);
   });
 
   it("renders dashboard summary, quick actions, and widgets", () => {
     const html = renderToStaticMarkup(<AdminDashboardPage initialData={dashboardData} setPage={() => {}} />);
 
-    expect(html).toContain("Admin Dashboard");
+    expect(html).toContain("Dashboard");
     expect(html).toContain("Current operating period");
     expect(html).toContain("admin-context-band");
     expect(html).toContain("Month status");
@@ -65,10 +72,15 @@ describe("admin dashboard", () => {
     expect(html).toContain("Run Monthly Closing");
     expect(html).toContain("View Reports");
     expect(html).toContain("2026 Main Cycle");
-    expect(html).toContain("Priority Queue");
+    expect(html).toContain("Needs attention");
+    expect(html).toContain("Savings growth");
+    expect(html).toContain("K17,250.12");
+    expect(html).toContain("Test Member");
+    expect(html).toContain("Reversed");
+    expect(html).toContain("K1,200.00");
     expect(html).toContain("Monthly Closing Progress");
     expect(html).toContain("Cycle Financial Position up to Month 2");
-    expect(html).toContain("Pool Contributions");
+    expect(html).toContain("Gross Pool Contributions");
     expect(html).toContain("Unborrowed Money");
     expect(html).toContain("Total Accumulated Savings");
     expect(html).toContain("Calculated up to Month 2");
@@ -95,4 +107,14 @@ describe("admin dashboard", () => {
     expect(css).toContain(".admin-quick-actions");
     expect(css).toContain("grid-template-columns: repeat(2, minmax(0, 1fr))");
   });
+});
+
+it("shows group cash direction only for posted cash movements", () => {
+  const recentActivity = ["SAVINGS_DEPOSIT", "LOAN_DISBURSEMENT", "LOAN_INTEREST_ASSESSMENT", "SAVINGS_DEPOSIT"].map((type, i) =>
+    ({ type, amount: i + 1, status: i === 3 ? "Reversed" : "Posted", date: "2026-10-01" }));
+  const html = renderToStaticMarkup(<AdminDashboardPage initialData={{ ...dashboardData, recentActivity }} />);
+  expect(html).toContain("+K1.00");
+  expect(html).toContain("−K2.00");
+  expect(html).not.toMatch(/[+−]K[34]\.00/);
+  expect(html).toContain("1 Oct 2026");
 });

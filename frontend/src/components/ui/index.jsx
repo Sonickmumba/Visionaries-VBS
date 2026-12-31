@@ -1,6 +1,10 @@
+import { financialMessages } from "../../utils/financialFeedback.js";
+import { exactMoney, isMoneyText, money } from "../../utils/money.js";
 import React, { useEffect, useId, useRef } from "react";
 import {
   AlertCircle,
+  Info,
+  TriangleAlert,
   Bell,
   CheckCircle2,
   ChevronLeft,
@@ -8,6 +12,8 @@ import {
   FileText,
   Home,
   Loader2,
+  LockKeyhole,
+  Undo2,
   Menu,
   Plus,
   Search,
@@ -23,18 +29,19 @@ function cn(...classes) {
 }
 
 const buttonToneClasses = {
-  primary: "bg-emerald text-cream border-emerald hover:bg-forest",
+  primary: "bg-emerald text-paper border-emerald hover:bg-forest",
   secondary: "bg-cream text-charcoal border-mist hover:border-emerald",
-  danger: "bg-alert text-cream border-alert hover:bg-alert",
+  danger: "bg-alert text-paper border-alert hover:bg-alert",
   ghost: "bg-transparent text-inherit border-transparent shadow-none",
 };
 
 const badgeToneClasses = {
   green: "bg-emerald/10 text-emerald",
   blue: "bg-info/10 text-info",
-  amber: "bg-gold/15 text-forest",
+  amber: "bg-gold/15 text-warning",
   red: "bg-alert/10 text-alert",
   gray: "bg-mist text-charcoal",
+  slate: "bg-cream text-muted",
   purple: "bg-violet/10 text-violet",
 };
 
@@ -42,14 +49,14 @@ const cardToneClasses = {
   green: "border-l-emerald text-emerald",
   blue: "border-l-info text-info",
   teal: "border-l-teal text-teal",
-  amber: "border-l-gold text-gold",
+  amber: "border-l-gold text-warning",
   red: "border-l-alert text-alert",
 };
 
 const mobileToneClasses = {
   green: "text-emerald",
   blue: "text-info",
-  amber: "text-gold",
+  amber: "text-warning",
   purple: "text-violet",
   red: "text-alert",
 };
@@ -190,8 +197,9 @@ export function CurrencyInput({ value, onChange, currency = "K", min = "0", step
         <div className="currency-input grid min-h-11 grid-cols-[auto_1fr] items-center overflow-hidden rounded-app border border-mist bg-paper transition focus-within:border-emerald">
           <span className="grid min-h-11 place-items-center border-r border-mist bg-mist px-3 text-charcoal" aria-hidden="true">{currency}</span>
           <input
-            className="min-h-11 border-0 bg-paper px-3 py-2 text-charcoal focus:outline-none"
+            className="min-h-11 min-w-0 border-0 bg-paper px-3 py-2 text-charcoal focus:outline-none"
             type="number"
+            inputMode="decimal"
             min={min}
             step={step}
             value={value ?? ""}
@@ -227,20 +235,39 @@ export function Textarea({ label, value, onChange, error, hint, required, rows =
   );
 }
 
-export function Badge({ text, children, tone = "blue" }) {
+// Known statuses have fixed semantics. Other badges keep their supplied tone.
+const statusStyles = new Map([
+  ["approved", { tone: "green" }],
+  ["paid", { tone: "green" }],
+  ["pending", { tone: "amber" }],
+  ["under review", { tone: "blue" }],
+  ["rejected", { tone: "red" }],
+  ["overdue", { tone: "red" }],
+  ["draft", { tone: "gray" }],
+  ["locked", { tone: "slate", icon: LockKeyhole }],
+  ["reversed", { tone: "gray", icon: Undo2 }],
+  ["preview", { tone: "blue" }],
+]);
+
+export function Badge({ text, children, tone: fallback = "blue" }) {
+  const label = children ?? text;
+  const style = typeof label === "string" && statusStyles.get(label.trim().toLowerCase().replaceAll("_", " "));
+  const tone = style?.tone ?? fallback;
+  const Icon = style?.icon;
   return (
     <span
-      className={cn(`badge ${tone}`, "inline-flex items-center rounded-full px-2 py-1 text-xs font-bold", badgeToneClasses[tone] || badgeToneClasses.blue)}
+      className={cn(`badge ${tone}`, "inline-flex items-center rounded-full px-2 py-1 text-xs font-semibold", badgeToneClasses[tone] || badgeToneClasses.blue)}
       aria-label={typeof (children ?? text) === "string" ? children ?? text : undefined}
     >
-      {children ?? text}
+      {Icon && <Icon size={14} aria-hidden="true" />}
+      {label}
     </span>
   );
 }
 
 export function Card({ title, value, note, tone = "green", icon: Icon = CheckCircle2, children }) {
   return (
-    <section className={cn(`metric ${tone}`, "rounded-app border border-mist border-l-[4px] bg-paper p-4 shadow-soft", cardToneClasses[tone] || cardToneClasses.green)} aria-label={`${title}: ${value}${note ? `. ${note}` : ""}`}>
+    <section className={cn(`metric ${tone}`, "rounded-app border border-mist border-l-[4px] bg-paper p-4 shadow-soft", cardToneClasses[tone] || cardToneClasses.green)} aria-label={React.isValidElement(value) ? title : `${title}: ${value}${note ? `. ${note}` : ""}`}>
       {Icon ? <Icon size={20} aria-hidden="true" /> : null}
       <span>{title}</span>
       <strong>{value}</strong>
@@ -250,17 +277,29 @@ export function Card({ title, value, note, tone = "green", icon: Icon = CheckCir
   );
 }
 
-export function DataTable({ columns, rows, empty = "No records found.", caption }) {
+export function SearchableSelect({ options, label, ...props }) {
+  const [query, setQuery] = React.useState("");
+  if (options.length < 20 || props.disabled) return <Select {...props} label={label} options={options} />;
+  const term = query.trim().toLowerCase();
+  const matches = options.filter(item => item.value === props.value || item.label.toLowerCase().includes(term));
+  return <div className="grid gap-2">
+    <Input label={"Search " + label.toLowerCase()} type="search" value={query} onChange={setQuery} onKeyDown={event => { if (event.key === "Enter") event.preventDefault(); }} />
+    <Select {...props} label={label} options={matches} />
+  </div>;
+}
+
+export function DataTable({ columns, rows, empty = "No records found.", caption, compare = false, selectedIndex, striped = false }) {
+  const amounts = columns.map((_, index) => rows.some(row => isMoneyText(row[index])));
   return (
-    <div className="table-wrap overflow-x-auto rounded-app border border-mist" role="region" aria-label={caption || "Data table"} tabIndex="0">
+    <div className={cn("table-wrap overflow-x-auto rounded-app border border-mist", compare && "keep-table-mobile comparison", striped && "striped")} role="region" aria-label={caption || "Data table"} tabIndex="0">
       <table>
         {caption ? <caption>{caption}</caption> : null}
         <thead>
-          <tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr>
+          <tr>{columns.map((column, i) => <th scope="col" className={amounts[i] ? "amount-column" : columns[i] === "Member" ? "member-column" : undefined} key={column}>{column}</th>)}</tr>
         </thead>
         <tbody>
           {rows.length ? rows.map((row, index) => (
-            <tr key={index}>{row.map((cell, i) => <td key={i} data-label={columns[i]}>{cell}</td>)}</tr>
+            <tr key={index} className={index === selectedIndex ? "selected-row" : undefined}>{row.map((cell, i) => <td key={i} data-label={columns[i]} className={amounts[i] ? "amount-column" : columns[i] === "Member" ? "member-column" : undefined}>{cell}</td>)}</tr>
           )) : (
             <tr><td colSpan={columns.length} className="empty">{empty}</td></tr>
           )}
@@ -360,7 +399,15 @@ function useDialogAccessibility(open, onClose) {
   return dialogRef;
 }
 
-export function Modal({ open, title, children, footer, onClose, size = "md" }) {
+export const PeriodCaption = React.createContext("");
+
+function WorkspaceCaption({ label }) {
+  const shared = React.useContext(PeriodCaption);
+  const value = label ?? shared;
+  return value ? <p className="workspace-caption">Workspace · {value}</p> : null;
+}
+
+export function Modal({ open, title, children, footer, onClose, periodLabel, size = "md" }) {
   const titleId = useId();
   const dialogRef = useDialogAccessibility(open, onClose);
   if (!open) return null;
@@ -371,7 +418,7 @@ export function Modal({ open, title, children, footer, onClose, size = "md" }) {
           <h2 id={titleId}>{title}</h2>
           <IconButton label="Close dialog" icon={X} onClick={onClose} />
         </header>
-        <div className="ui-modal-body p-4">{children}</div>
+        <div className="ui-modal-body p-4"><WorkspaceCaption label={periodLabel} />{children}</div>
         {footer ? <footer>{footer}</footer> : null}
       </section>
     </div>
@@ -397,18 +444,59 @@ export function Drawer({ open, title, children, footer, onClose, side = "right" 
 }
 
 export function Alert({ tone = "info", title, children }) {
+  const Icon = { success: CheckCircle2, warning: TriangleAlert, danger: AlertCircle }[tone] || Info;
   return (
-    <div className={cn(`ui-alert ${tone}`, "flex items-start gap-2.5 rounded-mobile border p-3.5 shadow-soft", tone === "danger" ? "border-alert bg-cream text-alert" : tone === "success" ? "border-emerald bg-cream text-emerald" : tone === "warning" ? "border-gold bg-cream text-gold" : "border-mist bg-mist text-charcoal")} role={tone === "danger" ? "alert" : "status"} aria-live={tone === "danger" ? "assertive" : "polite"}>
-      <AlertCircle size={18} aria-hidden="true" />
+    <div className={cn(`ui-alert ${tone}`, "flex items-start gap-2.5 rounded-mobile border p-3.5 shadow-soft", tone === "danger" ? "border-alert bg-cream text-alert" : tone === "success" ? "border-emerald bg-cream text-emerald" : tone === "warning" ? "border-gold bg-cream text-warning" : "border-mist bg-mist text-charcoal")} role={tone === "danger" ? "alert" : "status"} aria-live={tone === "danger" ? "assertive" : "polite"}>
+      <Icon size={18} aria-hidden="true" />
       <div>
         {title ? <strong>{title}</strong> : null}
-        {children ? <p>{children}</p> : null}
+        {children ? <div className="alert-content">{children}</div> : null}
       </div>
     </div>
   );
 }
 
 export const Toast = Alert;
+
+// Keep the confirmation tied to the response, even if the form is reset or reloaded.
+export function TransactionFeedback({ message, onView, onDone }) {
+  const [details, setDetails] = React.useState(null);
+  if (!message) return null;
+  if (typeof message === "string") return <Alert tone="success" title={message}><WorkspaceCaption /></Alert>;
+  const { title, member, record, reviewId, month, operator, date } = message;
+  const status = String(record?.status || "").toUpperCase();
+  const state = reviewId ? "pending" : ({
+    PENDING:"pending", PENDING_REVIEW:"pending", ACCEPTED:"accepted", PROCESSING:"processing",
+    FAILED:"failed", REJECTED:"rejected",
+  })[status] || message.state || (record?.id || record?.ledger_transaction_id ? "posted" : "accepted");
+  const posted = state === "posted";
+  const reference = reviewId || record?.ledger_transaction_id || record?.id;
+  const tone = posted ? "success" : ["failed", "expired", "rejected", "unknown"].includes(state) ? "danger" : "info";
+  const heading = posted ? title || financialMessages.posted : financialMessages[state] || financialMessages.unknown;
+  return (
+    <Alert tone={tone} title={heading}>
+      <WorkspaceCaption />
+      <dl className="financial-breakdown">
+        {member && <div><dt>Member</dt><dd>{member}</dd></div>}
+        {posted && record?.amount != null && <div><dt>Amount</dt><dd>{money(record.amount)}</dd></div>}
+        {posted && record?.principal_amount != null && <div><dt>Principal</dt><dd>{money(record.principal_amount)}</dd></div>}
+        {posted && record?.interest_amount != null && <div><dt>Interest</dt><dd>{money(record.interest_amount)}</dd></div>}
+        {reference && <div><dt>{reviewId ? "Review reference" : "Reference"}</dt><dd>{reference}</dd></div>}
+        {month != null && <div><dt>Month</dt><dd>{month}</dd></div>}
+        {posted && operator && <div><dt>Recorded by</dt><dd>{operator}</dd></div>}
+        {posted && date && <div><dt>Date</dt><dd>{date}</dd></div>}
+      </dl>
+      {posted && reference && record && <Button type="button" variant="secondary"
+        onClick={() => onView ? onView(reference) : setDetails(message)}>View transaction</Button>}
+      {onDone && state !== "processing" && <Button type="button" onClick={onDone}>Done</Button>}
+      {posted && record && details === message && <Modal open title="Transaction details" onClose={() => setDetails(null)}>
+        <p>{title}</p><p>{member}</p><p>Reference · {reference}</p>
+        {["amount","principal_amount","interest_amount"].filter(key => record[key] != null).map(key =>
+          <p key={key}>{key.replaceAll("_", " ")} · {exactMoney(record[key])}</p>)}
+      </Modal>}
+    </Alert>
+  );
+}
 
 export function Stepper({ steps = [], active = 0 }) {
   return (
@@ -570,7 +658,7 @@ export function MobileBottomNav({ items = [], active, onChange, label = "Primary
 
 export function MobileHeroCard({ label, value, note, actionLabel, onAction, tone = "green", children }) {
   return (
-    <section className={cn(`mobile-hero-card ${tone}`, "flex min-h-[118px] items-end justify-between gap-3.5 overflow-hidden rounded-mobile border border-mist bg-gradient-to-br from-forest to-emerald p-4 text-cream shadow-soft")} aria-label={`${label}: ${value}${note ? `. ${note}` : ""}`}>
+    <section className={cn(`mobile-hero-card ${tone}`, "flex min-h-[118px] items-end justify-between gap-3.5 overflow-hidden rounded-mobile border border-mist p-4 text-paper shadow-soft")} aria-label={`${label}: ${value}${note ? `. ${note}` : ""}`}>
       <div>
         <span>{label}</span>
         <strong>{value}</strong>

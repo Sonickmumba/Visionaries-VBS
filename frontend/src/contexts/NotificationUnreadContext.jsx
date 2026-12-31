@@ -16,7 +16,10 @@ export function NotificationUnreadProvider({ user, children, notificationsApi = 
     try {
       const response = await notificationsApi("/notifications/unread-count");
       if (request !== sequence.current) return;
-      setUnreadCount(Number(response.unreadCount || 0));
+      if (!Number.isSafeInteger(response?.unreadCount) || response.unreadCount < 0) {
+        throw new Error("Invalid unread count.");
+      }
+      setUnreadCount(response.unreadCount);
       setError("");
     } catch (err) {
       if (request === sequence.current) setError(err.message || "Could not refresh unread count.");
@@ -25,10 +28,12 @@ export function NotificationUnreadProvider({ user, children, notificationsApi = 
 
   const timer = useRef(null);
   const channel = useRef(null);
-  const broadcastRead = useCallback(() => channel.current?.postMessage("read"), []);
+  const broadcastRead = useCallback(() => {
+    try { channel.current?.postMessage("read"); } catch { /* The server also sends read-sync. */ }
+  }, []);
   // Combine local writes, tab updates and stream bursts into one persisted snapshot.
   const sync = useCallback(() => {
-    if (timer.current) return;
+    if (timer.current !== null) return;
     timer.current = setTimeout(() => {
       timer.current = null;
       setRevision(value => value + 1);
@@ -45,13 +50,19 @@ export function NotificationUnreadProvider({ user, children, notificationsApi = 
     let stream;
     let degraded = false;
     if (typeof BroadcastChannel !== "undefined") {
-      channel.current = new BroadcastChannel("notification-reads");
-      channel.current.onmessage = sync;
+      try {
+        channel.current = new BroadcastChannel("notification-reads");
+        channel.current.onmessage = sync;
+      } catch { /* Restricted browser storage. Keep the stream and polling available. */ }
     }
     if (typeof EventSource !== "undefined") {
-      stream = new EventSource(`${API_URL}/notifications/stream?replay=0&signals=1`, { withCredentials: true });
+      try { stream = new EventSource(`${API_URL}/notifications/stream?replay=0&signals=1`, { withCredentials: true }); }
+      catch { degraded = true; }
+    }
+    if (stream) {
       function updateStatus(event) {
-        degraded = Boolean(JSON.parse(event.data || "{}").degraded);
+        try { degraded = Boolean(JSON.parse(event.data || "{}").degraded); }
+        catch { degraded = true; }
         setConnected(!degraded);
       }
       stream.addEventListener("ready", event => {
@@ -61,9 +72,10 @@ export function NotificationUnreadProvider({ user, children, notificationsApi = 
       stream.addEventListener("heartbeat", updateStatus);
       stream.addEventListener("notification", sync);
       stream.addEventListener("read-sync", sync);
-      stream.onerror = () => setConnected(false);
+      stream.onerror = () => { degraded = true; setConnected(false); };
     }
     window.addEventListener("focus", sync);
+    window.addEventListener("online", sync);
     const fallback = setInterval(() => {
       if (!document.hidden && (degraded || stream?.readyState !== 1)) sync();
     }, 45000 + Math.random() * 15000);
@@ -75,6 +87,7 @@ export function NotificationUnreadProvider({ user, children, notificationsApi = 
       channel.current = null;
       clearInterval(fallback);
       window.removeEventListener("focus", sync);
+      window.removeEventListener("online", sync);
       stream?.close();
     };
   }, [identity, refreshUnreadCount, sync]);

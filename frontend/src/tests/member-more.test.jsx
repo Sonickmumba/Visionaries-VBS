@@ -40,16 +40,19 @@ describe("member more screen", () => {
   it("renders menu rows with chevrons instead of visible Open actions", () => {
     const html = renderToStaticMarkup(<MemberMorePage initialData={initialData} setPage={() => {}} onLogout={() => {}} />);
 
-    expect(html).toContain("member-cycle-position-icon");
-    expect(html).toContain("Accumulated Savings");
-    expect(html).toContain("Loan Balance");
-    expect(html).toContain("Estimated Shareout");
+    expect(html).not.toContain("member-cycle-position-icon");
+    expect(html).not.toContain("Accumulated Savings");
+    expect(html).not.toContain("Loan Balance");
+    expect(html).not.toContain("Estimated Shareout");
     expect(html).toContain("member-more-menu-row");
     expect(html).toContain("Notifications");
     expect(html).toContain("Declarations");
     expect(html).toContain("Statements");
     expect(html).toContain("Reports");
-    expect(html).toContain("Settings");
+    expect(html).toContain("Delivery preferences");
+    expect(html).toContain("My penalties");
+    expect(html).toContain("My shareout");
+    expect(html).toContain("Help");
     expect(html).toContain("Log out");
     expect(html).toContain("Sign out from this device");
     expect(html).toContain("lucide-chevron-right");
@@ -69,8 +72,7 @@ describe("member more screen", () => {
     expect(css).toContain(".member-more-menu-row > svg");
     expect(css).toContain(".member-more-menu-icon");
     expect(css).toContain(".member-more-menu-row.danger");
-    expect(css).toContain(".member-cycle-position-icon");
-    expect(css).toContain("grid-template-columns: 34px minmax(0, 1fr) auto");
+    expect(css).toContain(".member-support");
     expect(css).not.toContain(".member-more-command-strip");
   });
 });

@@ -403,7 +403,8 @@ describe("QA-001 end-to-end admin workflow", () => {
       }]))
       .mockResolvedValueOnce(okRows([{ total: 1, approved: 1, awaiting_review: 0, missed: 0, cancelled: 0, current_month_approved: 1, current_month_missed: 0 }]))
       .mockResolvedValueOnce(okRows([{
-        pool_contributions: "15000",
+        status: "LOCKED", pool_contributions: "15000",
+        contributions: "15000", loans: "5000", expenses: "0",
         loans_issued: "5000",
         unborrowed_money: "10000",
         common_interest_pool: "1500",

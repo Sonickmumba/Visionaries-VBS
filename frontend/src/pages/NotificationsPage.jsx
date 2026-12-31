@@ -1,3 +1,5 @@
+import { NotificationBoundary, ReadFailure } from "../contexts/NotificationDestination.jsx";
+import { NotificationDetail } from "./NotificationDetail.jsx";
 import { money } from "../utils/money.js";
 import { DeliveryPreferences } from "./DeliveryPreferences.jsx";
 import React, { useEffect, useMemo, useState } from "react";
@@ -79,7 +81,7 @@ export function noticeRuns(events) {
   return runs;
 }
 
-export function NotificationCard({ event, onOpenTarget, onMarkRead }) {
+export function NotificationCard({ event, onOpenTarget, onMarkRead, saving, bulk }) {
   const Icon = eventIcon(event.type || "");
   const created = Date.parse(event.createdAt);
   const amount = eventAmount(event);
@@ -105,11 +107,11 @@ export function NotificationCard({ event, onOpenTarget, onMarkRead }) {
         </div>
       </div>
       <div className="notification-actions">
-        {event.actionTarget || event.actionUrl ? (
-          <Button type="button" size="sm" variant="secondary" icon={FileBarChart} onClick={() => onOpenTarget?.(event)}>View</Button>
+        {event.actionTarget || event.actionUrl || (event.sourceId && event.sourceTable) ? (
+          <Button type="button" size="sm" variant="secondary" icon={FileBarChart} disabled={bulk} onClick={() => onOpenTarget?.(event)}>View</Button>
         ) : null}
         {unread ? (
-          <Button type="button" size="sm" variant="secondary" onClick={() => onMarkRead?.(event)}>Mark read</Button>
+          <Button type="button" size="sm" variant="secondary" disabled={saving || bulk} onClick={() => onMarkRead?.(event)}>Mark read</Button>
         ) : null}
       </div>
     </article>
@@ -161,9 +163,11 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
   const shared = useNotificationUnread();
   const [events, setEvents] = useState(initialEvents || []);
   const [loading, setLoading] = useState(initialEvents === null);
-  const [busy, setBusy] = useState(false);
+  const pending = React.useRef(new Set());
+  const [saving, setSaving] = useState(new Set());
+  const [failures, setFailures] = useState(new Set());
+  const navigating = React.useRef(false);
   const [loadError, setLoadError] = useState("");
-  const [writeError, setWriteError] = useState("");
   const restored = typeof window !== "undefined" && window.history.state?.inbox;
   const [filter, setFilter] = useState(restored?.filter || "all");
   const [history, setHistory] = useState(restored?.history || []);
@@ -171,11 +175,10 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
   const [reload, setReload] = useState(0);
   const cursor = history.at(-1);
   const connected = shared.connected;
-  const error = writeError || loadError || (shared.error && "Unread count unavailable. Refresh to retry.");
+  const error = loadError || (shared.error && "Unread count unavailable. Refresh to retry.");
   const unreadCount = initialEvents === null ? shared.unreadCount : events.filter(e => !e.readAt).length;
 
   function refresh() {
-    setWriteError("");
     if (shared.sync) shared.sync();
     else setReload(value => value + 1);
   }
@@ -189,7 +192,7 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
       setLoadError("");
       setEvents(result.data);
       setNext(result.next);
-      if (!result.data.length && cursor) setHistory([]);
+      if (!result.data.length && cursor) setHistory(previous => previous.slice(0,-1));
     }).catch(err => {
       if (active) setLoadError("Notifications could not load.");
     }).finally(() => {
@@ -200,7 +203,6 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
 
   function navigate(category, cursors) {
     setLoading(initialEvents === null);
-    setWriteError("");
     setEvents(initialEvents || []);
     setNext(null);
     setFilter(category);
@@ -209,7 +211,7 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
 
   const view = useMemo(() => notificationsViewModel(events), [events]);
   const filteredEvents = useMemo(() => events.filter(event => {
-    if (initialEvents === null) return true;
+    if (initialEvents === null) return filter !== "unread" || !event.readAt;
     if (filter === "mine") return event.personal;
     if (filter === "group") return event.audience === "ALL" && event.type !== "GROUP_ANNOUNCEMENT";
     if (filter === "announcements") return event.type === "GROUP_ANNOUNCEMENT";
@@ -236,37 +238,68 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
     setPage?.(role === "MEMBER" ? "my-reports" : "reports");
   };
   async function markRead(event) {
-    if (busy || event?.readAt) return;
-    setBusy(true);
-    setWriteError("");
+    const key = event?.id ?? "all";
+    const active = pending.current;
+    if (event?.readAt || active.has(key) || active.has("all") || (!event && active.size)) return;
+    active.add(key);
+    setSaving(new Set(active));
+    setFailures(previous => {
+      const next = new Set(previous);
+      next.delete(key);
+      return next;
+    });
     try {
       await notificationsApi(event ? "/notifications/read?includeCount=0" : "/notifications/read-all?includeCount=0", {
         method: "POST", body: event ? { notificationIds: [event.id] } : {},
       });
-      if (!event) setHistory([]);
+      if (!event) {
+        setHistory([]);
+        setFailures(new Set());
+      }
+      const readAt = new Date().toISOString();
+      // A bulk receipt only covers the server snapshot, never arrivals during the request.
+      const submitted = event ? null : new Set(events.map(item => item.id));
+      setEvents(current => current.map(item => !item.readAt &&
+        (event ? item.id === key : submitted.has(item.id)) ? {...item, readAt} : item));
+    } catch {
+      setFailures(previous => new Set(previous).add(key));
+    } finally {
+      active.delete(key);
+      setSaving(new Set(active));
       shared.broadcastRead?.();
       refresh();
-    } catch (err) {
-      setWriteError("Could not save read status.");
-    } finally {
-      setBusy(false);
     }
   }
+  const retryRead = id => markRead({id});
   const markEventRead = event => markRead(event);
   const markAllRead = () => markRead();
-  const openTarget = async (event) => {
-    await markEventRead(event);
+  const [detail, setDetail] = useState(null);
+  const openTarget = event => {
+    if (navigating.current || pending.current.has("all")) return;
+    if (event.sourceId && event.sourceTable) {
+      setDetail(event);
+      return;
+    }
+    navigateRelated(event, !event.readAt && !pending.current.has(event.id));
+  };
+  function navigateRelated(event, acknowledge = false) {
+    if (navigating.current || !setPage) return;
+    navigating.current = true;
     const target = event.actionTarget || {};
     const fallbackPage = role === "MEMBER" ? "my-reports" : "reports";
     const savings = event.type === "SAVINGS_POSTED";
-    const page = role === "MEMBER" ? (savings ? "my-reports" : target.memberPage) : target.adminPage;
+    const contribution = event.type === "CONTRIBUTION_POSTED";
+    const page = role === "MEMBER" ? (savings || contribution ? "my-reports" : target.memberPage) : target.adminPage;
     rememberInbox();
-    setPage?.(page || fallbackPage, {
-      report: target.report || (event.type.startsWith("EXPENSE_") ? "expenses" : savings ? "savings" : undefined),
+    setPage(page || fallbackPage, {
+      fromInbox:true, receiptId:acknowledge ? event.id : undefined,
+      report: contribution ? "member-statements" : target.report || (event.type.startsWith("EXPENSE_") ? "expenses" : savings ? "savings" : undefined),
+      cycleMemberId: event.cycleMemberId,
       memberCode: event.metadata?.memberCode,
       cycleId:event.cycleId, monthId:event.cycleMonthId, sourceId:event.sourceId,
     });
-  };
+    queueMicrotask(() => { navigating.current = false; });
+  }
   const backPage = role === "MEMBER" ? "member-dashboard" : "dashboard";
 
   return (
@@ -276,6 +309,17 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
         className="notifications-page"
         actions={<Button type="button" icon={RefreshCw} onClick={refresh} loading={loading}>Refresh</Button>}
       >
+        {detail && <NotificationBoundary key={detail.id} onBack={() => setDetail(null)}>
+          <NotificationDetail saving={saving.has(detail.id)} readFailed={failures.has(detail.id)}
+          onRetryRead={() => retryRead(detail.id)} event={detail} api={notificationsApi}
+          onBack={() => setDetail(null)} onLoaded={() => markEventRead(detail)}
+          onRelated={detail.actionTarget && setPage ? () => navigateRelated(detail) : null} />
+        </NotificationBoundary>}
+        {!detail && failures.has("all") && <Alert tone="warning" title="Bulk read status could not be confirmed">
+          Check the refreshed inbox before using Mark all read again. It includes newly arrived messages.
+        </Alert>}
+        {!detail && [...failures].some(key => key !== "all") &&
+          <ReadFailure onRetry={() => retryRead([...failures].find(key => key !== "all"))} />}
         {error ? <Alert tone="danger" title="Notifications failed">{error}</Alert> : null}
         <section className="notifications-hero">
           <div className="notifications-mobile-topbar">
@@ -315,7 +359,7 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
             <h2>Recent Notifications</h2>
             <div className="button-row compact">
               <Badge text={connected ? "Streaming" : "Offline fallback"} tone={connected ? "green" : "amber"} />
-              <Button type="button" size="sm" variant="secondary" onClick={markAllRead} disabled={busy || !unreadCount} title="Mark every notification in your inbox as read across all pages and filters">Mark all read</Button>
+              <Button type="button" size="sm" variant="secondary" onClick={markAllRead} disabled={saving.size > 0 || !unreadCount} title="Mark every notification in your inbox as read across all pages and filters">Mark all read</Button>
             </div>
           </div>
           {loading ? <Skeleton lines={8} /> : filteredEvents.length ? (
@@ -324,7 +368,7 @@ export function NotificationsPage({ notificationsApi = api, initialEvents = null
                 <section className="notification-date-group" key={date} aria-labelledby={`notifications-${date.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`}>
                   <h3 className="notification-date-heading" id={`notifications-${date.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`}>{date}</h3>
                   {noticeRuns(dateEvents).map(run => {
-                    const cards = run.map(event => <NotificationCard key={event.id} event={event} onOpenTarget={openTarget} onMarkRead={markEventRead} />);
+                    const cards = run.map(event => <NotificationCard key={event.id} event={event} saving={saving.has(event.id)} bulk={saving.has("all")} onOpenTarget={openTarget} onMarkRead={markEventRead} />);
                     return run.length === 1 ? cards : <details key={run[0].id}>
                       <summary className="cursor-pointer py-3 font-bold">{run[0].title} · {run.length} events · {run.filter(e => !e.readAt).length} unread</summary>
                       {cards}

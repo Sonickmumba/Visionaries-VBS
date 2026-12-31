@@ -1,3 +1,4 @@
+import { enrollParticipant } from "../../services/participation.js";
 import { access } from "./access.js";
 import express from "express";
 import crypto from "node:crypto";
@@ -60,7 +61,7 @@ membersRouter.get("/", requireRole("ADMIN", "AUDITOR"), async (req, res, next) =
         active_membership.status AS active_cycle_member_status,
         active_membership.cycle_name AS active_cycle_name,
         EXISTS (SELECT 1 FROM cycle_members current_cm JOIN cycles current_cycle ON current_cycle.id=current_cm.cycle_id
-                WHERE current_cm.member_id=m.id AND current_cm.status='ACTIVE' AND current_cycle.status='ACTIVE') AS enrolled_current
+                WHERE current_cm.member_id=m.id AND participates_in_month(current_cm.id,current_cm.status,participation_month(current_cm.cycle_id)) AND current_cycle.status='ACTIVE') AS enrolled_current
        FROM (
          SELECT m.id FROM members m
          WHERE (concat_ws(' ', m.first_name, m.last_name) ILIKE $1 OR m.member_code ILIKE $1)${statusFilter}
@@ -73,11 +74,12 @@ membersRouter.get("/", requireRole("ADMIN", "AUDITOR"), async (req, res, next) =
        LEFT JOIN ledger_transactions lt ON lt.cycle_member_id = cm.id AND lt.is_reversal = FALSE
        LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id = lt.id
        LEFT JOIN LATERAL (
-         SELECT acm.id, acm.status, ac.name AS cycle_name
+         SELECT acm.id, 'ACTIVE'::cycle_member_status AS status, ac.name AS cycle_name
          FROM cycle_members acm
          JOIN cycles ac ON ac.id = acm.cycle_id
          WHERE acm.member_id = m.id
-           AND acm.status = 'ACTIVE'
+           AND CASE WHEN ac.status IN ('ACTIVE') THEN participates_in_month(acm.id,acm.status,participation_month(acm.cycle_id))
+                    ELSE acm.status = 'ACTIVE' END
          ORDER BY acm.joined_at DESC NULLS LAST, acm.created_at DESC
          LIMIT 1
        ) active_membership ON TRUE
@@ -268,37 +270,11 @@ membersRouter.patch("/:memberId", requireRole("ADMIN"), validate(memberSchema.pa
 
 membersRouter.post("/enroll", requireRole("ADMIN"), validate(z.object({
   cycleId: z.string().uuid(),
+  effectiveMonthId: z.string().uuid().optional(),
   memberId: z.string().uuid(),
 })), async (req, res, next) => {
   try {
-    const result = await withTransaction(async (client) => {
-      const cycle = (await client.query("SELECT id FROM cycles WHERE id = $1", [req.body.cycleId])).rows[0];
-      if (!cycle) throw notFound("Cycle not found");
-      const member = (await client.query("SELECT id FROM members WHERE id = $1", [req.body.memberId])).rows[0];
-      if (!member) throw notFound("Member not found");
-      const before = (await client.query(
-        "SELECT * FROM cycle_members WHERE cycle_id = $1 AND member_id = $2",
-        [req.body.cycleId, req.body.memberId]
-      )).rows[0] || null;
-      const { rows } = await client.query(
-        `INSERT INTO cycle_members (cycle_id, member_id, status)
-         VALUES ($1,$2,'ACTIVE')
-         ON CONFLICT (cycle_id, member_id) DO UPDATE SET status = 'ACTIVE', left_at = NULL, updated_at = now()
-         RETURNING *`,
-        [req.body.cycleId, req.body.memberId]
-      );
-      await audit(client, {
-        actorUserId: req.user.id,
-        action: before ? "UPDATE" : "CREATE",
-        entityTable: "cycle_members",
-        entityId: rows[0].id,
-        beforeData: before,
-        afterData: rows[0],
-        reason: before ? "Cycle member reactivated" : "Member enrolled into cycle",
-        req,
-      });
-      return rows[0];
-    });
+    const result = await withTransaction(client => enrollParticipant(client, req, req.body.cycleId));
     res.status(201).json({ data: result });
   } catch (error) {
     next(error);

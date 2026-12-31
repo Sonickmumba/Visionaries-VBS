@@ -10,6 +10,9 @@ export function errorHandler(error, req, res, next) {
     return res.status(503).json({ error: "Sign-in service busy. Please try again in 5 seconds.", requestId: req.requestId });
   }
   if (error.code === "VB001") return res.status(409).json({ error: "This month is locked." });
+  if (error.code === "VB005") return res.status(409).json({ error: "Exit pending settlement. New contributions, savings and loans are on hold for this month." });
+  if (error.code === "VB004") return res.status(409).json({ error: "Select a financial month to verify participation." });
+  if (error.code === "VB003") return res.status(409).json({ error: "This action requires active cycle participation. Refresh the member status before continuing." });
   if (error.code === "VB002") return res.status(409).json({ error: "Repayment exceeds the outstanding loan balance." });
   if (["one_disbursement_per_request", "one_reversal_per_transaction"].includes(error.constraint)) {
     return res.status(409).json({ error: "This transaction has already been processed." });

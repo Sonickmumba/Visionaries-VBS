@@ -1,10 +1,11 @@
+import { PoolFunds, PoolThroughMonth } from "../../components/PoolFunds.jsx";
 import { eligibility, methods, reconcile, interestWarning } from "./interestReview.js";
 import { FinancialReview } from "../../components/ui/FinancialReview.jsx";
 import { AdminButton } from "../../contexts/WorkspaceRole.jsx";
 import { money, exactMoney } from "../../utils/money.js";
 import { PeriodFields, usePeriod } from "../../contexts/FinancialPeriod.jsx";
 import React, { useEffect, useMemo, useState } from "react";
-import { BadgeDollarSign, Banknote, Calculator, Coins, RefreshCw, Scale } from "lucide-react";
+import { BadgeDollarSign, Banknote, Calculator, RefreshCw, Scale } from "lucide-react";
 import { api } from "../../api/client.js";
 import {
   Alert,
@@ -217,6 +218,7 @@ function AllocationDetail({ allocation, onClose, method, minimum }) {
         <DetailValue label="Calculated Charge" value={money(allocation.charge ?? allocation.calculated_charge)} />
         <DetailValue label="Final Charge" value={money(allocation.final_charge ?? allocation.charge)} />
       </div>
+      <PoolFunds position={{ ...run.data, pool_contributions: run.data.total_pool_contributions }} />
       <div className="detail-grid common-interest-detail-grid grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         <DetailValue label="Borrowed" value={money(allocation.cumulativeBorrowed ?? allocation.cumulative_borrowed_amount)} />
         <DetailValue label="Shortfall" value={money(allocation.shortfall ?? allocation.borrowing_shortfall)} />
@@ -246,9 +248,9 @@ function RunDetail({ run, rows }) {
         </div>
         <Badge text={run.data.allocation_method?.replaceAll("_", " ")} tone="green" />
       </div>
+      <PoolFunds position={{ ...run.data, pool_contributions: run.data.total_pool_contributions }} />
       <div className="detail-grid common-interest-detail-grid grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         <DetailValue label="Posted" value={dateOnly(run.data.created_at)} />
-        <DetailValue label="Pool Contributions" value={money(run.data.total_pool_contributions)} />
         <DetailValue label="Loans Issued" value={money(run.data.total_loans_issued)} />
         <DetailValue label="Unborrowed Money" value={money(run.data.unborrowed_money)} />
         <DetailValue label="Common Interest Pool" value={money(run.data.common_interest_pool)} />
@@ -383,7 +385,6 @@ export function CommonInterestPage({
   }
 
   const totals = useMemo(() => ({
-    pool: preview?.totalPoolContributions,
     loans: preview?.totalLoansIssued,
     expenses: preview?.netPostedExpenses,
     unborrowed: preview?.unborrowedMoney,
@@ -441,14 +442,28 @@ export function CommonInterestPage({
         </div>
       </section>
 
-      <div className="metrics common-interest-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-5">
-        <Card title="Pool Contributions" value={money(totals.pool)} note="Savings + fees + inflows" icon={Coins} />
+      {preview && <PoolThroughMonth totals={preview} />}
+      <div className="metrics common-interest-metrics grid gap-4">
         <Card title="Loans Issued" value={money(totals.loans)} note="Through the selected month" tone="blue" icon={Banknote} />
-        <Card title="Net Group Expenses" value={money(totals.expenses)} note="Posted, excluding reversals" tone="danger" icon={Scale} />
-        <Card title="Unborrowed Money" value={money(totals.unborrowed)} note="Contributions less loans and expenses" tone="amber" icon={Scale} />
+        <Card title="Unborrowed Money" value={money(totals.unborrowed)} note="Net funds less loans, minimum zero" tone="amber" icon={Scale} />
         <Card title="CI Pool" value={money(totals.poolCharge)} note={`${percent(preview?.commonInterestRate)} charge`} tone="teal" icon={BadgeDollarSign} />
       </div>
 
+      {!loading && preview?.cycleMonth?.id === cycleMonthId && preview?.monthPostedExpenses != null && (
+        <section className="panel grid gap-2 text-sm" aria-label="Expense reconciliation">
+          <h3 className="font-bold">Expense reconciliation</h3>
+          <p>Net expenses this month <strong>{money(preview.monthPostedExpenses)}</strong>.
+            {" "}Net expenses through this month <strong>{money(totals.expenses)}</strong>.</p>
+          {Number(preview.reversedExpensesThroughMonth) > 0 && (
+            <p>Reversed expenses of <strong>{money(preview.reversedExpensesThroughMonth)}</strong> through this month
+              are excluded. Check the bank statement before posting a replacement or allocating interest.</p>
+          )}
+          <p className="break-words font-bold tabular-nums">
+            {money(preview.netPoolFunds)} net funds − {money(totals.loans)} loans
+            {" "}= {money(preview.availableBeforeFloor)} before the zero floor
+          </p>
+        </section>
+      )}
       {Number(preview?.availableBeforeFloor) < 0 && <Alert tone="warning" title="Lending pool shortfall">
         Outflows exceed contributions by {money(-Number(preview.availableBeforeFloor))}. Common interest uses zero. Reconcile the ledger before posting.
       </Alert>}

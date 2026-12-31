@@ -1,3 +1,4 @@
+import { PoolThroughMonth } from "../../components/PoolFunds.jsx";
 import React from "react";
 import { money } from "../../utils/money.js";
 import { interestWarning } from "./interestReview.js";
@@ -21,11 +22,15 @@ export function ClosingReadiness({ preview, checks, count, exceptions, onReview 
           <strong className="break-words text-xl text-forest">Closing {money(closing)}</strong>
         </div>)}
     </div>
+    <p className="mb-2 text-sm">Pool through the selected month</p>
+    <PoolThroughMonth totals={checks ?? {}} />
     <dl className="financial-breakdown">
+      <div><dt>Loans issued to date</dt><dd>{money(checks?.totalLoansIssued)}</dd></div>
+      <div><dt>Unborrowed money</dt><dd>{money(checks?.unborrowedMoney)}</dd></div>
       <div><dt>Common interest preview</dt><dd>{money(checks?.pool)}</dd></div>
       {checks?.existing_pool != null && <div><dt>Previously posted pool</dt><dd>{money(checks.existing_pool)}</dd></div>}
-      <div><dt>Posted expenses</dt><dd>{money(checks?.posted)}</dd></div>
-      <div><dt>Pending expenses</dt><dd>{money(checks?.pending)}</dd></div>
+      <div><dt>Posted expenses this month</dt><dd>{money(checks?.posted)}</dd></div>
+      <div><dt>Pending expenses this month</dt><dd>{money(checks?.pending)}</dd></div>
     </dl>
     <p className="my-2 text-sm">Net posted expenses reduce the common-interest pool, but remain separate from member closing balances. Pending and reversed expenses do not reduce it. A dash means the check is unavailable. Transaction approval and bank reconciliation require separate review.</p>
     {!checks?.allocationError && checks?.existing_pool != null && <p>Closing can reuse existing assessments. Check the posted run before confirming.</p>}

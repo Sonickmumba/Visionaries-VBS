@@ -47,7 +47,7 @@ export async function executeClosing(client, req) {
          AND NOT EXISTS (SELECT FROM ledger_transactions rev WHERE rev.reversed_transaction_id = lt.id)
        GROUP BY lt.cycle_member_id
      ) posted ON posted.cycle_member_id = cm.id
-     WHERE cm.cycle_id = $1 AND cm.status = 'ACTIVE'`,
+     WHERE cm.cycle_id = $1 AND participates_in_month(cm.id,cm.status,$2::uuid)`,
     [req.body.cycleId, req.body.cycleMonthId]
   );
 

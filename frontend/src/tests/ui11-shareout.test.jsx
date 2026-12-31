@@ -110,3 +110,15 @@ it("flags an outdated draft and a surplus shortfall before generating a preview"
   await click("Final review");
   expect(button("Review posting").disabled).toBe(true);
 });
+
+it("shows excluded balances and limits the eligibility list to one page",async () => {
+  const rows = Array.from({length:51},(_,i)=>({cycle_member_id:String(i),first_name:"Enrolment"+i,
+    cycle_member_status:"REMOVED",decision:"REVIEW",balances:{social:"240"}}));
+  await render(<ShareoutPage apiClient={client({...readiness,entitlement:{
+    rows,eligible:0,pending:0,excluded:51,unresolved:51}})} />);
+  const section = document.querySelector('[aria-label="Share-out eligibility"]');
+  expect(section.textContent).toContain("51 excluded accounts with balances");
+  expect(section.querySelectorAll("article")).toHaveLength(50);
+  expect(section.textContent).toContain("K240.00");
+  expect(section.textContent).not.toContain("Enrolment50");
+});

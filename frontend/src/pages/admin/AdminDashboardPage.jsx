@@ -1,3 +1,5 @@
+import { PoolFunds } from "../../components/PoolFunds.jsx";
+import { poolSource } from "../../utils/poolSource.js";
 import { DashboardTrend } from "../../components/DashboardTrend.jsx";
 import { money } from "../../utils/money.js";
 import { PeriodSummary } from "../../contexts/FinancialPeriod.jsx";
@@ -62,12 +64,6 @@ export function dashboardViewModel(data) {
     ],
     poolCards: [
       {
-        title: "Pool Contributions",
-        value: money(financialPosition.pool_contributions),
-        note: `Calculated ${financialPositionScope}`,
-        icon: PiggyBank,
-      },
-      {
         title: "Loans Issued",
         value: money(financialPosition.loans_issued),
         note: `Calculated ${financialPositionScope}`,
@@ -84,7 +80,7 @@ export function dashboardViewModel(data) {
       {
         title: "CI Pool",
         value: money(financialPosition.common_interest_pool),
-        note: `Latest calculated month`,
+        note: poolSource(data?.financialPosition),
         tone: "teal",
         icon: Scale,
       },
@@ -379,7 +375,8 @@ export function AdminDashboardPage({ setPage, auditor = false, onQueues, dashboa
               <h2 className="text-lg font-extrabold text-charcoal">Cycle Financial Position {view.financialPositionScope}</h2>
               <Button type="button" size="sm" variant="secondary" onClick={() => setPage?.("common-interest")}>Open Common Interest</Button>
             </div>
-            <div className="metrics dashboard-pool-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+            <PoolFunds position={view.financialPosition} />
+            <div className="metrics dashboard-pool-metrics grid gap-4 md:grid-cols-2">
               {view.poolCards.filter(card => !view.heroStats.some(stat => stat.label === card.title)).map((card) => <Card key={card.title} {...card} />)}
             </div>
           </section>

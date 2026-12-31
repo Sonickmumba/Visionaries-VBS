@@ -1,0 +1,44 @@
+.pool-funds {
+  container-type: inline-size;
+  min-width: 0;
+  color: #164738;
+  background: #eff9f4;
+  border-radius: 12px;
+  margin-bottom: 12px;
+}
+
+.pool-funds .pool-funds-values {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr;
+  align-items: center;
+  padding: 16px;
+  margin: 0;
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+
+.pool-funds-values > div { min-width: 0; }
+.pool-funds-values dt { font-weight: 600; font-size: 0.875rem; }
+.pool-funds-values dd {
+  margin: 4px 0 0;
+  font-size: 1.125rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.pool-funds-net dd { color: #056348; font-size: 1.5rem; }
+.pool-funds small { font-size: 0.8125rem; }
+.pool-funds p { margin: 0; padding: 0 16px 12px; color: #853616; }
+.dashboard-financial-position .pool-funds { margin: 0; border-radius: 0; }
+
+@container (max-width: 660px) {
+  .pool-funds .pool-funds-values { grid-template-columns: 1fr; gap: 10px; }
+  .pool-funds-values > div:not(.pool-funds-net) {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+  }
+  .pool-funds-values > div:not(.pool-funds-net) dd { font-size: 1rem; margin: 0; }
+  .pool-funds-net { padding-bottom: 10px; border-bottom: 1px solid #c7e2d4; }
+}

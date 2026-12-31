@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCommonInterestPreview } from "../src/services/commonInterestService.js";
+import { buildCommonInterestPreview, poolThroughMonth } from "../src/services/commonInterestService.js";
 
 describe("common interest service", () => {
   it("uses carried-forward unborrowed pool balance through the selected month", async () => {
@@ -52,4 +52,20 @@ describe("common interest service", () => {
     expect(queries.find((item) => item.sql.includes("AS contributions")).sql).toContain("cmn.month_number <= (SELECT month_number FROM selected_month)");
     expect(queries.find((item) => item.sql.includes("AS borrowed")).sql).toContain("cmn.month_number <= (SELECT month_number FROM selected_month)");
   });
+});
+
+it.each([
+  ["0","0","0","0.00","0.00",0],
+  ["100.10","0.20","99.89","99.90","0.01",0.01],
+  ["20.00","30.01","1.00","-10.01","-11.01",0],
+  ["551920","300","551620","551620.00","0.00",0],
+])("keeps signed net funds separate from the remaining balance for %s gross", async (
+  contributions, expenses, loans, netPoolFunds, availableBeforeFloor, unborrowedMoney
+) => {
+  let calls = 0;
+  const client = {query: async () => { calls++; return {rows:[{contributions,expenses,loans}]}; }};
+  expect(await poolThroughMonth(client,"cycle","month")).toMatchObject({
+    totalPoolContributions:Number(contributions), netPoolFunds, availableBeforeFloor, unborrowedMoney,
+  });
+  expect(calls).toBe(1);
 });

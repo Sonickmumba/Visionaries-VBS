@@ -101,8 +101,8 @@ it("restores the filtered inbox cursor and keeps repeat receipts separate",async
   expect(api.mock.calls.at(-1)[0]).toContain("filter=mine&includeCount=0&cursor=older");
   expect(document.querySelectorAll("details article")).toHaveLength(2);
   await click("View");
-  expect(api.mock.calls.filter(([,opts])=>opts?.method).map(([,opts])=>opts.body)).toEqual([{notificationIds:["a"]}]);
-  expect(go).toHaveBeenCalledWith("my-reports",expect.objectContaining({cycleId:"cycle",monthId:"month",report:"declarations"}));
+  expect(api.mock.calls.filter(([,opts])=>opts?.method)).toHaveLength(0);
+  expect(go).toHaveBeenCalledWith("my-reports",expect.objectContaining({receiptId:"a",cycleId:"cycle",monthId:"month",report:"declarations"}));
   expect(window.history.state.inbox).toEqual({filter:"mine",history:["older"]});
   await render(<div />);
   await render(<NotificationsPage notificationsApi={api} role="MEMBER" setPage={go} />);
@@ -158,4 +158,45 @@ it("keeps shared notices, announcements and reminders reachable with their own a
   await click("Reminders");
   expect(document.querySelector("article").textContent).toContain("DECLARATION_REMINDER");
   expect(document.querySelector("article").textContent).toContain("October group");
+});
+
+it("coalesces online recovery with focus and ignores stale counts when browser services are unavailable", async () => {
+  vi.useFakeTimers();
+  class Unavailable { constructor() { throw new Error("unavailable"); } }
+  vi.stubGlobal("BroadcastChannel",Unavailable);
+  vi.stubGlobal("EventSource",Unavailable);
+  let first;
+  const api=vi.fn().mockImplementationOnce(() => new Promise(resolve => {first=resolve;}))
+    .mockResolvedValueOnce({unreadCount:4}).mockResolvedValueOnce({});
+  await render(<NotificationUnreadProvider user={{id:"member"}} notificationsApi={api}>
+    <NotificationsPage notificationsApi={async()=>({data:[]})} />
+  </NotificationUnreadProvider>);
+  await act(async () => vi.advanceTimersByTimeAsync(210));
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(210);
+  });
+  expect(api).toHaveBeenCalledTimes(2);
+  await act(async () => first({unreadCount:99}));
+  expect(button("Unread 4")).toBeTruthy();
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(210);
+  });
+  expect(button("Unread 4")).toBeTruthy();
+  expect(document.body.textContent).toContain("Unread count unavailable");
+});
+
+it("prevents overlapping bulk reads and does not replay a failed bulk write",async () => {
+  let reject;
+  const api=vi.fn(()=>new Promise((_,fail)=>{reject=fail;}));
+  const events=[{id:"a",type:"GROUP_ANNOUNCEMENT",title:"Meeting",message:"Tomorrow"}];
+  await render(<NotificationsPage initialEvents={events} role="MEMBER" notificationsApi={api}/>);
+  await act(async () => {button("Mark all read").click();button("Mark all read").click();});
+  expect(button("Mark read").disabled).toBe(true);
+  await act(async () => reject(new Error("offline")));
+  expect(document.body.textContent).toContain("Bulk read status could not be confirmed");
+  expect(button("Mark read").disabled).toBe(false);
+  expect(api).toHaveBeenCalledOnce();
 });

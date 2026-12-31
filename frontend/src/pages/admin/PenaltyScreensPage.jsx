@@ -370,7 +370,9 @@ export function PenaltyScreensPage({
     try {
       const response = await penaltiesApi("/savings/posting-context");
       const data = response.data || { cycle: null, cycleMonth: null, members: [] };
-      setContext(data);
+      // Pending reviews retain existing penalty rules until a completed exit.
+      const pending = (data.settlementMembers || []).filter(m => m.pendingExit);
+      setContext({...data,members:[...(data.members || []),...pending]});
       if (data.cycle?.id) {
         const settings = await penaltiesApi(`/settings/context?cycleId=${data.cycle.id}`).catch(() => ({ data: { penaltyTypes: [] } }));
         setPenaltyTypes(settings.data?.penaltyTypes || []);

@@ -165,7 +165,7 @@ declarationsRouter.get("/queue", requireRole("ADMIN", "AUDITOR"), async (req, re
 
     const month = await query(
       `SELECT cm.*, c.name AS cycle_name,
-         (SELECT COUNT(*)::int FROM cycle_members roster WHERE roster.cycle_id=cm.cycle_id AND roster.status='ACTIVE') AS expected_members
+         (SELECT COUNT(*)::int FROM cycle_members roster WHERE roster.cycle_id=cm.cycle_id AND participates_in_month(roster.id,roster.status,cm.id)) AS expected_members
        FROM cycle_months cm
        JOIN cycles c ON c.id = cm.cycle_id
        WHERE cm.id = $1${cycleFilter}`,
@@ -207,7 +207,7 @@ declarationsRouter.get("/queue", requireRole("ADMIN", "AUDITOR"), async (req, re
        FROM cycle_members cm
        JOIN members m ON m.id = cm.member_id
        LEFT JOIN penalty_types pt ON pt.cycle_id = cm.cycle_id AND pt.code = 'FAILURE_TO_DECLARE'
-       WHERE cm.status = 'ACTIVE'
+       WHERE participates_in_month(cm.id,cm.status,$1::uuid)
          AND cm.cycle_id = (SELECT cycle_id FROM cycle_months WHERE id = $1)
          AND NOT EXISTS (
            SELECT 1 FROM declarations d

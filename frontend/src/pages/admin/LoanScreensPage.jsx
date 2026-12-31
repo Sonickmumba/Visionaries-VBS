@@ -1,3 +1,4 @@
+import { useNotificationReady } from "../../contexts/NotificationDestination.jsx";
 import { FinancialReview } from "../../components/ui/FinancialReview.jsx";
 import { LoanActivity } from "../../components/ui/LoanActivity.jsx";
 import { MonthlyBalances } from "../../components/ui/MonthlyBalances.jsx";
@@ -316,7 +317,7 @@ function RepaymentForm({ form, setForm, context, errors }) {
           error={errors.cycleMemberId}
           options={(context.members || []).map((member) => ({
             value: member.cycle_member_id,
-            label: `${memberName(member)}${member.member_code ? ` (${member.member_code})` : ""}`,
+            label: `${memberName(member)}${member.settlementOnly ? " (repayment only)" : ""}${member.member_code ? ` (${member.member_code})` : ""}`,
           }))}
         />
         <CurrencyInput label="Principal repayment" value={form.principalAmount} onChange={set("principalAmount")} error={errors.principalAmount} />
@@ -349,6 +350,7 @@ export function LoanScreensPage({
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(initialRequests === undefined);
+  useNotificationReady(!loading && !error && Boolean(context.cycle));
   const [busy, setBusy] = useState("");
 
   const [page, setPage] = useState(1);
@@ -401,6 +403,8 @@ export function LoanScreensPage({
     setError("");
   }
 
+  const repaymentMembers = [...(context.members || []), ...(context.settlementMembers || [])];
+
   function openNewRequest() {
     const firstMember = context.members?.[0];
     setRequestForm({ ...REQUEST_FORM, cycleMemberId: firstMember?.cycle_member_id || "" });
@@ -409,7 +413,7 @@ export function LoanScreensPage({
   }
 
   function openRepayment() {
-    const memberId = selected?.cycle_member_id || context.members?.[0]?.cycle_member_id || "";
+    const memberId = selected?.cycle_member_id || repaymentMembers[0]?.cycle_member_id || "";
     setRepaymentForm({ ...REPAYMENT_FORM, cycleMemberId: memberId });
     setErrors({});
     setModal("repayment");
@@ -438,7 +442,7 @@ export function LoanScreensPage({
     event.preventDefault();
     const validation = validateRepaymentForm(repaymentForm, context);
     if (Object.keys(validation).length) return setErrors(validation);
-    const member = context.members.find(item => item.cycle_member_id === repaymentForm.cycleMemberId);
+    const member = repaymentMembers.find(item => item.cycle_member_id === repaymentForm.cycleMemberId);
     setReview({
       action:"Loan repayment", subject:memberName(member), period:context.cycle.name + " · Month " + context.cycleMonth.month_number,
       amounts:[{label:"Principal", value:repaymentForm.principalAmount || 0}, {label:"Interest", value:repaymentForm.interestAmount || 0}],
@@ -454,7 +458,7 @@ export function LoanScreensPage({
     try {
       const response = await postLoanRepayment({ form: repaymentForm, context, loansApi });
       setModal("");
-      setMessage({ title: "Loan repayment posted.", member: memberName(context.members?.find(row => row.cycle_member_id === repaymentForm.cycleMemberId)), record: response?.data, month: context?.cycleMonth?.month_number, operator: response?.data?.recorded_by_name, date: response?.data?.created_at });
+      setMessage({ title: "Loan repayment posted.", member: memberName(repaymentMembers.find(row => row.cycle_member_id === repaymentForm.cycleMemberId)), record: response?.data, month: context?.cycleMonth?.month_number, operator: response?.data?.recorded_by_name, date: response?.data?.created_at });
       await loadRequests();
       if (repaymentForm.cycleMemberId) await loadMemberLedger(repaymentForm.cycleMemberId);
     } catch (err) {
@@ -534,7 +538,7 @@ export function LoanScreensPage({
     setError("");
     try {
       const response = await loansApi(`/loans/member/${cycleMemberId}?monthly=1`);
-      const owner = [...(context.members || []), ...requests].find(item => item.cycle_member_id === cycleMemberId);
+      const owner = [...repaymentMembers, ...requests].find(item => item.cycle_member_id === cycleMemberId);
       setLedger({ ...response, owner });
       setSelected(null);
       setActiveTab("ledger");
@@ -655,7 +659,7 @@ export function LoanScreensPage({
         <h2 className="font-bold">Loan activity · {context.cycle?.name || "No active cycle"}</h2>
         <p>Requests show applications and decisions. Only disbursements enter the ledger. Active loans group outstanding debt by member, including top-ups and converted penalties. A settled account remains in history.</p>
         <Select label="Member history" placeholder="Choose a member" value="" onChange={id => id && loadMemberLedger(id)}
-          options={(context.members || []).map(item => ({value:item.cycle_member_id, label:memberName(item)}))} />
+          options={repaymentMembers.map(item => ({value:item.cycle_member_id, label:memberName(item)}))} />
       </section>}
       {["active","repayments"].includes(activeTab) && (context?.cycle?.id ?
         <LoanActivity key={activeTab} api={loansApi} cycleId={context.cycle.id} view={activeTab} onLedger={loadMemberLedger} />
@@ -731,7 +735,7 @@ export function LoanScreensPage({
         )}
       >
         <form onSubmit={submitRepayment}>
-          <RepaymentForm form={repaymentForm} setForm={setRepaymentForm} context={context} errors={errors} />
+          <RepaymentForm form={repaymentForm} setForm={setRepaymentForm} context={{...context,members:repaymentMembers}} errors={errors} />
         </form>
       </Modal>
     </Page>

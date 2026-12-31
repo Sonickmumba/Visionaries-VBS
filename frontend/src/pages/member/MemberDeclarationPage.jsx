@@ -1,3 +1,4 @@
+import { useNotificationReady } from "../../contexts/NotificationDestination.jsx";
 import { money } from "../../utils/money.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, FileCheck, ArrowLeft, Banknote, ClipboardCheck, FileText, PiggyBank, Receipt, RefreshCw, RotateCcw, Scale, Send, UploadCloud } from "lucide-react";
@@ -394,6 +395,7 @@ export function MemberDeclarationPage({
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(initialData === null);
+  useNotificationReady(!loading && !error && Boolean(data));
   const [proofStep, setProofStep] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [saving, setSaving] = useState("");
@@ -595,6 +597,11 @@ export function MemberDeclarationPage({
   }
 
   const activeMembership = data?.activeMembership;
+  const rosterEntry = data?.cycleDetail?.members?.find(m => m.id === activeMembership?.id);
+  const nextChange = rosterEntry?.participation_history?.find(e => e.from_month > selectedMonth?.month_number);
+  const participation = nextChange?.previous_status ?? rosterEntry?.status ?? activeMembership?.status;
+  const pendingExit = rosterEntry?.exit_pending_from && selectedMonth?.month_number >= rosterEntry.exit_pending_from;
+  const settlementOnly = pendingExit || participation === "INACTIVE" || participation === "REMOVED";
   const closedDeclaration = selectedMonth?.status === "LOCKED" || ["APPROVED", "CANCELLED", "MISSED"].includes(currentDeclaration?.status);
   const declarationStatus = currentDeclaration?.status || "NEW";
   const visibleProofTypes = requiredProofTypes(form);
@@ -706,9 +713,11 @@ export function MemberDeclarationPage({
               <FieldSummary label="Minimum Borrowing" value={money(activeMembership.minimum_borrowing_amount)} />
               <FieldSummary label="Existing Status" value={titleCase(declarationStatus)} />
             </div>
-            <Alert tone="info" title="Loan requests are always open">
+            {settlementOnly ? <Alert tone="info" title="Repayments only">
+              {pendingExit ? "Exit pending settlement. Interest and penalties continue. " : ""}You can settle existing obligations. Savings and new borrowing are unavailable for this month.
+            </Alert> : <Alert tone="info" title="Loan requests are always open">
               Loan requests and top-ups may be submitted on any day in the selected month. Savings, repayments, loan-interest payments, common-interest payments, and other obligations still follow the declaration window.
-            </Alert>
+            </Alert>}
             {closedDeclaration ? <Alert tone="info" title="Declaration is closed">Locked months and approved, missed or cancelled declarations cannot be edited.</Alert> : null}
           </section>
 
@@ -726,13 +735,13 @@ export function MemberDeclarationPage({
               <h3>Savings and repayments</h3>
               <div className="journey-fields">
                 {paymentFields.map(([key,label]) => <CurrencyInput key={key} label={label} value={form[key]}
-                  onChange={updateForm(key)} error={errors[key]} disabled={disabled} />)}
+                  onChange={updateForm(key)} error={errors[key]} disabled={disabled || (settlementOnly && (key === "savingsAmount" || borrowingFields.has(key)))} />)}
               </div>
               <h3>Borrowing</h3>
               <p>Loan requests and top-ups are separate from your payment.</p>
               <div className="journey-fields">
                 {amountFields.filter(([key]) => borrowingFields.has(key)).map(([key,label]) =>
-                  <CurrencyInput key={key} label={label} value={form[key]} onChange={updateForm(key)} error={errors[key]} disabled={disabled} />)}
+                  <CurrencyInput key={key} label={label} value={form[key]} onChange={updateForm(key)} error={errors[key]} disabled={disabled || (settlementOnly && (key === "savingsAmount" || borrowingFields.has(key)))} />)}
               </div>
               <Textarea label="Notes" value={form.notes} onChange={updateForm("notes")} rows={3} disabled={disabled} />
             </> : <>

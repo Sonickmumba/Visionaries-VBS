@@ -1,3 +1,5 @@
+import { PoolFunds } from "../../components/PoolFunds.jsx";
+import { poolSource } from "../../utils/poolSource.js";
 import { displayAmount, money } from "../../utils/money.js";
 import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Banknote, Bell, Eye, EyeOff, ChevronDown, ClipboardList, FileBarChart, FileText, Users, ArrowRight, PiggyBank, Receipt, RefreshCw, Scale } from "lucide-react";
@@ -232,15 +234,15 @@ function MemberDashboardMobile({ savingsSummary, portal, totals, transactions, p
             <div><dt><Users size={18} aria-hidden="true" />Member activity</dt><dd><button type="button" onClick={() => setPage?.("my-notifications")}>View all →</button></dd></div>
           </dl>
         </section>
+        <PoolFunds position={position} />
         <MobileDisclosure
           title={`Group Pool Snapshot ${totals.groupPoolScope}`}
-          badge={<Badge text="Latest Calculated" tone="blue" />}
+          badge={<Badge text={poolSource(portal?.statement?.financialPosition)} tone="blue" />}
         >
           <div className="member-mobile-pool">
-            <MobileMetricCard label="Pool Contributions" value={money(totals.groupPool.poolContributions)} note={totals.groupPoolScope} icon={PiggyBank} />
             <MobileMetricCard label="Loans Issued" value={money(totals.groupPool.loansIssued)} note={totals.groupPoolScope} icon={Banknote} tone="blue" />
             <MobileMetricCard label="Unborrowed Money" value={money(totals.groupPool.unborrowedMoney)} note="Carried-forward pool" icon={Scale} tone="amber" />
-            <MobileMetricCard label="CI Pool" value={money(totals.groupPool.commonInterestPool)} note="Common interest charge" icon={Scale} tone="purple" />
+            <MobileMetricCard label="CI Pool" value={money(totals.groupPool.commonInterestPool)} note={poolSource(position)} icon={Scale} tone="purple" />
             <MobileMetricCard label="Group Accumulated Savings" value={money(totals.groupPool.totalAccumulatedSavings)} note="All members" icon={PiggyBank} />
           </div>
         </MobileDisclosure>
@@ -394,13 +396,13 @@ export function MemberDashboardPage({
           <section className="panel member-pool-panel mb-5 rounded-app border border-mist bg-cream p-4 shadow-soft">
             <div className="panel-head mb-3 flex items-center justify-between gap-3">
               <h2 className="text-lg font-extrabold text-charcoal">Group Pool Snapshot {totals.groupPoolScope}</h2>
-              <Badge text="Latest Calculated" tone="blue" />
+              <Badge text={poolSource(portal?.statement?.financialPosition)} tone="blue" />
             </div>
-            <div className="metrics member-pool-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-5">
-              <Card title="Pool Contributions" value={money(totals.groupPool.poolContributions)} note={`Calculated ${totals.groupPoolScope}`} icon={PiggyBank} />
+            <PoolFunds position={portal?.statement?.financialPosition} />
+            <div className="metrics member-pool-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
               <Card title="Loans Issued" value={money(totals.groupPool.loansIssued)} note={`Calculated ${totals.groupPoolScope}`} tone="blue" icon={Banknote} />
               <Card title="Unborrowed Money" value={money(totals.groupPool.unborrowedMoney)} note={`Balance ${totals.groupPoolScope}`} tone="amber" icon={Scale} />
-              <Card title="CI Pool" value={money(totals.groupPool.commonInterestPool)} note="Latest calculated month" tone="teal" icon={Scale} />
+              <Card title="CI Pool" value={money(totals.groupPool.commonInterestPool)} note={poolSource(portal?.statement?.financialPosition)} tone="teal" icon={Scale} />
               <Card title="Group Accumulated Savings" value={money(totals.groupPool.totalAccumulatedSavings)} note="All members" icon={PiggyBank} />
             </div>
           </section>

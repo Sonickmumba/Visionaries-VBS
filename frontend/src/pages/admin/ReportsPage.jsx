@@ -1,3 +1,5 @@
+import { useNotificationReady } from "../../contexts/NotificationDestination.jsx";
+import { PoolFunds } from "../../components/PoolFunds.jsx";
 import { schedules, scheduleFooter, reportGroups } from "./reportSchedules.js";
 import { MoneyDisplay } from "../../components/ui/FinancialReview.jsx";
 import { combinedDisplayAmount, exactMoney, hasAmount, isMoneyText, money } from "../../utils/money.js";
@@ -58,7 +60,7 @@ export const REPORT_DEFINITIONS = {
   "monthly-pool": {
     label: "Monthly Pool",
     mode: "center",
-    columns: ["Month", "Status", "Contributions", "Loans Issued", "Unborrowed", "CI Pool", "Penalties"],
+    columns: ["Month", "Status", "Source", "Gross Contributions", "Less Expenses", "Net Pool Funds", "Loans to Date", "Unborrowed", "CI Pool", "Loans Issued (Month)", "Penalties"],
   },
   savings: {
     label: "Savings",
@@ -122,7 +124,7 @@ const REPORT_GUIDE = {
   "savings-schedule": ["Saved month-end balances", "Review posted amounts here. Details and exports include stored exact amounts where available."],
   "cycle-summary": ["Cycle health", "Month-by-month savings, loans, charges, and status for transparent leadership review."],
   "member-statements": ["Member transparency", "Open each member's full financial position without giving approval permissions."],
-  "monthly-pool": ["Pool movement", "Track contributions, issued loans, unborrowed money, and common-interest pool by month."],
+  "monthly-pool": ["Pool movement", "Gross contributions less posted expenses give net pool funds. Subtract loans to date to find unborrowed money, with a minimum of zero. Common interest and penalties are monthly. A dash indicates unavailable figures."],
   savings: ["Savings progress", "Compare principal savings, interest earned, and remaining cycle cap per member."],
   loans: ["Borrowing compliance", "Review cumulative borrowing, repayments, loan interest, and minimum-borrowing shortfalls."],
   "common-interest": ["Interest sharing", "Explain common-interest allocation from compliance status and assigned base."],
@@ -171,7 +173,7 @@ export function reportTotals({ rows = [], totals = {} }) {
 export function formatReportValue(key, value, formatAmount = money) {
   if (value === null || value === undefined || value === "") return "—";
   if (/_id$|_status$|_type$|_code$/.test(key)) return String(value);
-  if (/amount|expenses|cap_remaining|balance|deduction|surplus|shareout|collected|total|interest|saving|loan|penalt|charge|borrow|paid|base|shortfall|principal|contribution|unborrowed/i.test(key)) return formatAmount(value);
+  if (/amount|expenses|net_pool_funds|cap_remaining|balance|deduction|surplus|shareout|collected|total|interest|saving|loan|penalt|charge|borrow|paid|base|shortfall|principal|contribution|unborrowed/i.test(key)) return formatAmount(value);
   if (/date|_at/i.test(key)) return dateOnly(value);
   return titleCase(value);
 }
@@ -198,10 +200,14 @@ export function buildReportRows(rows, report, onSelect, formatAmount = money) {
     return rows.map((row) => [
       `Month ${row.month_number}`,
       <Badge text={titleCase(row.status)} />,
+      titleCase(row.source || "Unavailable"),
       formatAmount(row.total_pool_contributions),
-      formatAmount(row.total_loans_issued),
+      formatAmount(row.net_posted_expenses),
+      formatAmount(row.net_pool_funds),
+      formatAmount(row.cumulative_loans_issued),
       formatAmount(row.unborrowed_money),
       formatAmount(row.common_interest_pool),
+      formatAmount(row.total_loans_issued),
       formatAmount(row.total_penalties_assessed),
     ]);
   }
@@ -437,7 +443,9 @@ function ReportCards({ rows, report, definition, onSelect, cells }) {
         const subtitle = row.member_code || row.status || row.month_status || row.penalty_type || row.compliance_status || dataLabel(row);
         const values = columns.map((column, i) => ({ column, value: cells[index][i] }))
           .filter(item => item.column !== "Member");
-        const primary = values.find(item => isMoneyText(item.value));
+        const primary = report === "monthly-pool"
+          ? values.find(item => item.column === "Net Pool Funds")
+          : values.find(item => isMoneyText(item.value));
         return (
           <article key={`${report}-${row.id || row.cycle_member_id || "row"}-${row.cycle_month_id || index}`} className="reports-card grid gap-3 rounded-mobile border border-mist bg-cream p-3 shadow-soft">
             <div className="reports-card-head grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5">
@@ -471,7 +479,7 @@ function ReportDetail({ selectedRow, definition, definitionKey, onClose }) {
         <div className="reports-avatar grid h-11 w-11 place-items-center rounded-mobile bg-cream text-sm font-black text-emerald" aria-hidden="true">{initials(selectedRow)}</div>
         <div>
           <span className="text-xs font-black uppercase text-emerald">Report Detail</span>
-          <h2 className="my-0.5 text-xl font-extrabold text-charcoal">{memberName(selectedRow)}</h2>
+          <h2 className="my-0.5 text-xl font-extrabold text-charcoal">{definitionKey === "monthly-pool" ? "Month " + selectedRow.month_number : memberName(selectedRow)}</h2>
           <p className="m-0 text-sm font-extrabold text-charcoal/75">{definition.label}</p>
         </div>
         <Badge text={definition.label} tone="blue" />
@@ -512,8 +520,12 @@ const keyMap = {
     "monthly-pool": {
       Month: "month_number",
       Status: "status",
-      Contributions: "total_pool_contributions",
-      "Loans Issued": "total_loans_issued",
+      Source: "source",
+      "Gross Contributions": "total_pool_contributions",
+      "Less Expenses": "net_posted_expenses",
+      "Net Pool Funds": "net_pool_funds",
+      "Loans to Date": "cumulative_loans_issued",
+      "Loans Issued (Month)": "total_loans_issued",
       Unborrowed: "unborrowed_money",
       "CI Pool": "common_interest_pool",
       Penalties: "total_penalties_assessed",
@@ -603,16 +615,22 @@ function columnKeyForReport(column, report) {
 
 const compareText = new Intl.Collator("en", {numeric:true, sensitivity:"base"});
 
+// Older notifications explicitly store null when a member has no code.
+// Leave the authorised report unfiltered if there is no usable search term.
+function reportSearch(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
 export function matchReportRows(rows, report, query, sort) {
-  const term = query.trim().toLowerCase();
+  const term = reportSearch(query).toLowerCase();
   const matches = term ? rows.filter(row => [row.first_name, row.last_name, row.member_code,
-    row.category_name, row.closing_status, row.status, row.month_status, row.compliance_status, row.penalty_type, row.month_number && "Month " + row.month_number]
+    row.category_name, row.source, row.closing_status, row.status, row.month_status, row.compliance_status, row.penalty_type, row.month_number && "Month " + row.month_number]
     .join(" ").toLowerCase().includes(term)) : rows;
   if (!sort) return matches;
   const [direction, column] = sort.split(":");
   const sign = direction === "asc" ? 1 : -1;
   return matches.map(row => ({ row, value:reportValue(row, report, column) })).sort((a,b) => {
-    if (["Member", "Category", "Date"].includes(column)) return sign * compareText.compare(a.value,b.value);
+    if (["Member", "Category", "Date", "Source"].includes(column)) return sign * compareText.compare(a.value,b.value);
     if (!hasAmount(a.value) || !hasAmount(b.value)) return Number(hasAmount(b.value)) - Number(hasAmount(a.value));
     return sign * (Number(a.value) - Number(b.value));
   }).map(item => item.row);
@@ -678,6 +696,8 @@ export function ReportsPage({
   readOnlyNote = "",
   requestedReport = "",
   initialMemberCode = "",
+  notificationMemberId,
+  notificationCycleId,
 }) {
   const workspace = usePeriod(initialCycles, initialCycleDetail, initialData);
   const { cycleId, cycleMonthId, report: remembered, cycle, month } = workspace;
@@ -687,9 +707,21 @@ export function ReportsPage({
   const [selectedRow, setSelectedRow] = useState(null);
   const [loading, setLoading] = useState(initialData === null);
   const [error, setError] = useState("");
+  useNotificationReady(!loading && !error && Boolean(data));
 
   const [query, setQuery] = useState("");
-  const focusMember = React.useRef(initialMemberCode);
+  // Scope a notification to its original enrolment. Never substitute a similarly named member.
+  const [memberFocus, setMemberFocus] = useState(() => {
+    const id = reportSearch(notificationMemberId);
+    return id && REPORT_DEFINITIONS[report]?.columns.includes("Member")
+      ? { id, cycle: notificationCycleId || cycleId, report } : null;
+  });
+  const focusedId = memberFocus?.cycle === cycleId && memberFocus?.report === report ? memberFocus.id : "";
+  const focusMember = React.useRef(memberFocus ? "" : reportSearch(initialMemberCode));
+  const hasSearch = Boolean(focusedId || reportSearch(query));
+  useEffect(() => {
+    if (memberFocus && !focusedId) setMemberFocus(null);
+  }, [memberFocus, focusedId]);
   const [sort, setSort] = useState("");
   const requestNumber = React.useRef(0);
   async function loadReport(nextReport = report) {
@@ -770,12 +802,21 @@ export function ReportsPage({
 
   }, [requestedReport]);
 
-  const source = loading ? null : data?.rows;
+  const source = useMemo(() => {
+    if (loading) return null;
+    if (!focusedId) return data?.rows;
+    if (data?.cycle?.id && data.cycle.id !== cycleId) return [];
+    return data?.rows?.filter(row => row.cycle_member_id === focusedId);
+  }, [loading, data, focusedId, cycleId]);
   const members = data?.members || [];
   const definition = REPORT_DEFINITIONS[report];
   const rows = useMemo(() => matchReportRows(source || [], report, query, sort), [source, report, query, sort]);
   const footer = useMemo(() => scheduleFooter(rows, definition), [rows, definition]);
-  const totals = useMemo(() => reportTotals({ rows, totals: query.trim() ? {} : data?.totals || {} }), [rows, query, data]);
+  const totals = useMemo(() => reportTotals({ rows, totals: hasSearch ? {} : data?.totals || {} }), [rows, hasSearch, data]);
+  const latestPool = report === "monthly-pool" && !loading && !error
+    ? rows.reduce((latest, row) => row.source !== "UPCOMING" && (!latest || row.month_number > latest.month_number)
+        ? row : latest, null)
+    : null;
   const amountState = loading ? "loading" : error ? "failed" : undefined;
 
   return (
@@ -830,11 +871,28 @@ export function ReportsPage({
         </div>
           </section>
 
-          {report === "cycle-summary" && <p className="muted">{query.trim()
+          {focusedId && !loading && !error && (
+            <div className="panel mb-4 flex flex-wrap items-center justify-between gap-3">
+              <span role="status">{source?.length
+                ? "Notification member · " + memberName(source[0])
+                : "No matching records for this notification member in the selected period."}</span>
+              <Button type="button" variant="secondary" onClick={() => {
+                setMemberFocus(null);
+                setQuery("");
+                setSelectedRow(null);
+              }}>View full report</Button>
+            </div>
+          )}
+          {report === "cycle-summary" && <p className="muted">{hasSearch
             ? "Filtered totals use monthly summaries. Common interest shows the pool."
             : "Cycle totals use active ledger entries. Monthly rows show closing summaries and common interest pools."}</p>}
+          {latestPool && <>
+            <h3>Pool through month {latestPool.month_number} · {titleCase(latestPool.source)}</h3>
+            <PoolFunds position={{ pool_contributions:latestPool.total_pool_contributions,
+              net_pool_funds:latestPool.net_pool_funds, net_posted_expenses:latestPool.net_posted_expenses }} />
+          </>}
           <div className="metrics reports-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            <Card title="Report Rows" value={loading || error ? "—" : rows.length} note={query.trim() ? "Matching records" : definition.label} icon={FileBarChart} />
+            <Card title="Report Rows" value={loading || error ? "—" : rows.length} note={hasSearch ? "Matching records" : definition.label} icon={FileBarChart} />
             {totals.savings != null && <Card title="Savings" value={<MoneyDisplay value={totals.savings} state={amountState} />} note="Principal or monthly total" icon={PiggyBank} />}
             {totals.loans != null && <Card title="Loans" value={<MoneyDisplay value={totals.loans} state={amountState} />} note="Issued or borrowed" tone="blue" icon={Banknote} />}
             {totals.charges != null && <Card title="Charges" value={<MoneyDisplay value={totals.charges} state={amountState} />} note="Reported charges or deductions" tone="amber" icon={Scale} />}

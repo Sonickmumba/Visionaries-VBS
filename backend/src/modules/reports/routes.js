@@ -1,3 +1,5 @@
+import { monthlyPoolReport } from "../../services/commonInterestService.js";
+import { getCycleFinancialPosition, poolMonthOrder } from "../../services/commonInterestService.js";
 import { csvEscape } from "../../utils/csv.js";
 import express from "express";
 import { query } from "../../db/pool.js";
@@ -86,128 +88,6 @@ async function getReportMembers(req, cycleId) {
   );
 }
 
-async function getCycleFinancialPosition(cycleId, cycleMonthId = null) {
-  if (!cycleId) return null;
-  const result = await query(
-    `WITH selected_month AS (
-       SELECT id, month_number
-       FROM cycle_months
-       WHERE cycle_id = $1 AND ($2::uuid IS NULL OR id = $2::uuid)
-       ORDER BY
-         CASE status
-           WHEN 'DECLARATION_PERIOD' THEN 1
-           WHEN 'OPEN' THEN 2
-           WHEN 'PAYOUT_PERIOD' THEN 3
-           ELSE 4
-         END,
-         month_number
-       LIMIT 1
-     ),
-     ledger_savings AS (
-       SELECT COALESCE(SUM(CASE
-         WHEN lt.transaction_type IN ('SAVINGS_DEPOSIT','SAVINGS_INTEREST') AND rev.id IS NULL THEN lt.amount
-         ELSE 0
-       END),0) AS total_accumulated_savings
-       FROM ledger_transactions lt
-       LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id = lt.id
-       WHERE lt.cycle_id = $1 AND lt.is_reversal = FALSE
-     ),
-     ledger_through_month AS (
-       SELECT
-         ranked_months.id AS cycle_month_id,
-         COALESCE(SUM(CASE
-           WHEN lt.transaction_type IN ('LOAN_DISBURSEMENT','LOAN_TOP_UP','CONVERTED_PENALTY_LOAN') AND rev.id IS NULL THEN lt.amount
-           ELSE 0
-         END),0) AS loans_issued
-       FROM cycle_months ranked_months
-       LEFT JOIN cycle_months ledger_months
-         ON ledger_months.cycle_id = ranked_months.cycle_id
-        AND ledger_months.month_number <= ranked_months.month_number
-       LEFT JOIN ledger_transactions lt
-         ON lt.cycle_month_id = ledger_months.id
-        AND lt.cycle_id = $1
-        AND lt.is_reversal = FALSE
-       LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id = lt.id
-       WHERE ranked_months.cycle_id = $1
-       GROUP BY ranked_months.id
-     ),
-     position_sources AS (
-       SELECT sm.id AS cycle_month_id, sm.month_number,
-         cms.total_pool_contributions AS pool_contributions,
-         cms.total_loans_issued AS loans_issued,
-         cms.unborrowed_money,
-         cms.common_interest_pool,
-         cms.total_accumulated_savings,
-         1 AS priority
-       FROM selected_month sm
-       JOIN cycle_month_summaries cms ON cms.cycle_month_id = sm.id
-       UNION ALL
-       SELECT sm.id AS cycle_month_id, sm.month_number,
-         cir.total_pool_contributions AS pool_contributions,
-         cir.total_loans_issued AS loans_issued,
-         cir.unborrowed_money,
-         cir.common_interest_pool,
-         0 AS total_accumulated_savings,
-         2 AS priority
-       FROM selected_month sm
-       JOIN common_interest_runs cir ON cir.cycle_month_id = sm.id
-       UNION ALL
-       SELECT cm.id AS cycle_month_id, cm.month_number,
-         cms.total_pool_contributions AS pool_contributions,
-         cms.total_loans_issued AS loans_issued,
-         cms.unborrowed_money,
-         cms.common_interest_pool,
-         cms.total_accumulated_savings,
-         3 AS priority
-       FROM cycle_months cm
-       JOIN cycle_month_summaries cms ON cms.cycle_month_id = cm.id
-       WHERE cm.cycle_id = $1
-       UNION ALL
-       SELECT cm.id AS cycle_month_id, cm.month_number,
-         cir.total_pool_contributions AS pool_contributions,
-         cir.total_loans_issued AS loans_issued,
-         cir.unborrowed_money,
-         cir.common_interest_pool,
-         0 AS total_accumulated_savings,
-         4 AS priority
-       FROM cycle_months cm
-       JOIN common_interest_runs cir ON cir.cycle_month_id = cm.id
-       WHERE cm.cycle_id = $1
-       UNION ALL
-       SELECT sm.id AS cycle_month_id, sm.month_number, 0, 0, 0, 0, 0, 5 AS priority
-       FROM selected_month sm
-     ),
-     ranked AS (
-       SELECT *,
-         (COALESCE(pool_contributions,0) <> 0
-          OR COALESCE(loans_issued,0) <> 0
-          OR COALESCE(unborrowed_money,0) <> 0
-          OR COALESCE(common_interest_pool,0) <> 0
-          OR COALESCE(total_accumulated_savings,0) <> 0) AS has_values
-       FROM position_sources
-     )
-     SELECT
-       ranked.cycle_month_id,
-       ranked.month_number,
-       (SELECT total_outstanding_loans FROM cycle_month_summaries
-         WHERE cycle_id = $1 AND cycle_month_id = ranked.cycle_month_id) AS summary_outstanding_loans,
-       COALESCE(ranked.pool_contributions,0) AS pool_contributions,
-       COALESCE(NULLIF(ranked.loans_issued,0), ledger_through_month.loans_issued, 0) AS loans_issued,
-       COALESCE(ranked.unborrowed_money,0) AS unborrowed_money,
-       COALESCE(ranked.common_interest_pool,0) AS common_interest_pool,
-       COALESCE(NULLIF(ranked.total_accumulated_savings,0), ledger_savings.total_accumulated_savings, 0) AS total_accumulated_savings
-     FROM ranked
-     CROSS JOIN ledger_savings
-     LEFT JOIN ledger_through_month ON ledger_through_month.cycle_month_id = ranked.cycle_month_id
-     ORDER BY
-       CASE WHEN ranked.has_values THEN ranked.priority ELSE 90 + ranked.priority END,
-       ranked.month_number DESC
-     LIMIT 1`,
-    [cycleId, cycleMonthId]
-  );
-  return result.rows[0] || null;
-}
-
 reportsRouter.get("/dashboard", requireRole("ADMIN", "AUDITOR"), async (req, res, next) => {
   try {
     const cycle = await query("SELECT * FROM cycles WHERE status = 'ACTIVE' ORDER BY created_at DESC LIMIT 1");
@@ -216,17 +96,12 @@ reportsRouter.get("/dashboard", requireRole("ADMIN", "AUDITOR"), async (req, res
     const cycleMonth = await query(
       `SELECT *
        FROM cycle_months
-       WHERE cycle_id = $1
-       ORDER BY
-         CASE status
-           WHEN 'DECLARATION_PERIOD' THEN 1
-           WHEN 'OPEN' THEN 2
-           ELSE 3
-         END,
-         month_number
+       WHERE cycle_id = $1 AND ($2::uuid IS NULL OR id=$2)
+       ORDER BY ${poolMonthOrder}
        LIMIT 1`,
-      [cycleId]
+      [cycleId, req.query.cycleMonthId || null]
     );
+    if (req.query.cycleMonthId && !cycleMonth.rows.length) return res.json({ data: null });
     const totals = await query(
       `SELECT
         COALESCE(SUM(CASE WHEN lt.transaction_type IN ('SAVINGS_DEPOSIT') AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS savings,
@@ -267,7 +142,7 @@ reportsRouter.get("/dashboard", requireRole("ADMIN", "AUDITOR"), async (req, res
           ) ORDER BY cm.month_number)
           FROM cycle_month_summaries s JOIN cycle_months cm ON cm.id = s.cycle_month_id
           WHERE cm.cycle_id = $1 AND s.cycle_id = $1) AS savings_history,
-         (SELECT COUNT(*)::int FROM cycle_members WHERE cycle_id = $1 AND status = 'ACTIVE') AS active_members,
+         (SELECT COUNT(*)::int FROM cycle_members WHERE cycle_id = $1 AND participates_in_month(id,status,$2::uuid)) AS active_members,
          (SELECT COUNT(*)::int FROM cycle_months WHERE cycle_id = $1) AS month_count,
          (SELECT json_agg(json_build_object(
             'member', concat_ws(' ', m.first_name, m.last_name), 'type', r.transaction_type,
@@ -278,7 +153,7 @@ reportsRouter.get("/dashboard", requireRole("ADMIN", "AUDITOR"), async (req, res
           LEFT JOIN cycle_members cm ON cm.id = r.cycle_member_id AND cm.cycle_id = $1
           LEFT JOIN members m ON m.id = cm.member_id
           LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id = r.id) AS recent_activity`,
-      [cycleId]
+      [cycleId,cycleMonth.rows[0]?.id || null]
     );
     const declarationStats = await query(
       `SELECT
@@ -291,7 +166,7 @@ reportsRouter.get("/dashboard", requireRole("ADMIN", "AUDITOR"), async (req, res
         COUNT(*) FILTER (WHERE cycle_month_id = $2 AND status = 'MISSED')::int AS current_month_missed,
         COUNT(*) FILTER (WHERE cycle_month_id = $2 AND status IN ('SUBMITTED','LATE'))::int AS current_month_review,
         (SELECT COUNT(*)::int FROM cycle_members cm
-         WHERE $2 IS NOT NULL AND cm.cycle_id = $1 AND cm.status = 'ACTIVE'
+         WHERE $2 IS NOT NULL AND cm.cycle_id = $1 AND participates_in_month(cm.id,cm.status,$2::uuid)
            AND NOT EXISTS (SELECT 1 FROM declarations d
                            WHERE d.cycle_month_id = $2 AND d.cycle_member_id = cm.id)
         ) AS current_month_missing
@@ -299,7 +174,7 @@ reportsRouter.get("/dashboard", requireRole("ADMIN", "AUDITOR"), async (req, res
        WHERE cycle_id = $1`,
       [cycleId, cycleMonth.rows[0]?.id || null]
     );
-    const financialPosition = await getCycleFinancialPosition(cycleId, cycleMonth.rows[0]?.id || null);
+    const financialPosition = await getCycleFinancialPosition(query, cycleId, cycleMonth.rows[0]?.id || null);
     return sendReport(req, res, {
       data: {
         cycle: cycle.rows[0],
@@ -322,7 +197,7 @@ reportsRouter.get("/dashboard", requireRole("ADMIN", "AUDITOR"), async (req, res
 reportsRouter.get("/member-statement/:cycleMemberId", requireCycleMemberAccessFromParam(), async (req, res, next) => {
   try {
     const member = await query(
-      `SELECT cm.id AS cycle_member_id, cm.status AS cycle_member_status,
+      `SELECT cm.id AS cycle_member_id, participation_status(cm.id,cm.status,participation_month(cm.cycle_id)) AS cycle_member_status,
         c.id AS cycle_id, c.name AS cycle_name, c.savings_cap, c.minimum_borrowing_amount,
         (SELECT json_build_object('month', mo.month_number, 'status', d.status,
            'period', mo.period_start, 'stage', mo.status,
@@ -375,7 +250,7 @@ reportsRouter.get("/member-statement/:cycleMemberId", requireCycleMemberAccessFr
          AND lt.is_reversal = FALSE`,
       transactionParams
     );
-    const financialPosition = await getCycleFinancialPosition(member.rows[0]?.cycle_id || null, req.query.cycleMonthId || null);
+    const financialPosition = await getCycleFinancialPosition(query, member.rows[0]?.cycle_id || null, req.query.cycleMonthId || null);
     const data = { member: member.rows[0] || null, totals: totals.rows[0], financialPosition, transactions: transactions.rows.filter(row => !row.is_reversal && !row.reversed_by),
       corrections: transactions.rows.filter(row => row.is_reversal || row.reversed_by), snapshots: snapshots.rows };
     return sendReport(req, res, { data }, { filename: "member-statement", rows: data.transactions });
@@ -408,14 +283,14 @@ reportsRouter.get("/member-statement", async (req, res, next) => {
     await ensureCycleMemberAccess(req, cycleMemberId);
 
     const member = await query(
-      `SELECT cm.id AS cycle_member_id, cm.status AS cycle_member_status,
+      `SELECT cm.id AS cycle_member_id, participation_status(cm.id,cm.status,$2::uuid) AS cycle_member_status,
         c.id AS cycle_id, c.name AS cycle_name, c.savings_cap, c.minimum_borrowing_amount,
         m.member_code, m.first_name, m.last_name
        FROM cycle_members cm
        JOIN cycles c ON c.id = cm.cycle_id
        JOIN members m ON m.id = cm.member_id
        WHERE cm.id = $1`,
-      [cycleMemberId]
+      [cycleMemberId,req.query.cycleMonthId || null]
     );
     const cycleMonthFilter = req.query.cycleMonthId ? " AND lt.cycle_month_id = $2" : "";
     const transactionParams = req.query.cycleMonthId ? [cycleMemberId, req.query.cycleMonthId] : [cycleMemberId];
@@ -455,7 +330,7 @@ reportsRouter.get("/member-statement", async (req, res, next) => {
          AND lt.is_reversal = FALSE`,
       transactionParams
     );
-    const financialPosition = await getCycleFinancialPosition(member.rows[0]?.cycle_id || null, req.query.cycleMonthId || null);
+    const financialPosition = await getCycleFinancialPosition(query, member.rows[0]?.cycle_id || null, req.query.cycleMonthId || null);
     const data = { member: member.rows[0] || null, totals: totals.rows[0], financialPosition, transactions: transactions.rows, snapshots: snapshots.rows };
     return sendReport(req, res, { data }, { filename: "member-statement", rows: transactions.rows });
   } catch (error) {
@@ -467,27 +342,18 @@ reportsRouter.get("/pool-summary", requireRole("ADMIN", "AUDITOR"), async (req, 
   try {
     const { cycle } = await resolveReportContext(req);
     if (!cycle) return res.json({ data: { cycle: null, rows: [], totals: {} } });
-    const rows = await query(
-      `SELECT cm.month_number, cm.status,
-        COALESCE(cms.total_pool_contributions,0) AS total_pool_contributions,
-        COALESCE(cms.total_loans_issued,0) AS total_loans_issued,
-        COALESCE(cms.unborrowed_money,0) AS unborrowed_money,
-        COALESCE(cms.common_interest_pool,0) AS common_interest_pool,
-        COALESCE(cms.total_common_interest_charged,0) AS total_common_interest_charged,
-        COALESCE(cms.total_penalties_assessed,0) AS total_penalties_assessed
-       FROM cycle_months cm
-       LEFT JOIN cycle_month_summaries cms ON cms.cycle_month_id = cm.id
-       WHERE cm.cycle_id = $1
-       ORDER BY cm.month_number`,
-      [cycle.id]
-    );
-    const totals = rows.rows.reduce((acc, row) => ({
-      totalPoolContributions: acc.totalPoolContributions + Number(row.total_pool_contributions || 0),
-      totalLoansIssued: acc.totalLoansIssued + Number(row.total_loans_issued || 0),
-      commonInterestPool: acc.commonInterestPool + Number(row.common_interest_pool || 0),
-      penalties: acc.penalties + Number(row.total_penalties_assessed || 0),
-    }), { totalPoolContributions: 0, totalLoansIssued: 0, commonInterestPool: 0, penalties: 0 });
-    return sendReport(req, res, { data: { cycle, rows: rows.rows, totals } }, { filename: "pool-summary" });
+    const rows = await monthlyPoolReport(query, cycle.id);
+    // Contributions and lending are cumulative snapshots. Only charges and penalties add across months.
+    const latest = rows.findLast(row => row.source !== "UPCOMING");
+    const totals = {
+      totalPoolContributions: latest?.total_pool_contributions == null ? null : Number(latest.total_pool_contributions),
+      totalLoansIssued: latest?.cumulative_loans_issued == null ? null : Number(latest.cumulative_loans_issued),
+      netPoolFunds: latest?.net_pool_funds ?? null,
+      netPostedExpenses: latest?.net_posted_expenses ?? null,
+      commonInterestPool: rows.reduce((sum,row) => sum + Number(row.common_interest_pool || 0), 0),
+      penalties: rows.reduce((sum,row) => sum + Number(row.total_penalties_assessed || 0), 0),
+    };
+    return sendReport(req, res, { data: { cycle, rows, totals } }, { filename: "pool-summary" });
   } catch (error) {
     next(error);
   }
@@ -897,11 +763,11 @@ reportsRouter.get("/center", async (req, res, next) => {
     )).rows[0] || null;
 
     const members = report === "member-statements" ? await query(
-      `SELECT cm.id AS cycle_member_id, cm.status AS cycle_member_status,
+      `SELECT cm.id AS cycle_member_id, participation_status(cm.id,cm.status,$2::uuid) AS cycle_member_status,
         m.id AS member_id, m.member_code, m.first_name, m.last_name
        FROM cycle_members cm JOIN members m ON m.id = cm.member_id
        WHERE cm.cycle_id = $1 ORDER BY m.first_name, m.last_name`,
-      [cycle.id]
+      [cycle.id,cycleMonth?.id || null]
     ) : { rows: [] };
 
     let rows = [];
@@ -992,20 +858,7 @@ reportsRouter.get("/center", async (req, res, next) => {
         params
       )).rows;
     } else if (report === "monthly-pool") {
-      rows = (await query(
-        `SELECT cm.month_number, cm.status,
-          COALESCE(cms.total_pool_contributions,0) AS total_pool_contributions,
-          COALESCE(cms.total_loans_issued,0) AS total_loans_issued,
-          COALESCE(cms.unborrowed_money,0) AS unborrowed_money,
-          COALESCE(cms.common_interest_pool,0) AS common_interest_pool,
-          COALESCE(cms.total_common_interest_charged,0) AS total_common_interest_charged,
-          COALESCE(cms.total_penalties_assessed,0) AS total_penalties_assessed
-         FROM cycle_months cm
-         LEFT JOIN cycle_month_summaries cms ON cms.cycle_month_id = cm.id
-         WHERE cm.cycle_id = $1
-         ORDER BY cm.month_number`,
-        [cycle.id]
-      )).rows;
+      rows = await monthlyPoolReport(query, cycle.id);
     } else if (report === "savings") {
       rows = (await query(
         `SELECT cm.id AS cycle_member_id, m.member_code, m.first_name, m.last_name,
@@ -1069,7 +922,7 @@ reportsRouter.get("/center", async (req, res, next) => {
       )).rows;
     } else if (report === "penalties") {
       rows = (await query(
-        `SELECT p.amount_assessed, p.amount_paid, p.status, pt.name AS penalty_type, m.member_code, m.first_name, m.last_name, cmn.month_number,
+        `SELECT p.cycle_member_id, p.amount_assessed, p.amount_paid, p.status, pt.name AS penalty_type, m.member_code, m.first_name, m.last_name, cmn.month_number,
           (p.amount_assessed - p.amount_paid) AS outstanding_amount
          FROM penalties p
          JOIN penalty_types pt ON pt.id = p.penalty_type_id

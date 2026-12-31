@@ -6,37 +6,126 @@ import { postLedgerBatch } from "./ledgerService.js";
 import { audit } from "./auditService.js";
 import { conflict } from "../utils/httpError.js";
 
-export async function poolThroughMonth(clientOrPool, cycleId, cycleMonthId) {
-  // The expense summary resolves the cycle from the selected month.
-  const pool = await clientOrPool.query(
-    `WITH selected_month AS (
-       SELECT cycle_id,month_number FROM cycle_months WHERE id = $2 AND ($1::uuid IS NULL OR cycle_id=$1)
-     )
-     SELECT
-      COALESCE(SUM(CASE
+// Both the posting preview and dashboards aggregate the same net cash movements.
+const poolMovements = `COALESCE(SUM(CASE
         WHEN lt.transaction_type IN (
           'SAVINGS_DEPOSIT','SOCIAL_FUND_PAYMENT','MEMBERSHIP_FEE_PAYMENT',
           'PENALTY_PAYMENT','PRINCIPAL_REPAYMENT','LOAN_INTEREST_REPAYMENT',
           'COMMON_INTEREST_PAYMENT'
         ) AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS contributions,
       COALESCE(SUM(CASE WHEN lt.transaction_type IN ('LOAN_DISBURSEMENT','LOAN_TOP_UP') AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS loans,
-      COALESCE(SUM(CASE WHEN lt.transaction_type='GROUP_EXPENSE' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS expenses
+      COALESCE(SUM(CASE WHEN lt.transaction_type='GROUP_EXPENSE' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS expenses`;
+const poolSql = `
+     SELECT ${poolMovements},
+      COALESCE(SUM(lt.amount) FILTER (WHERE lt.transaction_type='GROUP_EXPENSE'
+        AND rev.id IS NULL AND lt.cycle_month_id=(SELECT id FROM selected_month)),0) AS month_expenses,
+      COALESCE(SUM(lt.amount) FILTER (WHERE lt.transaction_type='GROUP_EXPENSE'
+        AND rev.id IS NOT NULL),0) AS reversed_expenses,
+      COALESCE(SUM(lt.amount) FILTER (WHERE lt.transaction_type IN ('SAVINGS_DEPOSIT','SAVINGS_INTEREST')
+        AND rev.id IS NULL),0) AS savings
      FROM ledger_transactions lt
      JOIN cycle_months cmn ON cmn.id = lt.cycle_month_id
      LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id = lt.id
      WHERE lt.cycle_id = (SELECT cycle_id FROM selected_month)
        AND lt.is_reversal = FALSE
-       AND cmn.month_number <= (SELECT month_number FROM selected_month)`,
+       AND cmn.month_number <= (SELECT month_number FROM selected_month)`;
+
+function poolAmounts(row) {
+  const totalPoolContributions = Number(row.contributions);
+  const totalLoansIssued = Number(row.loans);
+  const netPostedExpenses = Number(row.expenses || 0);
+  // Keep the signed pre-loan amount separate from the zero-floored interest base.
+  const net = decimal(row.contributions).minus(row.expenses || 0);
+  const balance = net.minus(row.loans);
+  return { totalPoolContributions, totalLoansIssued, netPostedExpenses, netPoolFunds: net.toFixed(2),
+    monthPostedExpenses: Number(row.month_expenses || 0),
+    reversedExpensesThroughMonth: Number(row.reversed_expenses || 0),
+    availableBeforeFloor: balance.toFixed(2), unborrowedMoney: Math.max(0, balance.toNumber()) };
+}
+
+export async function poolThroughMonth(clientOrPool, cycleId, cycleMonthId) {
+  const pool = await clientOrPool.query(
+    `WITH selected_month AS (
+       SELECT id,cycle_id,month_number FROM cycle_months WHERE id = $2 AND ($1::uuid IS NULL OR cycle_id=$1)
+     ) ${poolSql}`,
     [cycleId, cycleMonthId]
   );
-  const totalPoolContributions = Number(pool.rows[0].contributions);
-  const totalLoansIssued = Number(pool.rows[0].loans);
-  const netPostedExpenses = Number(pool.rows[0].expenses || 0);
-  const balance = decimal(pool.rows[0].contributions)
-    .minus(pool.rows[0].loans)
-    .minus(pool.rows[0].expenses || 0);
-  return { totalPoolContributions, totalLoansIssued, netPostedExpenses,
-    availableBeforeFloor: balance.toFixed(2), unborrowedMoney: Math.max(0, balance.toNumber()) };
+  return poolAmounts(pool.rows[0]);
+}
+
+// Historical records predate the net field. Never attach today's net to a
+// different saved balance, even when both balances have a zero interest base.
+function poolFields(row, saved = null) {
+  const amounts = poolAmounts(row);
+  if (saved && (saved.gross == null || saved.loans == null || saved.unborrowed == null ||
+      !decimal(row.contributions).eq(saved.gross) || !decimal(row.loans).eq(saved.loans) ||
+      !decimal(amounts.unborrowedMoney).eq(saved.unborrowed))) {
+    return { net_pool_funds: null, net_posted_expenses: null };
+  }
+  return { net_pool_funds: amounts.netPoolFunds, net_posted_expenses: decimal(row.expenses).toFixed(2) };
+}
+
+export async function getRunWithPool(query, monthId) {
+  const { rows: [row] } = await query(
+    `WITH selected_month AS (
+       SELECT id, cycle_id, month_number FROM cycle_months WHERE id=$1
+     ), live AS (${poolSql})
+     SELECT r.*, live.contributions, live.loans, live.expenses FROM common_interest_runs r
+     JOIN selected_month m ON m.id=r.cycle_month_id AND m.cycle_id=r.cycle_id
+     CROSS JOIN live`, [monthId]);
+  if (!row) return null;
+  const { contributions, loans, expenses, ...run } = row;
+  return { ...run, ...poolFields({ contributions, loans, expenses }, { gross: run.total_pool_contributions,
+    loans: run.total_loans_issued, unborrowed: run.unborrowed_money }) };
+}
+
+// Keep both dashboards and the default preview on the same period.
+export const poolMonthOrder = `CASE status WHEN 'DECLARATION_PERIOD' THEN 1
+  WHEN 'OPEN' THEN 2 WHEN 'PAYOUT_PERIOD' THEN 3 WHEN 'LOCKED' THEN 5 ELSE 4 END,
+  CASE WHEN status='LOCKED' THEN -month_number ELSE month_number END`;
+
+export async function getCycleFinancialPosition(query, cycleId, cycleMonthId = null) {
+  if (!cycleId) return null;
+  const { rows: [row] } = await query(
+    `WITH selected_month AS (
+       SELECT id, cycle_id, month_number, status FROM cycle_months
+       WHERE cycle_id=$1 AND ($2::uuid IS NULL OR id=$2)
+       ORDER BY ${poolMonthOrder} LIMIT 1
+     ),
+     live AS (${poolSql})
+     SELECT t.id AS cycle_month_id, t.month_number, t.status, c.common_interest_rate,
+       c.rounding_scale, c.rounding_mode, live.*,
+       s.total_pool_contributions AS pool_contributions, r.total_loans_issued AS loans_issued,
+       s.common_interest_pool, s.unborrowed_money, s.total_accumulated_savings,
+       s.total_outstanding_loans AS summary_outstanding_loans
+     FROM selected_month t JOIN cycles c ON c.id=t.cycle_id
+     CROSS JOIN live
+     LEFT JOIN cycle_month_summaries s ON t.status='LOCKED'
+       AND s.cycle_id=t.cycle_id AND s.cycle_month_id=t.id
+     LEFT JOIN common_interest_runs r ON r.cycle_id=s.cycle_id AND r.cycle_month_id=s.cycle_month_id`,
+    [cycleId, cycleMonthId]
+  );
+  return row ? financialPosition(row) : null;
+}
+
+function financialPosition(row) {
+  const { cycle_month_id, month_number, summary_outstanding_loans } = row;
+  const position = { cycle_month_id, month_number, summary_outstanding_loans };
+  if (row.status === "LOCKED") {
+    const { pool_contributions, loans_issued, unborrowed_money, common_interest_pool, total_accumulated_savings } = row;
+    const fields = poolFields(row, { gross: pool_contributions, loans: loans_issued, unborrowed: unborrowed_money });
+    return { ...position, ...fields, pool_contributions, loans_issued, unborrowed_money, common_interest_pool,
+      total_accumulated_savings, source: pool_contributions == null || loans_issued == null ? "INCOMPLETE" : "LOCKED" };
+  }
+  const { unborrowedMoney, netPoolFunds } = poolAmounts(row);
+  // Reuse the allocation engine's rounding without fetching any participant rows.
+  const { commonInterestPool } = allocateCommonInterest({
+    members: [], unborrowedMoney, rate: row.common_interest_rate, roundingPolicy: roundingPolicyFromCycle(row),
+  });
+  return { ...position, source: "LIVE", pool_contributions: row.contributions, loans_issued: row.loans,
+    net_pool_funds: netPoolFunds, net_posted_expenses: decimal(row.expenses).toFixed(2),
+    unborrowed_money: decimal(unborrowedMoney).toFixed(2), common_interest_pool: decimal(commonInterestPool).toFixed(2),
+    total_accumulated_savings: row.savings };
 }
 
 // Validate the settled charges in one pass, including zero-ngwee shares.
@@ -78,7 +167,7 @@ export async function buildCommonInterestPreview(clientOrPool, { cycleId, cycleM
      LEFT JOIN cycle_months cmn ON cmn.id = lt.cycle_month_id
      LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id = lt.id
      WHERE cm.cycle_id = $1
-       AND cm.status = 'ACTIVE'
+       AND participates_in_month(cm.id,cm.status,$2::uuid)
      GROUP BY cm.id, m.first_name, m.last_name, m.member_code
      ORDER BY m.first_name, m.last_name, cm.id`,
     [cycleId, cycleMonthId]
@@ -186,7 +275,7 @@ export async function postCommonInterestRun(client, {
         const allocations = await getRunAllocations(client, existingRun.id);
         const issue = reuseError(existingRun, allocations, current);
         if (issue) throw conflict(issue);
-        return { run: existingRun, allocations, reused: true };
+        return { run: existingRun, allocations, reused: true, ...closingPool(current) };
       }
       throw conflict("Common-interest assessments already exist for this month. Reverse or override them before recalculating.");
     }
@@ -259,5 +348,57 @@ export async function postCommonInterestRun(client, {
     });
   }
 
-  return { run: runRow, allocations, reused: false };
+  return { run: runRow, allocations, reused: false, ...closingPool(preview) };
+}
+
+// Carry the calculation already validated under the posting lock into the receipt.
+function closingPool({ totalPoolContributions, netPostedExpenses, netPoolFunds }) {
+  return { poolBreakdown: { totalPoolContributions, netPostedExpenses, netPoolFunds } };
+}
+
+// Aggregate the ledger once, then run windows over months only.
+export async function monthlyPoolReport(query, cycleId) {
+  const { rows } = await query(`
+    WITH movement AS (
+      SELECT lt.cycle_month_id, ${poolMovements}
+      FROM ledger_transactions lt
+      LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id=lt.id
+      WHERE lt.cycle_id=$1 AND NOT lt.is_reversal
+      GROUP BY lt.cycle_month_id
+    ), periods AS (
+      SELECT id, cycle_id, month_number, status,
+        first_value(month_number) OVER (ORDER BY ${poolMonthOrder}) AS current_month
+      FROM cycle_months WHERE cycle_id=$1
+    )
+    SELECT m.month_number, m.status, m.current_month, c.common_interest_rate,
+      c.rounding_mode, c.rounding_scale, v.cycle_month_id AS activity, v.loans AS month_loans,
+      coalesce(sum(v.contributions) OVER months,0) AS contributions,
+      coalesce(sum(v.loans) OVER months,0) AS loans,
+      coalesce(sum(v.expenses) OVER months,0) AS expenses,
+      s.total_pool_contributions AS pool_contributions, r.total_loans_issued AS loans_issued,
+      s.total_loans_issued, s.common_interest_pool, s.unborrowed_money,
+      s.total_common_interest_charged, s.total_penalties_assessed
+    FROM periods m JOIN cycles c ON c.id=m.cycle_id
+    LEFT JOIN movement v ON v.cycle_month_id=m.id
+    LEFT JOIN cycle_month_summaries s ON s.cycle_month_id=m.id AND s.cycle_id=m.cycle_id
+    LEFT JOIN common_interest_runs r ON r.cycle_month_id=s.cycle_month_id AND r.cycle_id=s.cycle_id
+    WINDOW months AS (ORDER BY m.month_number ROWS UNBOUNDED PRECEDING)
+    ORDER BY m.month_number`, [cycleId]);
+  return rows.map(row => {
+    const future = row.status !== "LOCKED" && !row.activity && row.month_number > row.current_month;
+    const position = future ? {} : financialPosition(row);
+    return {
+      month_number: row.month_number, status: row.status,
+      source: future ? "UPCOMING" : position.net_pool_funds == null ? "INCOMPLETE" : position.source,
+      total_pool_contributions: position.pool_contributions ?? null,
+      net_posted_expenses: position.net_posted_expenses ?? null,
+      net_pool_funds: position.net_pool_funds ?? null,
+      cumulative_loans_issued: position.loans_issued ?? null,
+      unborrowed_money: position.unborrowed_money ?? null,
+      common_interest_pool: position.common_interest_pool ?? null,
+      total_loans_issued: row.status === "LOCKED" ? row.total_loans_issued : future ? null : row.month_loans ?? "0.00",
+      total_common_interest_charged: row.total_common_interest_charged,
+      total_penalties_assessed: row.total_penalties_assessed,
+    };
+  });
 }

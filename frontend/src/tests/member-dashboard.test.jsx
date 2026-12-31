@@ -40,6 +40,7 @@ const portal = {
       penalties_paid: "40",
     },
     financialPosition: {
+      source: "LIVE",
       month_number: 2,
       pool_contributions: "25000",
       loans_issued: "10000",
@@ -140,7 +141,7 @@ describe("member dashboard", () => {
     expect(html).toContain("K17,250");
     expect(html).toContain("K9,000");
     expect(html).toContain("Group Pool Snapshot up to Month 2");
-    expect(html).toContain("Latest Calculated");
+    expect(html).toContain("Live estimate");
     expect(html).toContain("Group Accumulated Savings");
     expect(html).toContain("K45,000");
     expect(html).toContain("Cycle Position");

@@ -1,3 +1,4 @@
+import { useNotificationReady } from "../../contexts/NotificationDestination.jsx";
 import { LoanActivity } from "../../components/ui/LoanActivity.jsx";
 import { MonthlyBalances } from "../../components/ui/MonthlyBalances.jsx";
 import { money } from "../../utils/money.js";
@@ -144,6 +145,7 @@ export function MemberLoansPage({
   const [data, setData] = useState(initialData);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(initialData === null);
+  useNotificationReady(!loading && !error && Boolean(data));
 
   async function load() {
     setLoading(true);

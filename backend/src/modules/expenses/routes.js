@@ -94,7 +94,7 @@ expensesRouter.get("/summary", async (req, res, next) => {
       GROUP BY 1`, [month]),
       poolThroughMonth({ query }, null, month),
     ]);
-    res.json({ data: rows, availableBeforeFloor: pool.availableBeforeFloor });
+    res.json({ data: rows, ...pool });
   } catch (error) { next(error); }
 });
 

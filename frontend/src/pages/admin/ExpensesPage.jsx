@@ -1,3 +1,4 @@
+import { PoolThroughMonth } from "../../components/PoolFunds.jsx";
 import { financialError, financialMessages } from "../../utils/financialFeedback.js";
 import { TransactionFeedback } from "../../components/ui/index.jsx";
 import { combinedDisplayAmount, money } from "../../utils/money.js";
@@ -40,12 +41,16 @@ export function ExpenseRow({ row, user, writable, dual, busy, open }) {
   </article>;
 }
 
-export function ExpenseTotals({ rows }) {
+export function ExpenseTotals({ rows, pool }) {
   const categories = ["Bank charges","Transaction fees","Other posted costs"];
   const total = key => rows.filter(row => categories.includes(row.category))
     .reduce((sum,row) => combinedDisplayAmount(sum, row[key]), "0");
   return <section className="panel mb-4">
     <h2 className="text-lg font-bold">Expense summary</h2>
+    {pool && <>
+      <p className="mb-3 text-sm">Pool through the selected month. Pending and reversed expenses are excluded.</p>
+      <PoolThroughMonth totals={pool} />
+    </>}
     <p className="mb-3 text-sm">All categories before filtering. Pending amounts are separate.</p>
     <div className="overflow-x-auto">
       <table className="w-full text-right text-sm tabular-nums">
@@ -88,11 +93,11 @@ export function ExpensesPage({ user, initialStatus = "" }) {
     let active = true;
     setSummary(null);
     api("/expenses/summary?cycleMonthId=" + encodeURIComponent(month))
-      .then(result => { if (active) setSummary({ month, rows:result.data, available:result.availableBeforeFloor }); })
+      .then(result => { if (active) setSummary({ month, pool: result }); })
       .catch(() => { if (active) setSummary({ month }); });
     return () => { active = false; };
   }, [month, revision]);
-  const available = month && summary?.month === month ? summary.available : null;
+  const available = month && summary?.month === month ? summary.pool?.availableBeforeFloor : null;
   const editing = ["Record expense","Edit draft"].includes(dialog);
   const bind = key => ({ value: form[key] ?? "", onChange: value => setForm(prev => ({ ...prev, [key]: value })) });
 
@@ -180,7 +185,7 @@ export function ExpensesPage({ user, initialStatus = "" }) {
       <PeriodFields period={workspace} disabled={busy} />
       <Select label="Status" placeholder="All statuses" options={statuses} value={status} onChange={v => { setStatus(v); setHistory([]); }} />
     </section>
-    {month && summary?.month === month && (summary.rows ? <ExpenseTotals rows={summary.rows} /> : <p role="status">Expense totals unavailable.</p>)}
+    {month && summary?.month === month && (summary.pool?.data ? <ExpenseTotals rows={summary.pool.data} pool={summary.pool} /> : <p role="status">Expense totals unavailable.</p>)}
     {Number(available) < 0 && <Alert tone="warning" title="Lending pool shortfall">
       Outflows exceed contributions by {money(-Number(available))} through this month. Reconcile the ledger.
     </Alert>}

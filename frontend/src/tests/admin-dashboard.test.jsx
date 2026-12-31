@@ -15,6 +15,7 @@ const dashboardData = {
     penalties: "100",
   },
   financialPosition: {
+    source: "LOCKED",
     month_number: 2,
     pool_contributions: "25000",
     loans_issued: "10000",
@@ -48,8 +49,8 @@ describe("admin dashboard", () => {
     expect(view.quickActions.map((item) => item.label)).toEqual(["Review Declarations", "Approve Loans", "Run Monthly Closing", "View Reports"]);
     expect(view.cards.map((card) => card.title)).toContain("Loans Outstanding");
     expect(view.financialPositionScope).toBe("up to Month 2");
-    expect(view.poolCards.map((card) => card.title)).toContain("Pool Contributions");
     expect(view.poolCards.find((card) => card.title === "Loans Issued").value).toBe("K10,000.00");
+    expect(view.poolCards.find((card) => card.title === "CI Pool").note).toBe("Locked month");
     expect(view.poolCards.find((card) => card.title === "CI Pool").value).toBe("K2,250.00");
     expect(view.priorities.map(({ label, count }) => [label, count])).toEqual([
       ["Declarations to review", 4],
@@ -79,7 +80,7 @@ describe("admin dashboard", () => {
     expect(html).toContain("K1,200.00");
     expect(html).toContain("Monthly Closing Progress");
     expect(html).toContain("Cycle Financial Position up to Month 2");
-    expect(html).toContain("Pool Contributions");
+    expect(html).toContain("Gross Pool Contributions");
     expect(html).toContain("Unborrowed Money");
     expect(html).toContain("Total Accumulated Savings");
     expect(html).toContain("Calculated up to Month 2");

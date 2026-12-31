@@ -1,3 +1,5 @@
+import { MembershipReconciliation } from "./MembershipReconciliation.jsx";
+import { MemberImpact } from "./MemberImpact.jsx";
 import "../../styles/member-cycles.css";
 import { AdminButton, AdminOnly } from "../../contexts/WorkspaceRole.jsx";
 import { money } from "../../utils/money.js";
@@ -74,7 +76,7 @@ function EnrollmentButton({ member, onEnroll }) {
       variant="secondary"
       size="sm"
       onClick={() => onEnroll(member)}
-      disabled={enrolled}
+      disabled={enrolled || member.is_active === false}
       className={enrolled ? "member-enrolled-button" : ""}
       title={enrolled ? `Enrolled${member?.active_cycle_name ? ` in ${member.active_cycle_name}` : ""}` : "Enroll in active cycle"}
     >
@@ -141,12 +143,7 @@ export async function saveMemberForm({ form, selectedMember = null, memberApi = 
   return memberApi("/members", { method: "POST", body: payload });
 }
 
-export async function toggleMemberStatus({ member, memberApi = api }) {
-  const action = member?.is_active ? "deactivate" : "activate";
-  return memberApi(`/members/${member.id}/${action}`, { method: "POST" });
-}
-
-export async function enrollMemberInCycle({ memberId, cycleId, memberApi = api }) {
+export async function enrollMemberInCycle({ memberId, cycleId, effectiveMonthId, memberApi = api }) {
   const errors = {};
   if (!memberId) errors.memberId = "Choose a member.";
   if (!cycleId) errors.cycleId = "Choose a cycle.";
@@ -155,7 +152,7 @@ export async function enrollMemberInCycle({ memberId, cycleId, memberApi = api }
     error.validationErrors = errors;
     throw error;
   }
-  return memberApi("/members/enroll", { method: "POST", body: { memberId, cycleId } });
+  return memberApi("/members/enroll", { method: "POST", body: { memberId, cycleId, ...(effectiveMonthId && { effectiveMonthId }) } });
 }
 
 function Metric({ title, value, note, tone, icon }) {
@@ -214,8 +211,8 @@ function MemberDetail({ memberApi, detail, tab, setTab, onBack, onEdit, onToggle
         <>
           <Button type="button" variant="secondary" onClick={onBack}>Back</Button>
           <AdminButton type="button" variant="secondary" icon={Edit3} onClick={() => onEdit(member)}>Edit Member</AdminButton>
-          <AdminButton type="button" variant={member?.is_active ? "danger" : "secondary"} onClick={() => onToggle(member)}>
-            {member?.is_active ? "Deactivate" : "Activate"}
+          <AdminButton type="button" variant="secondary" onClick={() => onToggle(member)}>
+            Manage access
           </AdminButton>
         </>
       )}
@@ -233,8 +230,8 @@ function MemberDetail({ memberApi, detail, tab, setTab, onBack, onEdit, onToggle
       <div className="member-detail-mobile-actions mobile-only grid gap-2" aria-label="Member detail quick actions">
         <Button type="button" variant="secondary" onClick={onBack}>Back</Button>
         <AdminButton type="button" variant="secondary" icon={Edit3} onClick={() => onEdit(member)}>Edit</AdminButton>
-        <AdminButton type="button" variant={member?.is_active ? "danger" : "secondary"} onClick={() => onToggle(member)}>
-          {member?.is_active ? "Deactivate" : "Activate"}
+        <AdminButton type="button" variant="secondary" onClick={() => onToggle(member)}>
+          Manage access
         </AdminButton>
       </div>
 
@@ -401,12 +398,11 @@ function MemberCards({ members, busy, onView, onEdit, onEnroll, onToggle }) {
             <EnrollmentButton member={member} onEnroll={onEnroll} />
             <AdminButton
               type="button"
-              variant={member.is_active ? "danger" : "secondary"}
+              variant="secondary"
               size="sm"
               onClick={() => onToggle(member)}
-              loading={busy === `toggle-${member.id}`}
             >
-              {member.is_active ? "Deactivate" : "Activate"}
+              Manage access
             </AdminButton>
           </div>
         </article>
@@ -556,22 +552,21 @@ export function MemberManagementPage({
     }
   }
 
-  async function toggleStatus(member) {
-    if (!member?.id) return;
-    setBusy(`toggle-${member.id}`);
+  const [reviewVersion,setReviewVersion] = useState(0);
+  const [reviewId,setReviewId] = useState(null);
+  function toggleStatus(member) {
     setMessage("");
-    setDevDelivery(null);
     setError("");
-    try {
-      await toggleMemberStatus({ member, memberApi });
-      await loadMembers(pagination.page);
-      if (detail?.data?.id === member.id) await loadDetail(member.id);
-      setMessage(member.is_active ? "Member deactivated." : "Member activated.");
-    } catch (err) {
-      setError(err.message || "Member status could not be changed.");
-    } finally {
-      setBusy("");
-    }
+    setDevDelivery(null);
+    setReviewId(member.id);
+  }
+
+  async function completedReview(id, message) {
+    setReviewVersion(n => n + 1);
+    setReviewId(null);
+    setMessage(message);
+    await loadMembers(pagination.page);
+    if (detail?.data?.id === id) await loadDetail(id);
   }
 
   function openEnroll(member = null) {
@@ -592,6 +587,7 @@ export function MemberManagementPage({
       await enrollMemberInCycle({
         memberId: enrollForm.memberId,
         cycleId: enrollForm.cycleId,
+        effectiveMonthId: enrollForm.effectiveMonthId,
         memberApi,
       });
       setEnrollOpen(false);
@@ -618,6 +614,8 @@ export function MemberManagementPage({
     ];
   }, [members, pagination.total]);
 
+  const reviewModal = reviewId && <MemberImpact key={reviewId} memberId={reviewId} memberApi={memberApi}
+    onClose={() => setReviewId(null)} onComplete={completedReview} />;
   const memberModal = (
       <Modal
         open={Boolean(formMode)}
@@ -646,7 +644,7 @@ export function MemberManagementPage({
         <Skeleton lines={8} />
       </Page>
     ) : (
-      <>{memberModal}{error && <Alert tone="danger" title="Member action failed">{error}</Alert>}<MemberDetail
+      <>{memberModal}{reviewModal}{message && <Alert title="Member action complete">{message}</Alert>}{error && <Alert tone="danger" title="Member action failed">{error}</Alert>}<MemberDetail
         memberApi={memberApi}
         detail={detail}
         tab={detailTab}
@@ -674,6 +672,7 @@ export function MemberManagementPage({
       <DevEmailLink delivery={devDelivery} title="Development member invitation link" />
       {error ? <Alert tone="danger" title="Member action failed">{error}</Alert> : null}
 
+      <AdminOnly><MembershipReconciliation memberApi={memberApi} onReview={setReviewId} version={reviewVersion} /></AdminOnly>
       <div className="metrics member-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {metrics.map((metric) => <Metric key={metric.title} {...metric} />)}
       </div>
@@ -729,6 +728,7 @@ export function MemberManagementPage({
                   </div>,
                   <div className="ui6-actions">
                     <Button type="button" variant="secondary" size="sm" onClick={() => loadDetail(member.id)}>View Details</Button>
+                    <AdminButton type="button" variant="secondary" size="sm" onClick={() => toggleStatus(member)}>Manage access</AdminButton>
                     <EnrollmentButton member={member} onEnroll={openEnroll} />
                   </div>,
                 ])}
@@ -750,7 +750,7 @@ export function MemberManagementPage({
         )}
       </section>
 
-      {memberModal}
+      {memberModal}{reviewModal}
       <Modal
         open={enrollOpen}
         title="Enroll Member"
@@ -763,6 +763,9 @@ export function MemberManagementPage({
         )}
       >
         <form id="member-enroll-form" onSubmit={submitEnroll}>
+          <p>For a returning member, review the original enrolment before rejoining.</p>
+          <Button type="button" variant="secondary" disabled={!enrollForm.memberId || busy === "enroll"}
+            onClick={() => {setEnrollOpen(false);setReviewId(enrollForm.memberId);}}>Review returning member</Button>
           <div className="form-grid two grid gap-3 md:grid-cols-2">
             <Select
               label="Member"
@@ -771,17 +774,22 @@ export function MemberManagementPage({
               placeholder="Choose member"
               error={enrollErrors.memberId}
               required
-              options={members.map((member) => ({ value: member.id, label: `${memberName(member)}${member.member_code ? ` (${member.member_code})` : ""}` }))}
+              options={members.filter(member => member.is_active !== false).map((member) => ({ value: member.id, label: `${memberName(member)}${member.member_code ? ` (${member.member_code})` : ""}` }))}
             />
             <Select
               label="Cycle"
               value={enrollForm.cycleId}
-              onChange={(value) => setEnrollForm((current) => ({ ...current, cycleId: value }))}
+              onChange={(value) => setEnrollForm((current) => ({ ...current, effectiveMonthId:"", cycleId: value }))}
               placeholder="Choose cycle"
               error={enrollErrors.cycleId}
               required
-              options={cycles.map((cycle) => ({ value: cycle.id, label: `${cycle.name} - ${cycle.status}` }))}
+              options={cycles.filter(cycle => ["ACTIVE","DRAFT"].includes(cycle.status)).map((cycle) => ({ value: cycle.id, label: `${cycle.name} - ${cycle.status}` }))}
             />
+            {enrollForm.cycleId && <Select label="First participating month"
+              value={enrollForm.effectiveMonthId || ""} placeholder="First available month"
+              onChange={effectiveMonthId => setEnrollForm(current => ({...current,effectiveMonthId}))}
+              options={(cycles.find(c => c.id === enrollForm.cycleId)?.periods || [])
+                .filter(p => p.available).map(p => ({value:p.id,label:p.period_start}))} />}
           </div>
         </form>
       </Modal>

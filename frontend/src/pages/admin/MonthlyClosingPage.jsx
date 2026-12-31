@@ -1,3 +1,4 @@
+import { PoolThroughMonth } from "../../components/PoolFunds.jsx";
 import { ClosingReadiness, describeChecks } from "./ClosingReadiness.jsx";
 import { methods } from "./interestReview.js";
 import { FinancialReview } from "../../components/ui/FinancialReview.jsx";
@@ -169,6 +170,30 @@ function OverviewStrip({ totals }) {
   );
 }
 
+export function LoanBreakdown({ member }) {
+  const rows = [
+    ["Opening loan", member.loanBroughtForward],
+    ["New borrowing", member.newLoanAmount],
+    ["Top-ups", member.topUpAmount],
+    ["Penalties converted to loans", member.convertedPenaltyLoanAmount],
+    ["Principal repaid", member.principalRepaid],
+    ["Interest repaid", member.interestRepaid],
+    ["Loan interest assessed", member.loanInterest],
+    ["Closing loan", member.loanCarriedForward],
+    ["Penalties already assessed", member.penaltiesAssessed],
+    ["Penalties paid", member.penaltiesPaid],
+    ["New penalty at closing", member.pendingPenalty],
+  ];
+  return <details className="closing-precision">
+    <summary>Loan and penalty details</summary>
+    <p>Only penalties converted to loans enter the loan balance. Payments and assessments shown are for this month.</p>
+    <dl className="financial-breakdown">
+      {rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{money(value)}</dd></div>)}
+      {member.exact?.loanBalance != null && <div><dt>Unrounded closing loan</dt><dd>{exactMoney(member.exact.loanBalance)}</dd></div>}
+    </dl>
+  </details>;
+}
+
 function MemberSnapshotCards({ members }) {
   if (!members.length) return null;
   return (
@@ -196,6 +221,7 @@ function MemberSnapshotCards({ members }) {
               <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Loan C/F</span><strong className="break-words text-base font-extrabold text-charcoal">{money(member.loanCarriedForward)}</strong></div>
               <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Penalty</span><strong className="break-words text-base font-extrabold text-charcoal">{money(member.penaltyAmount)}</strong></div>
             </div>
+            <LoanBreakdown member={member} />
             <Badge text={statusLabel(member.borrowingStatus)} tone={statusTone(member.borrowingStatus)} />
           </article>
         );
@@ -221,8 +247,8 @@ function ExceptionCards({ exceptions }) {
               <Badge text={missed ? "Penalty" : "Compliance"} tone={missed ? "red" : "amber"} />
             </div>
             <div className="closing-card-values grid grid-cols-2 gap-2.5">
-              <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Action</span><strong className="break-words text-base font-extrabold text-charcoal">{missed ? "Assess penalty" : "Carry status"}</strong></div>
-              <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Amount</span><strong className="break-words text-base font-extrabold text-charcoal">{missed ? money(member.penaltyAmount) : money(member.borrowingShortfall)}</strong></div>
+              <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Action</span><strong className="break-words text-base font-extrabold text-charcoal">{missed ? (member.pendingPenalty === 0 ? "No new penalty" : "Assess penalty") : "Carry status"}</strong></div>
+              <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Amount</span><strong className="break-words text-base font-extrabold text-charcoal">{missed ? money(member.pendingPenalty ?? member.penaltyAmount) : money(member.borrowingShortfall)}</strong></div>
             </div>
           </article>
         );
@@ -247,6 +273,7 @@ function RunResult({ result }) {
         </div>
         <Badge text={run.status || "APPROVED"} tone="green" />
       </div>
+      {result.commonInterest?.poolBreakdown && <PoolThroughMonth totals={result.commonInterest.poolBreakdown} />}
       <div className="detail-grid closing-detail-grid grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         <DetailValue label="Run Number" value={run.run_number || "-"} />
         <DetailValue label="Approved" value={dateOnly(run.approved_at || run.completed_at)} />
@@ -470,7 +497,10 @@ export function MonthlyClosingPage({
           { label: "Closing savings", value: totals.closingSavings },
           { label: "Closing loans", value: totals.closingLoans },
           { label: "Common interest preview", value: checks?.pool },
-          { label: "Posted expenses", value: checks?.posted },
+          { label: "Gross pool contributions", value: checks?.totalPoolContributions },
+          { label: "Expenses to date", value: checks?.netPostedExpenses },
+          { label: "Net pool funds", value: checks?.netPoolFunds },
+          { label: "Posted expenses this month", value: checks?.posted },
         ]}
         consequence={<>Reviewer · {reviewer?.email || reviewer?.id || "Signed-in administrator"}<br />
           {exceptions.length} members flagged · {totals.missed ?? "—"} missed declarations.<br />
@@ -528,7 +558,7 @@ export function MonthlyClosingPage({
             <Card title="Missed" value={totals.missed || 0} note="Penalty candidates" tone={Number(totals.missed || 0) ? "red" : "green"} icon={AlertTriangle} />
             <Card title="Savings Interest" value={money(totals.savingsInterest)} note="To post this month" tone="teal" icon={PiggyBank} />
             <Card title="Loan Interest" value={money(totals.loanInterest)} note="Loan interest assessment" tone="blue" icon={Banknote} />
-            <Card title="Penalties" value={money(totals.penalties)} note="Failure-to-declare preview" tone="amber" icon={Scale} />
+            <Card title="Penalties" value={money(totals.penalties)} note="Assessed plus new closing penalties" tone="amber" icon={Scale} />
           </div>
 
           <ClosingReadiness preview={preview} checks={checks} count={members.length} exceptions={exceptions.length}
@@ -610,7 +640,7 @@ export function MonthlyClosingPage({
                     money(Number(member.newLoanAmount || 0) + Number(member.topUpAmount || 0) + Number(member.convertedPenaltyLoanAmount || 0)),
                     money(member.loanInterest),
                     money(Number(member.principalRepaid || 0) + Number(member.interestRepaid || 0)),
-                    money(member.loanCarriedForward),
+                    <><strong>{money(member.loanCarriedForward)}</strong><LoanBreakdown member={member} /></>,
                     <Badge text={statusLabel(member.borrowingStatus)} tone={statusTone(member.borrowingStatus)} />,
                     money(member.penaltyAmount),
                   ])}
@@ -635,8 +665,8 @@ export function MonthlyClosingPage({
                     return [
                       memberName(member),
                       missed ? "Missed declaration" : statusLabel(member.borrowingStatus),
-                      missed ? "Assess failure-to-declare penalty" : "Carry borrowing compliance status forward",
-                      missed ? money(member.penaltyAmount) : money(member.borrowingShortfall),
+                      missed ? (member.pendingPenalty === 0 ? "No new penalty" : "Assess failure-to-declare penalty") : "Carry borrowing compliance status forward",
+                      missed ? money(member.pendingPenalty ?? member.penaltyAmount) : money(member.borrowingShortfall),
                     ];
                   })}
                   empty="No declaration or borrowing exceptions found."

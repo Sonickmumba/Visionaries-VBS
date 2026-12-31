@@ -24,7 +24,7 @@ it("previews, rejects wrong confirmation and resets only the selected cycle", as
         declaration_window_end,payout_window_start,payout_window_end,status,locked_at)
         values ($1,1,current_date,current_date,current_date,current_date,current_date,current_date,'OPEN',null) returning id`,[id]);
       const decl=await scalar("insert into declarations(cycle_id,cycle_member_id,cycle_month_id) values ($1,$2,$3) returning id",[id,cm,month]);
-      await db.query("insert into ledger_transactions(cycle_id,cycle_month_id,transaction_type,amount) values ($1,$2,'SAVINGS_DEPOSIT',100)",[id,month]);
+      await db.query("insert into ledger_transactions(cycle_id,cycle_month_id,cycle_member_id,transaction_type,amount) values ($1,$2,$3,'SAVINGS_DEPOSIT',100)",[id,month,cm]);
       await db.query("insert into notifications(cycle_id,type,title,message,source_table) values ($1,'DECLARATION_SUBMITTED','test','test','declarations'),($1,'GROUP_ANNOUNCEMENT','test','test',null)",[id]);
       await db.query("insert into idempotency_keys(key,route,request_hash,response_status,response_body) values ($1,'post /api/declarations','test',200,$2)",[name,JSON.stringify({value:{id:decl}})]);
       await db.query("insert into notification_outbox(payload) values ($1)",[JSON.stringify({type:"DECLARATION_SUBMITTED",sourceTable:"declarations",cycleId:id})]);

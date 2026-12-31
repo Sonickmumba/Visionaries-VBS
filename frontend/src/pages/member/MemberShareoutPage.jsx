@@ -85,13 +85,14 @@ export function PersonalShareout({ apiClient }) {
           <Entitlement member={member} />
           <p>{payment(member)}</p>
           <details><summary>View calculation</summary><Breakdown member={member} /></details>
+          {summary.eligible_member_count > 0 && Number(summary.total_group_surplus) >= 0 && <p>The group surplus of {money(summary.total_group_surplus)} is split equally among {summary.eligible_member_count} eligible cycle participants before individual deductions.</p>}
           <p>Social fund, membership fees and assessed penalties earn interest together. The equal allocation includes any rounding adjustment assigned by the service.</p>
           <div className="flex flex-wrap gap-2 print:hidden">
             <Button onClick={download}>Download statement CSV</Button>
             <Button variant="secondary" onClick={() => window.print()}>Print statement</Button>
           </div>
         </div>
-      </section> : <EmptyState title="No personal calculation available" message={stage(summary?.status)} />}
+      </section> : <EmptyState title="No personal calculation available" message={summary && summary.status !== "CANCELLED" ? "This calculation has no allocation for your enrolment. Ask the administrator to review your participation and any outstanding balances." : stage(summary?.status)} />}
     {posted && <section className="panel">
       <h2>Group allocations</h2>
       <p>Group net shareout · {money(summary.total_net_shareout)}</p>

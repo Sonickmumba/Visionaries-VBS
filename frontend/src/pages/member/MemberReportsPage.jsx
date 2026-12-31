@@ -15,7 +15,8 @@ export function MemberReportsPage({ initialPeriod, setPage, reportsApi, initialD
       <Button variant="secondary" onClick={() => setPage?.("member-more")}>More</Button>
     </nav>
     {group ? <PeriodWorkspace initialPeriod={initialPeriod} page="reports" bypass={Boolean(initialCycles || initialData)}>
-      <ReportsPage initialMemberCode={initialPeriod?.memberCode} reportsApi={reportsApi} initialData={initialData} initialCycles={initialCycles}
+      <ReportsPage notificationMemberId={initialPeriod?.cycleMemberId} notificationCycleId={initialPeriod?.cycleId}
+        initialMemberCode={initialPeriod?.memberCode} reportsApi={reportsApi} initialData={initialData} initialCycles={initialCycles}
         initialCycleDetail={initialCycleDetail} requestedReport={requestedReport} title="Member Reports"
         heroEyebrow="Transparency Reports" readOnlyNote="Read-only group reports for your cycle. Posted allocations show group payouts." />
     </PeriodWorkspace> : <section className="panel">

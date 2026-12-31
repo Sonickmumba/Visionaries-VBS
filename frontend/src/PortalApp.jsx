@@ -1,3 +1,4 @@
+import { NotificationBoundary, NotificationDestination } from "./contexts/NotificationDestination.jsx";
 import React, { Suspense, lazy, useMemo } from "react";
 import { EmptyState, Skeleton } from "./components/ui/index.jsx";
 import { AppLayout, routeLabel, navigationFor } from "./layouts/AppLayouts.jsx";
@@ -141,9 +142,14 @@ export function PortalApp({ user, page: requested, setPage, navigationIntent = n
 
   return (
     <AppLayout queues={page === "dashboard" ? queues : null} initialPeriod={["declarations", "closing", "expenses", "reports", "shareout", "common-interest"].includes(page) ? navigationIntent : null} user={user} page={page} setPage={navigate} onLogout={onLogout}>
-      <Suspense fallback={<PageLoadingFallback />}>
-        {screenForRoute(page, navigate, pageTitle, navigationIntent, onLogout, user, setQueues, leaveGuard)}
-      </Suspense>
+      <NotificationBoundary key={page} onBack={navigationIntent?.fromInbox
+        ? () => navigate(user.role === "MEMBER" ? "my-notifications" : "notifications") : null}>
+        <NotificationDestination key={navigationIntent?.receiptId || page} notificationId={navigationIntent?.receiptId}>
+          <Suspense fallback={<PageLoadingFallback />}>
+            {screenForRoute(page, navigate, pageTitle, navigationIntent, onLogout, user, setQueues, leaveGuard)}
+          </Suspense>
+        </NotificationDestination>
+      </NotificationBoundary>
     </AppLayout>
   );
 }

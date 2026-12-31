@@ -21,7 +21,7 @@ it("checks the independent share-out residual without persisting a draft", async
     if (sql.startsWith("SELECT * FROM cycles")) return {rows:[{id:"c",common_interest_rate:0}]};
     if (sql.includes("SELECT cm.*")) return {rows:[{id:"m",month_number:1}]};
     if (sql.includes("GROUP BY lt.cycle_month_id")) return {rows:[{cycle_month_id:"m",social_fund_collected:"0.18"}]};
-    if (sql.includes("WITH latest_snapshots")) return {rows:Array.from({length:30},(_,i) => ({cycle_member_id:i,accumulated_savings:0,outstanding_loan_balance:0}))};
+    if (sql.includes("WITH latest_snapshots")) return {rows:Array.from({length:30},(_,i) => ({cycle_member_id:i,cycle_member_status:"ACTIVE",membership_active:true,accumulated_savings:0,outstanding_loan_balance:0}))};
     if (sql.includes("COUNT(")) return {rows:[{count:0,total_months:1,unlocked_months:0}]};
     throw Error("Unexpected query " + sql.slice(0,60));
   };

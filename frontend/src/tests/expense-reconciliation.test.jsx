@@ -2,7 +2,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { ClosingReadiness } from "../pages/admin/ClosingReadiness.jsx";
-import { ReconciliationWarnings } from "../pages/admin/ShareoutPage.jsx";
+import { InterestReview, ReconciliationWarnings } from "../pages/admin/ShareoutPage.jsx";
 
 it("reports excess payments separately without offsetting a different member's debt", () => {
   const html = renderToStaticMarkup(<ReconciliationWarnings ledger={{
@@ -29,4 +29,15 @@ it("shows the assessment conflict without suggesting reuse", () => {
     checks={{pool:150, existing_pool:150, warning, allocationError:warning}} />);
   expect(html).toContain(warning);
   expect(html).not.toContain("Closing can reuse");
+});
+
+it("separates common-interest exceptions and limits the visible list to 50 accounts", () => {
+  const exceptions = Array.from({length:51},(_,i) => ({
+    cycle_member_id:String(i), first_name:"Account"+i, status:"INACTIVE", due:"7.00",credit:"0",
+  }));
+  const html = renderToStaticMarkup(<InterestReview ledger={{active_due:"8.00",inactive_due:"357.00",
+    excess_paid:"0",exceptions}} />);
+  expect(html).toContain("K357.00");
+  expect(html).toContain("Account49");
+  expect(html).not.toContain("Account50");
 });

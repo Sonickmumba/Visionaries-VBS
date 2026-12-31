@@ -1,3 +1,4 @@
+import { visibleNotification } from "./notificationAccess.js";
 import { randomUUID } from "node:crypto";
 import { env } from "../config/env.js";
 import { getRedisPublisherConnection, getRedisSubscriberConnection, redisEnabled } from "./redisService.js";
@@ -280,9 +281,8 @@ function send(client, message) {
 }
 
 // The browser fetches its own authorised snapshot. Collapse a burst into one
-// small invalidation per tab while preserving full events for legacy clients.
-function notify(client, message) {
-  if (!client.signals) return send(client, message);
+// small invalidation per tab. No message content travels over HTTP streams.
+function notify(client) {
   if (client.pending) return;
   client.pending = setTimeout(() => {
     client.pending = null;
@@ -370,15 +370,14 @@ function broadcastNotification(event) {
     return disconnect(event.revokeUser, event.streamKey);
   }
   if (!clients.size) return;
-  const message = event.readSync ? frame("read-sync", {}) : frame("notification", event);
   if (event.recipientUserIds?.length) {
     for (const id of new Set(event.recipientUserIds)) {
-      for (const client of sessionsByUser.get(id) || []) notify(client, message);
+      for (const client of sessionsByUser.get(id) || []) notify(client);
     }
     return;
   }
   for (const client of clients.values()) {
-    if (audienceMatches(event, client.user)) notify(client, message);
+    if (audienceMatches(event, client.user)) notify(client);
   }
 }
 
@@ -446,14 +445,8 @@ export function recentNotifications({ limit = 50 } = {}) {
   return events.slice(0, Math.max(1, Math.min(Number(limit) || 50, MAX_EVENTS)));
 }
 
-// All inbox operations share the same visibility predicate. Financial broadcasts stay public to members.
-const visible = `n.archived_at IS NULL AND (
-  (n.recipient_mode = 'AUDIENCE' AND n.audience IN ('ALL', $2))
-  OR EXISTS (SELECT 1 FROM notification_recipients nr
-             WHERE nr.notification_id=n.id AND nr.user_id=$1)
-)`;
 // EXCEPT avoids a quadratic anti-join when a large bulk read precedes auto-analyze.
-const unreadIds = `SELECT n.id FROM notifications n WHERE ${visible}
+const unreadIds = `SELECT n.id FROM notifications n WHERE ${visibleNotification}
   EXCEPT SELECT notification_id FROM notification_read_receipts WHERE user_id=$1`;
 const filters = {
   all: "TRUE",
@@ -473,10 +466,7 @@ const filters = {
 export async function listNotifications(db, { user, limit = 50, cursor, filter = "all", includeCount = true } = {}) {
   const runQuery = typeof db === "function" ? db : db?.query;
   const bounded = Math.max(1, Math.min(Number(limit) || 50, MAX_EVENTS));
-  if (!runQuery) {
-    const data = recentNotifications({ limit: bounded }).filter((event) => audienceMatches(event, user));
-    return { data, unreadCount: data.length };
-  }
+  if (!runQuery) return { data: [], unreadCount: 0 };
   // Resolve the cursor in PostgreSQL to retain timestamp microseconds.
   const params = [user.id, user.role, bounded + 1];
   if (cursor) params.push(cursor);
@@ -487,7 +477,7 @@ export async function listNotifications(db, { user, limit = 50, cursor, filter =
        SELECT read_at FROM notification_read_receipts
        WHERE notification_id=n.id AND user_id=$1 LIMIT 1
      ) r ON TRUE
-     WHERE ${visible} AND ${filters[filter]}
+     WHERE ${visibleNotification} AND ${filters[filter]}
        ${cursor ? "AND (n.created_at,n.id) < (SELECT created_at,id FROM notifications WHERE id=$4)" : ""}
      ORDER BY n.created_at DESC, n.id DESC
      LIMIT $3`, params
@@ -514,7 +504,7 @@ export async function markNotificationsRead(db, { user, notificationIds = [], al
   // One statement snapshot keeps concurrent arrivals unread. Retries cannot duplicate receipts.
   const params = [user.id, user.role];
   if (!all) params.push(notificationIds);
-  const eligible = all ? unreadIds : `SELECT n.id FROM notifications n WHERE ${visible} AND n.id = ANY($3::uuid[])`;
+  const eligible = all ? unreadIds : `SELECT n.id FROM notifications n WHERE ${visibleNotification} AND n.id = ANY($3::uuid[])`;
   const { rowCount } = await runQuery(
     `INSERT INTO notification_read_receipts (notification_id, user_id)
      SELECT id, $1 FROM (${eligible}) inbox ORDER BY id
@@ -605,14 +595,14 @@ export function resetNotificationFanout() {
   subscribed = false;
 }
 
-export async function streamNotifications(req, res, db) {
+export async function streamNotifications(req, res) {
   const clientId = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache, no-transform");
   res.setHeader("Connection", "keep-alive");
   res.flushHeaders?.();
 
-  const client = { id: clientId, user: req.user, res, signals: req.query?.signals === "1" };
+  const client = { id: clientId, user: req.user, res };
   client.streamKey = req.session?.streamKey;
   if (req.session?.authenticatedAt) {
     const remaining = req.session.authenticatedAt + env.sessionMaxAgeMs - Date.now();
@@ -627,15 +617,6 @@ export async function streamNotifications(req, res, db) {
   if (!heartbeat) heartbeat = setInterval(heartbeatAll, 25000).unref();
   req.once("close", () => removeClient(client));
   send(client, frame("ready", { clientId, ...streamStatus(), connectedAt: new Date().toISOString() }));
-  // The paginated UI fetches its own snapshot on connection and reconnection.
-  if (client.signals || req.query?.replay === "0") return;
-  const { data } = await listNotifications(db, { user: req.user, limit: 25, includeCount: false }).catch(() => ({
-    data: recentNotifications({ limit: 25 }).filter((event) => audienceMatches(event, req.user)),
-  }));
-  for (const event of data.reverse()) {
-    if (!clients.has(clientId)) return;
-    send(client, frame("notification", event));
-  }
 }
 
 export function clearNotificationsForTests() {

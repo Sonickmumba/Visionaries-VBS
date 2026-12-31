@@ -1,3 +1,4 @@
+import { MemberImpact } from "./MemberImpact.jsx";
 import "../../styles/member-cycles.css";
 import { AdminButton } from "../../contexts/WorkspaceRole.jsx";
 import { money } from "../../utils/money.js";
@@ -307,7 +308,7 @@ function MonthsTab({ months }) {
   );
 }
 
-function MembersTab({ members, onEnroll }) {
+function MembersTab({ members, onEnroll, onReview }) {
   return (
     <section className="panel cycle-tab-panel rounded-app border border-mist bg-cream p-4 shadow-soft">
       <div className="panel-head mb-3 flex items-center justify-between gap-3">
@@ -315,12 +316,15 @@ function MembersTab({ members, onEnroll }) {
         <AdminButton type="button" variant="secondary" size="sm" icon={UserPlus} onClick={onEnroll}>Enroll Members</AdminButton>
       </div>
       <DataTable
-        columns={["Member", "Code", "Status", "Joined"]}
+        columns={["Member", "Code", "Status", "Joined", "Participation"]}
         rows={(members || []).map((member) => [
           `${member.first_name || ""} ${member.last_name || ""}`.trim() || member.full_name || "Member",
           member.member_code || "-",
-          <Badge text={member.status || "ACTIVE"} tone={member.status === "ACTIVE" ? "green" : "gray"} />,
+          <Badge text={member.exit_pending_from ? `Exit pending from month ${member.exit_pending_from}` : member.status || "ACTIVE"} tone={member.status === "ACTIVE" ? "green" : "gray"} />,
           normalizeDate(member.joined_at || member.created_at),
+          member.status === "INACTIVE" && member.member_id && onReview
+            ? <Button type="button" variant="secondary" onClick={() => onReview(member.member_id)}>Review return</Button>
+            : "—",
         ])}
         empty="No members have been enrolled in this cycle."
       />
@@ -393,6 +397,7 @@ export function CycleScreensPage({
   const [memberPage, setMemberPage] = useState({});
   const [availableMembers, setAvailableMembers] = useState([]);
   const [enrollOpen, setEnrollOpen] = useState(false);
+  const [returnId,setReturnId] = useState(null);
   const [selectedMemberId, setSelectedMemberId] = useState("");
   const [enrollErrors, setEnrollErrors] = useState({});
   const [message, setMessage] = useState("");
@@ -691,7 +696,8 @@ export function CycleScreensPage({
 
           {activeTab === "rules" ? <RulesTab cycle={selectedCycle} onEdit={openEdit} /> : null}
           {activeTab === "months" ? <MonthsTab months={months} onGenerate={handleGenerateMonths} loading={busy === "months"} /> : null}
-          {activeTab === "members" ? <MembersTab members={members} onEnroll={openEnrollMembers} /> : null}
+          {activeTab === "members" ? <MembersTab members={members} onEnroll={openEnrollMembers}
+            onReview={["DRAFT","ACTIVE"].includes(selectedCycle.status) ? setReturnId : null} /> : null}
           {activeTab === "penalties" ? <PenaltiesTab penaltyTypes={penaltyTypes} /> : null}
           {activeTab === "audit" ? <AuditTab auditRows={auditRows} /> : null}
         </section>
@@ -722,6 +728,12 @@ export function CycleScreensPage({
           </form>}
       </Modal>
 
+      {returnId && <MemberImpact key={returnId} memberId={returnId} memberApi={cycleApi}
+        onClose={() => setReturnId(null)} onComplete={async (_,notice) => {
+          setReturnId(null);
+          await loadCycleDetail(selectedCycle.id);
+          setMessage(notice);
+        }} />}
       <Modal
         open={enrollOpen}
         title="Enroll Member"

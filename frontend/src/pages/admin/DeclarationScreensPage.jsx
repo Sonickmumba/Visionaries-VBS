@@ -1,3 +1,4 @@
+import { useNotificationReady } from "../../contexts/NotificationDestination.jsx";
 import { AdminButton } from "../../contexts/WorkspaceRole.jsx";
 import { money } from "../../utils/money.js";
 import { PeriodFields, usePeriod } from "../../contexts/FinancialPeriod.jsx";
@@ -165,6 +166,13 @@ export async function markMissedDeclaration({ member, cycleMonthId, declarationA
 }
 
 function DeclarationForm({ form, setForm, errors, members, editing }) {
+  const settlementOnly = members?.find(m => m.id === form.cycleMemberId)?.settlementOnly;
+  function selectMember(id) {
+    if (id === form.cycleMemberId) return;
+    if (Object.keys(EMPTY_FORM).some(k => k !== "cycleMemberId" && form[k] && form[k] !== EMPTY_FORM[k])
+        && !window.confirm("Discard entered amounts and notes before switching members?")) return;
+    setForm({...EMPTY_FORM,cycleMemberId:id});
+  }
   const set = (key) => (value) => setForm((current) => ({ ...current, [key]: value }));
   return (
     <div className="declaration-form grid gap-3.5">
@@ -172,16 +180,16 @@ function DeclarationForm({ form, setForm, errors, members, editing }) {
         <Select
           label="Member"
           value={form.cycleMemberId}
-          onChange={set("cycleMemberId")}
+          onChange={selectMember}
           placeholder="Select member"
           disabled={editing}
           error={errors.cycleMemberId}
           required
-          options={(members || []).map((member) => ({ value: member.id, label: `${memberName(member)}${member.member_code ? ` (${member.member_code})` : ""}` }))}
+          options={(members || []).map((member) => ({ value: member.id, label: `${memberName(member)}${member.settlementOnly ? " (repayment only)" : ""}${member.member_code ? ` (${member.member_code})` : ""}` }))}
         />
-        <CurrencyInput label="Savings amount" value={form.savingsAmount} onChange={set("savingsAmount")} error={errors.savingsAmount} />
-        <CurrencyInput label="Loan request" value={form.loanRequestAmount} onChange={set("loanRequestAmount")} error={errors.loanRequestAmount} />
-        <CurrencyInput label="Loan top-up" value={form.loanTopUpAmount} onChange={set("loanTopUpAmount")} error={errors.loanTopUpAmount} />
+        <CurrencyInput label="Savings amount" disabled={settlementOnly} value={form.savingsAmount} onChange={set("savingsAmount")} error={errors.savingsAmount} />
+        <CurrencyInput label="Loan request" disabled={settlementOnly} value={form.loanRequestAmount} onChange={set("loanRequestAmount")} error={errors.loanRequestAmount} />
+        <CurrencyInput label="Loan top-up" disabled={settlementOnly} value={form.loanTopUpAmount} onChange={set("loanTopUpAmount")} error={errors.loanTopUpAmount} />
         <CurrencyInput label="Principal repayment" value={form.principalRepaymentAmount} onChange={set("principalRepaymentAmount")} error={errors.principalRepaymentAmount} />
         <CurrencyInput label="Interest repayment" value={form.loanInterestRepaymentAmount} onChange={set("loanInterestRepaymentAmount")} error={errors.loanInterestRepaymentAmount} />
         <CurrencyInput label="Common interest" value={form.commonInterestPaymentAmount} onChange={set("commonInterestPaymentAmount")} error={errors.commonInterestPaymentAmount} />
@@ -366,6 +374,12 @@ export function DeclarationScreensPage({
 }) {
   const workspace = usePeriod(initialCycles, initialCycleDetail, initialQueue);
   const { cycleDetail, cycleId, cycleMonthId } = workspace;
+  const selectedNumber = cycleDetail?.months?.find(m => m.id === cycleMonthId)?.month_number;
+  function participating(member) {
+    if (member.exit_pending_from && selectedNumber >= member.exit_pending_from) return false;
+    const next = member.participation_history?.find(e => e.from_month > selectedNumber);
+    return (next?.previous_status ?? member.status) === "ACTIVE";
+  }
   const [queue, setQueue] = useState(initialQueue || { cycleMonth: null, declarations: [], missed: [] });
   const [selectedId, setSelectedId] = useState("");
   const [detail, setDetail] = useState(null);
@@ -393,6 +407,7 @@ export function DeclarationScreensPage({
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  useNotificationReady(!loading && !error && Boolean(queue.cycleMonth));
 
   async function loadQueue(monthId = cycleMonthId) {
     const request = ++queueRequest.current;
@@ -432,7 +447,7 @@ export function DeclarationScreensPage({
   }, [cycleMonthId]);
 
   function startNewDeclaration() {
-    const firstMember = cycleDetail.members?.find((member) => member.status === "ACTIVE") || cycleDetail.members?.[0];
+    const firstMember = cycleDetail.members?.find(participating) || cycleDetail.members?.[0];
     setForm({ ...EMPTY_FORM, cycleMemberId: firstMember?.id || "" });
     setFormErrors({});
     setFormMode("new");
@@ -772,7 +787,7 @@ export function DeclarationScreensPage({
         )}
       >
         <form onSubmit={submitDeclaration}>
-          <DeclarationForm form={form} setForm={setForm} errors={formErrors} members={cycleDetail.members} editing={formMode === "edit"} />
+          <DeclarationForm form={form} setForm={setForm} errors={formErrors} members={cycleDetail.members?.map(m => ({...m,settlementOnly:!participating(m)}))} editing={formMode === "edit"} />
         </form>
       </Modal>
 

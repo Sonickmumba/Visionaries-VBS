@@ -91,6 +91,17 @@ describe("common-interest screens", () => {
     expect(html).toContain("K3,000");
   });
 
+  it("distinguishes reversed expenses from the net deduction", () => {
+    const render = reversed => renderToStaticMarkup(
+      <CommonInterestPage initialCycles={[cycle]} initialCycleDetail={{ months: [month] }}
+        initialPreview={{ ...preview, monthPostedExpenses: 0, netPostedExpenses: 0,
+          reversedExpensesThroughMonth: reversed, availableBeforeFloor: "20000.00" }} />
+    );
+    expect(render(300)).toContain("Reversed expenses of <strong>K300");
+    expect(render(300)).toContain("K20,000");
+    expect(render(0)).not.toContain("Reversed expenses of");
+  });
+
   it("renders posted run details when available", () => {
     const html = renderToStaticMarkup(
       <CommonInterestPage
@@ -150,4 +161,26 @@ it("blocks an uncovered common-interest pool and explains how to resolve it", ()
   const allocationError = "No active members qualify. Review eligibility.";
   const preview = {cycle:{id:"c"},cycleMonth:{id:"m"},allocationError};
   expect(validateCommonInterestPost({preview,allocationMethod:"ONLY_NON_BORROWERS_EQUAL"}).allocationMethod).toBe(allocationError);
+});
+
+import { ExpenseTotals } from "../pages/admin/ExpensesPage.jsx";
+
+it("shows July net funds consistently without deducting reversals or pending fees twice", () => {
+  const totals = {
+    ...preview, totalPoolContributions:551920, netPostedExpenses:300, netPoolFunds:"551620.00",
+    totalLoansIssued:551620, monthPostedExpenses:300, reversedExpensesThroughMonth:300,
+    availableBeforeFloor:"0.00", unborrowedMoney:0, commonInterestPool:0, allocations:[],
+  };
+  const interest = renderToStaticMarkup(<CommonInterestPage initialCycles={[cycle]}
+    initialCycleDetail={{ months:[month] }} initialPreview={totals} />);
+  const expenses = renderToStaticMarkup(<ExpenseTotals pool={totals}
+    rows={[{category:"Pending", month_total:500, cycle_total:500}]} />);
+  for (const html of [interest, expenses]) {
+    expect(html).toContain("Net Pool Funds</dt><dd>K551,620.00");
+    expect(html).toContain("Gross Pool Contributions</dt><dd>K551,920.00");
+    expect(html).toContain("Less Group Expenses</dt><dd>K300.00");
+  }
+  expect(interest).toContain("K551,620.00 net funds − K551,620.00 loans");
+  expect(interest).toContain("Reversed expenses");
+  expect(expenses).toContain("K500.00");
 });

@@ -39,7 +39,8 @@ savingsRouter.get("/posting-context", requireRole("ADMIN", "AUDITOR"), async (re
     const cycleMonth = monthResult.rows[0] || null;
 
     const members = await query(
-      `SELECT cm.id AS cycle_member_id, cm.cycle_id, m.id AS member_id, m.first_name, m.last_name, m.member_code,
+      `SELECT cm.id AS cycle_member_id, participates_in_month(cm.id,cm.status,$3::uuid) AS participating,
+        cm.exit_pending_from, cm.cycle_id, m.id AS member_id, m.first_name, m.last_name, m.member_code,
         COALESCE(SUM(CASE WHEN lt.transaction_type = 'SAVINGS_DEPOSIT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS savings_principal,
         ($2::numeric - COALESCE(SUM(CASE WHEN lt.transaction_type = 'SAVINGS_DEPOSIT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0)) AS savings_cap_remaining,
         EXISTS (
@@ -64,13 +65,23 @@ savingsRouter.get("/posting-context", requireRole("ADMIN", "AUDITOR"), async (re
        JOIN members m ON m.id = cm.member_id
        LEFT JOIN ledger_transactions lt ON lt.cycle_member_id = cm.id
        LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id = lt.id
-       WHERE cm.cycle_id = $1 AND cm.status = 'ACTIVE'
+       WHERE cm.cycle_id = $1
        GROUP BY cm.id, cm.cycle_id, m.id, m.first_name, m.last_name, m.member_code
        ORDER BY m.first_name, m.last_name`,
-      [cycle.id, cycle.savings_cap]
+      [cycle.id, cycle.savings_cap, cycleMonth?.id ?? null]
     );
 
-    res.json({ data: { cycle, cycleMonth, members: members.rows } });
+    const active = [];
+    const settlementMembers = [];
+    for (const row of members.rows) {
+      const pendingExit = row.participating && row.exit_pending_from != null &&
+        (!cycleMonth || cycleMonth.month_number >= row.exit_pending_from);
+      if (row.participating === false || pendingExit) {
+        const {cycle_member_id, first_name, last_name, member_code} = row;
+        settlementMembers.push({cycle_member_id, first_name, last_name, member_code, settlementOnly:true, pendingExit:Boolean(pendingExit)});
+      } else active.push(row);
+    }
+    res.json({ data: { cycle, cycleMonth, members: active, settlementMembers } });
   } catch (error) {
     next(error);
   }

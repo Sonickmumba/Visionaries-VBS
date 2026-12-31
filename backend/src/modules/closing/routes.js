@@ -32,6 +32,11 @@ async function readiness(cycleId, cycleMonthId, allocationMethod) {
   const { charges, negative, allocationError, commonInterestPool } = interest.value;
   return {
     ...checks, existing_pool:interest.value.existingRun?.common_interest_pool ?? null, pool:commonInterestPool, availableBeforeFloor: interest.value.availableBeforeFloor,
+    totalPoolContributions: interest.value.totalPoolContributions,
+    netPostedExpenses: interest.value.netPostedExpenses,
+    netPoolFunds: interest.value.netPoolFunds,
+    totalLoansIssued: interest.value.totalLoansIssued,
+    unborrowedMoney: interest.value.unborrowedMoney,
     negative, charges, allocationError,
   };
 }
@@ -70,12 +75,18 @@ closingRouter.get("/preview", async (req, res, next) => {
     const cycleMonth = (await query("SELECT * FROM cycle_months WHERE id = $1", [cycleMonthId])).rows[0];
     if (!cycleMonth || cycleMonth.cycle_id !== cycle.id) return res.json({ data: null });
     const penaltyType = (await query("SELECT * FROM penalty_types WHERE cycle_id = $1 AND code = 'FAILURE_TO_DECLARE' LIMIT 1", [cycle.id])).rows[0];
+    // Match executeClosing's missed-declaration guard in one lookup for the month.
+    const assessed = penaltyType ? (await query(
+      "SELECT cycle_member_id FROM penalties WHERE cycle_month_id=$1 AND penalty_type_id=$2 AND status <> 'WAIVED'",
+      [cycleMonthId, penaltyType.id]
+    )).rows : [];
+    const alreadyAssessed = new Set(assessed.map(row => row.cycle_member_id));
     const activeMembers = await query(
       `SELECT cm.id AS cycle_member_id, m.first_name, m.last_name, m.member_code, d.status AS declaration_status
        FROM cycle_members cm
        JOIN members m ON m.id = cm.member_id
        LEFT JOIN declarations d ON d.cycle_member_id=cm.id AND d.cycle_month_id=$2
-       WHERE cm.cycle_id = $1 AND cm.status = 'ACTIVE'
+       WHERE cm.cycle_id = $1 AND participates_in_month(cm.id,cm.status,$2::uuid)
        ORDER BY m.first_name, m.last_name`,
       [cycle.id,cycleMonthId]
     );
@@ -91,6 +102,8 @@ closingRouter.get("/preview", async (req, res, next) => {
         current,
       });
 
+      const pendingPenalty = calculation.declarationStatus === "MISSED" && !alreadyAssessed.has(member.cycle_member_id)
+        ? Number(penaltyType?.amount || 0) : 0;
       members.push({
         ...member,
         declarationStatus: calculation.declarationStatus,
@@ -110,7 +123,10 @@ closingRouter.get("/preview", async (req, res, next) => {
         cumulativeBorrowed: calculation.cumulativeBorrowedAmount,
         borrowingStatus: calculation.borrowingStatus,
         borrowingShortfall: calculation.borrowingShortfall,
-        penaltyAmount: declaration_status ? current.penaltiesAssessed : Number(penaltyType?.amount || 0),
+        penaltiesAssessed: calculation.penaltiesAssessed,
+        penaltiesPaid: calculation.penaltiesPaid,
+        pendingPenalty,
+        penaltyAmount: decimal(calculation.penaltiesAssessed).plus(pendingPenalty).toNumber(),
       });
     }
 

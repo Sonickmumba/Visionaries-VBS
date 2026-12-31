@@ -9,6 +9,7 @@ import {
   closingRunPayload,
   closingStepIndex,
   MonthlyClosingPage,
+  LoanBreakdown,
   runMonthlyClosing,
   validateClosingRun,
 } from "../pages/admin/MonthlyClosingPage.jsx";
@@ -176,4 +177,15 @@ it("blocks an uncovered common-interest pool and explains how to resolve it", ()
   const allocationError = "No active members qualify. Review eligibility.";
   const preview = {cycle:{id:"c"},cycleMonth:{id:"m"},checks:{allocationError}};
   expect(validateClosingRun({preview,allocationMethod:"ONLY_NON_BORROWERS_EQUAL"}).allocationMethod).toBe(allocationError);
+});
+
+it("separates penalties and repayments from the unrounded closing loan", () => {
+  const html = renderToStaticMarkup(<LoanBreakdown member={{
+    penaltiesAssessed:200, penaltiesPaid:50, pendingPenalty:0, convertedPenaltyLoanAmount:0,
+    principalRepaid:100, interestRepaid:400, exact:{loanBalance:"39675.125"},
+  }} />);
+  expect(html).toContain("Penalties already assessed</dt><dd>K200.00");
+  expect(html).toContain("Penalties converted to loans</dt><dd>K0.00");
+  expect(html).toContain("Interest repaid</dt><dd>K400.00");
+  expect(html).toContain("K39,675.125");
 });

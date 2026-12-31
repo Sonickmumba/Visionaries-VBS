@@ -186,6 +186,7 @@ describe("notification service", () => {
   });
 
   it("syncs read changes only to sessions of the same user without replaying feed items", async () => {
+    vi.useFakeTimers();
     const sessions = ["first", "first", "other"].map(id => ({
       req: Object.assign(new EventEmitter(), { user: { id, role: "MEMBER" }, query: { replay: "0" } }),
       writes: [],
@@ -195,10 +196,12 @@ describe("notification service", () => {
         await streamNotifications(req, { setHeader() {}, write: line => writes.push(line) });
       }
       await markNotificationsRead(async () => ({ rowCount: 1 }), { user: sessions[0].req.user, all: true });
+      vi.advanceTimersByTime(150);
       expect(sessions.map(({ writes }) => writes.some(line => line.includes("event: read-sync"))))
         .toEqual([true, true, false]);
       expect(recentNotifications()).toEqual([]);
     } finally {
+      vi.useRealTimers();
       sessions.forEach(({ req }) => req.emit("close"));
     }
   });
@@ -223,6 +226,7 @@ describe("notification service", () => {
   });
 
   it("disconnects slow streams and keeps delivering to healthy sessions", async () => {
+    vi.useFakeTimers();
     const slow = Object.assign(new EventEmitter(), { user: { id: "slow" }, query: { replay: "0" } });
     const fast = Object.assign(new EventEmitter(), { user: { id: "fast" }, query: { replay: "0" } });
     let closed = 0;
@@ -233,10 +237,14 @@ describe("notification service", () => {
       });
       await streamNotifications(fast, { setHeader() {}, write: line => writes.push(line) });
       publishNotification({ title: "First" });
+      vi.advanceTimersByTime(150);
       publishNotification({ title: "Second" });
+      vi.advanceTimersByTime(150);
       expect(closed).toBe(1);
-      expect(writes.filter(line => line.includes("event: notification"))).toHaveLength(2);
+      expect(writes.filter(line => line.includes("event: read-sync"))).toHaveLength(2);
+      expect(writes.join("")).not.toMatch(/First|Second|event: notification/);
     } finally {
+      vi.useRealTimers();
       slow.emit("close");
       fast.emit("close");
     }

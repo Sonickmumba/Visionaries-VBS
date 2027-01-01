@@ -118,6 +118,13 @@ export async function runMonthlyClosing({ preview, allocationMethod, lockMonth, 
   });
 }
 
+export function closingReason(member) {
+  if (member.pendingPenalties?.length) {
+    return member.pendingPenalties.map(type => `${type.description} (${money(type.amount)})`).join(" + ");
+  }
+  return member.declarationStatus === "MISSED" ? "Missed declaration" : statusLabel(member.borrowingStatus);
+}
+
 export function closingExceptions(members = []) {
   return members.filter((member) => (
     member.declarationStatus === "MISSED"
@@ -235,20 +242,20 @@ function ExceptionCards({ exceptions }) {
   return (
     <div className="closing-mobile-cards grid gap-3" aria-label="Mobile monthly closing exceptions">
       {exceptions.map((member) => {
-        const missed = member.declarationStatus === "MISSED";
+        const penalty = member.declarationStatus === "MISSED" || member.pendingPenalty > 0;
         return (
           <article key={member.cycle_member_id || member.member_code || memberName(member)} className="closing-card grid gap-3 rounded-mobile border border-mist bg-cream p-3 shadow-soft">
             <div className="closing-card-head grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5">
               <div className="closing-avatar grid h-11 w-11 place-items-center rounded-mobile bg-cream text-sm font-black text-emerald" aria-hidden="true">{initials(member)}</div>
               <div>
                 <strong className="block break-words text-sm font-extrabold text-charcoal">{memberName(member)}</strong>
-                <span className="block break-words text-xs font-extrabold text-charcoal/70">{missed ? "Missed declaration" : statusLabel(member.borrowingStatus)}</span>
+                <span className="block break-words text-xs font-extrabold text-charcoal/70">{closingReason(member)}</span>
               </div>
-              <Badge text={missed ? "Penalty" : "Compliance"} tone={missed ? "red" : "amber"} />
+              <Badge text={penalty ? "Penalty" : "Compliance"} tone={penalty ? "red" : "amber"} />
             </div>
             <div className="closing-card-values grid grid-cols-2 gap-2.5">
-              <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Action</span><strong className="break-words text-base font-extrabold text-charcoal">{missed ? (member.pendingPenalty === 0 ? "No new penalty" : "Assess penalty") : "Carry status"}</strong></div>
-              <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Amount</span><strong className="break-words text-base font-extrabold text-charcoal">{missed ? money(member.pendingPenalty ?? member.penaltyAmount) : money(member.borrowingShortfall)}</strong></div>
+              <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Action</span><strong className="break-words text-base font-extrabold text-charcoal">{penalty ? (member.pendingPenalty === 0 ? "No new penalty" : "Assess penalty") : "Carry status"}</strong></div>
+              <div className="grid gap-1 rounded-app border border-mist bg-cream p-3"><span className="text-[11px] font-black uppercase text-charcoal/70">Amount</span><strong className="break-words text-base font-extrabold text-charcoal">{penalty ? money(member.pendingPenalty ?? member.penaltyAmount) : money(member.borrowingShortfall)}</strong></div>
             </div>
           </article>
         );
@@ -661,12 +668,12 @@ export function MonthlyClosingPage({
                 <DataTable
                   columns={["Member", "Issue", "Expected Closing Action", "Amount"]}
                   rows={pageRows.map((member) => {
-                    const missed = member.declarationStatus === "MISSED";
+                    const penalty = member.declarationStatus === "MISSED" || member.pendingPenalty > 0;
                     return [
                       memberName(member),
-                      missed ? "Missed declaration" : statusLabel(member.borrowingStatus),
-                      missed ? (member.pendingPenalty === 0 ? "No new penalty" : "Assess failure-to-declare penalty") : "Carry borrowing compliance status forward",
-                      missed ? money(member.pendingPenalty ?? member.penaltyAmount) : money(member.borrowingShortfall),
+                      closingReason(member),
+                      penalty ? (member.pendingPenalty === 0 ? "No new penalty" : "Assess penalty") : "Carry borrowing compliance status forward",
+                      penalty ? money(member.pendingPenalty ?? member.penaltyAmount) : money(member.borrowingShortfall),
                     ];
                   })}
                   empty="No declaration or borrowing exceptions found."

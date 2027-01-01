@@ -1,4 +1,5 @@
-import { guardExpenseChange, lockInterestCycle } from "./interestGuard.js";
+import { reversePenaltyPayment } from "./penaltyReversal.js";
+import { guardPoolCorrection, guardExpenseChange, lockInterestCycle } from "./interestGuard.js";
 import { insertRows } from "../db/batch.js";
 import { randomUUID } from "node:crypto";
 import { badRequest, conflict } from "../utils/httpError.js";
@@ -99,11 +100,14 @@ export async function reverseLedgerTransaction(client, {
   ledgerTransactionId,
   reason,
   postedBy = null,
+  req = null,
+  assessmentId = null,
 }) {
   if (!reason?.trim()) throw badRequest("Reversal reason is required");
 
+  // Serialize reversals without blocking foreign keys to other instalments.
   const original = (await client.query(
-    "SELECT * FROM ledger_transactions WHERE id = $1 FOR UPDATE",
+    "SELECT * FROM ledger_transactions WHERE id = $1 FOR NO KEY UPDATE",
     [ledgerTransactionId]
   )).rows[0];
   if (!original) {
@@ -122,6 +126,20 @@ export async function reverseLedgerTransaction(client, {
     const error = new Error("This ledger transaction has already been reversed");
     error.status = 409;
     throw error;
+  }
+  if (assessmentId && (original.transaction_type !== "PENALTY_ASSESSMENT" ||
+      (original.source_id && original.source_table === "penalties" && original.source_id !== assessmentId))) {
+    throw conflict("The linked ledger transaction does not match this penalty assessment.");
+  }
+  if (original.transaction_type === "PENALTY_ASSESSMENT" && !assessmentId) {
+    throw conflict("Reverse this assessment from Penalties so the register stays in sync.");
+  }
+  if (original.transaction_type === "CONVERTED_PENALTY_LOAN" ||
+      (original.transaction_type === "ADMIN_ADJUSTMENT" && original.source_table === "penalties")) {
+    throw conflict("Penalty conversions and waivers require separate review before correction.");
+  }
+  if (original.transaction_type === "PENALTY_PAYMENT") {
+    await guardPoolCorrection(client, original.cycle_id, original.cycle_month_id, "PENALTY");
   }
   if (original.transaction_type === "GROUP_EXPENSE") {
     await guardExpenseChange(client, original.cycle_id, original.cycle_month_id);
@@ -155,6 +173,9 @@ export async function reverseLedgerTransaction(client, {
     ]
   );
   const reversal = tx.rows[0];
+  if (original.transaction_type === "PENALTY_PAYMENT") {
+    await reversePenaltyPayment(client, original, { postedBy, reason, req });
+  }
 
   for (const entry of entries.rows) {
     await client.query(

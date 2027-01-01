@@ -1,3 +1,4 @@
+import { repaymentConflict } from "../../services/repaymentConflict.js";
 import { monthlyBalances } from "../../services/monthlyBalances.js";
 import { getPagination, paginationMeta } from "../../utils/pagination.js";
 import { requireReview } from "../reviews/routes.js";
@@ -403,7 +404,7 @@ loansRouter.post("/repayments", requireRole("ADMIN"), validate(z.object({
     if (result.replayed) res.set("Idempotency-Replayed", "true");
     res.status(result.status).json(result.body);
   } catch (error) {
-    next(error);
+    next(await repaymentConflict(error, query, req.body));
   }
 });
 

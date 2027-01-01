@@ -86,7 +86,7 @@ export function PersonalShareout({ apiClient }) {
           <p>{payment(member)}</p>
           <details><summary>View calculation</summary><Breakdown member={member} /></details>
           {summary.eligible_member_count > 0 && Number(summary.total_group_surplus) >= 0 && <p>The group surplus of {money(summary.total_group_surplus)} is split equally among {summary.eligible_member_count} eligible cycle participants before individual deductions.</p>}
-          <p>Social fund, membership fees and assessed penalties earn interest together. The equal allocation includes any rounding adjustment assigned by the service.</p>
+          <p>Social fund, membership fees and valid penalties earn interest together. Penalties count from the assessment month, excluding waived balances and reversals. Payments and conversions do not add a second charge. The equal allocation includes any rounding adjustment assigned by the service.</p>
           <div className="flex flex-wrap gap-2 print:hidden">
             <Button onClick={download}>Download statement CSV</Button>
             <Button variant="secondary" onClick={() => window.print()}>Print statement</Button>

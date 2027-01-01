@@ -217,12 +217,14 @@ function messageFor(input, context = {}) {
     case "PENALTY_PAYMENT_POSTED":
       return {
         title: `${name} penalty payment posted`,
-        message: `${name}'s penalty payment${metadata.amount ? " of " + money(metadata.amount) : ""} was posted for ${month}.`,
+        message: `${name}'s penalty payment${metadata.amount ? " of " + money(metadata.amount) : ""} was posted for ${month}.` +
+          (metadata.assessmentMonth ? ` Assessed in Month ${metadata.assessmentMonth}.` : "") +
+          (metadata.outstanding != null ? ` Balance after payment: ${money(metadata.outstanding)}.` : ""),
       };
     case "PENALTY_CONVERTED_TO_LOAN":
       return {
         title: `${name} penalty converted to loan`,
-        message: `${name}'s ${money(Number(metadata.amountAssessed || 0) - Number(metadata.amountPaid || 0))} penalty was converted to a loan for ${month}.`,
+        message: `${name}'s ${money(metadata.amount ?? (Number(metadata.amountAssessed || 0) - Number(metadata.amountPaid || 0)))} penalty was converted to a loan for ${month}.`,
       };
     case "COMMON_INTEREST_POSTED":
       return {
@@ -232,7 +234,8 @@ function messageFor(input, context = {}) {
     case "MONTHLY_CLOSING_COMPLETED":
       return {
         title: `${month} closing completed`,
-        message: `${month} closing has been completed${metadata.locked ? " and locked" : ""}.`,
+        message: `${month} closing has been completed${metadata.locked ? " and locked" : ""}.` +
+          (metadata.automaticPenalties ? ` Automatic penalties total ${money(metadata.automaticPenaltyAmount)} across ${metadata.automaticPenalties} ${metadata.automaticPenalties === 1 ? "assessment" : "assessments"}. View the penalties report for details.` : ""),
       };
     default:
       return { title: input.title, message: input.message };

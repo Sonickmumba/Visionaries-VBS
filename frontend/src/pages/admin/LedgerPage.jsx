@@ -85,9 +85,21 @@ export function ledgerQuery({ filters = {}, page = 1, limit = 50 }) {
   return `/ledger?${params.toString()}`;
 }
 
+function penaltyRestriction(tx) {
+  if (tx?.transaction_type === "PENALTY_ASSESSMENT") return "Reverse unpaid assessments from Penalties.";
+  if (tx?.transaction_type === "CONVERTED_PENALTY_LOAN" ||
+      (tx?.transaction_type === "ADMIN_ADJUSTMENT" && tx.source_table === "penalties")) {
+    return "Penalty conversions and waivers require separate review.";
+  }
+  if (tx?.transaction_type === "PENALTY_PAYMENT" && tx.cycle_month_status === "LOCKED") {
+    return "This payment belongs to a locked month.";
+  }
+}
+
 export function validateLedgerReversal({ transaction, reason }) {
   const errors = {};
   if (!transaction?.id) errors.transaction = "Choose a ledger transaction.";
+  if (penaltyRestriction(transaction)) errors.transaction = penaltyRestriction(transaction);
   if (transaction?.is_reversal) errors.transaction = "Reversal records cannot be reversed again.";
   if (!String(reason || "").trim() || String(reason || "").trim().length < 3) errors.reason = "Enter a reversal reason.";
   return errors;
@@ -195,7 +207,8 @@ function LedgerDetail({
   const totalDebits = entries.reduce((sum, entry) => sum + Number(entry.debit || 0), 0);
   const totalCredits = entries.reduce((sum, entry) => sum + Number(entry.credit || 0), 0);
   const reversed = Boolean(reversal);
-  const canReverse = role === "ADMIN" && !selected.is_reversal && !reversed;
+  const restriction = role === "ADMIN" && !reversed && penaltyRestriction(selected);
+  const canReverse = role === "ADMIN" && !selected.is_reversal && !reversed && !restriction;
 
   return (
     <section className="ledger-detail grid gap-3.5">
@@ -246,6 +259,10 @@ function LedgerDetail({
         <DetailValue label="Balanced" value={Math.round(totalDebits * 100) === Math.round(totalCredits * 100) ? "Yes" : "No"} />
         <DetailValue label="Linked Reversal" value={reversal ? `${dateOnly(reversal.posted_at)} - ${reversal.reversal_reason || "No reason"}` : "-"} />
       </div>
+      {restriction && <Alert tone="warning" title="Reversal unavailable">{restriction}</Alert>}
+      {canReverse && selected.transaction_type === "PENALTY_PAYMENT" && (
+        <p>Reversing this payment removes {money(selected.amount)} from the pool and restores the same amount to the outstanding penalty.</p>
+      )}
       {canReverse ? (
         <Textarea
           label="Reversal reason"

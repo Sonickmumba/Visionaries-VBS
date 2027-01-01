@@ -171,3 +171,31 @@ describe("penalty screens", () => {
     expect(css).toContain("@media (max-width: 767px)");
   });
 });
+
+describe("penalty payment precision", () => {
+  it.each([["50.00", "49.99", "0.01"], ["0.30", "0.10", "0.20"]])(
+    "accepts the exact last instalment on %s", async (amount_assessed, amount_paid, amount) => {
+      const row = { ...penalty, amount_assessed, amount_paid, status:"PARTIALLY_PAID" };
+      const penaltiesApi = vi.fn();
+      await payPenalty({penalty:row, amount, penaltiesApi});
+      expect(penaltiesApi).toHaveBeenCalledWith(`/penalties/${row.id}/pay`, {
+        method:"POST", body:{amount:Number(amount)},
+      });
+    }
+  );
+
+  it("rejects excess precision, overflow and overpayment before submission", () => {
+    for (const amount of ["0.001", "1.234", "1000000000000", "100.01"]) {
+      expect(validatePenaltyPayment({penalty, amount}).paymentAmount).toBeTruthy();
+    }
+    expect(validatePenaltyAssessment({amount:"50.005"}, context).amount).toBeTruthy();
+  });
+});
+
+it("sends the displayed receipt period separately from the assessment month", async () => {
+  const penaltiesApi = vi.fn();
+  await payPenalty({penaltiesApi,amount:"50",penalty:{...penalty,cycle_month_id:"aug",payment_month:{id:"sep",number:3}}});
+  expect(penaltiesApi).toHaveBeenCalledWith(`/penalties/${penalty.id}/pay`,{
+    method:"POST",body:{amount:50,paymentMonthId:"sep"},
+  });
+});

@@ -342,7 +342,9 @@ export function MemberStatementPage({
                   <DetailValue label="Loan Interest Assessed" value={money(focusedStatement?.totals?.loan_interest_assessed)} />
                   <DetailValue label="Loan Interest Paid" value={money(focusedStatement?.totals?.loan_interest_repaid)} />
                   <DetailValue label="Common Interest" value={money(focusedStatement?.totals?.common_interest)} />
-                  <DetailValue label="Penalties" value={money(focusedStatement?.totals?.penalties)} />
+                  <DetailValue label="Penalties assessed" value={money(focusedStatement?.totals?.penalties)} />
+                  <DetailValue label="Penalties collected" value={money(focusedStatement?.totals?.penalties_paid)} />
+                  <DetailValue label="Penalties outstanding" value={money(focusedStatement?.totals?.penalties_outstanding)} />
                 </div>
               </section>
 
@@ -384,7 +386,8 @@ export function MemberStatementPage({
                         <DetailValue label="Savings" value={money(snapshot.accumulated_savings || snapshot.closing_savings_balance)} />
                         <DetailValue label="Loan" value={money(snapshot.closing_loan_balance || snapshot.outstanding_loan_balance)} />
                         <DetailValue label="Common Interest" value={money(snapshot.common_interest_due || snapshot.common_interest_balance)} />
-                        <DetailValue label="Penalty" value={money(snapshot.penalty_due || snapshot.penalty_balance)} />
+                        <DetailValue label="Penalties assessed" value={money(snapshot.penalties_assessed)} />
+                        <DetailValue label="Penalties collected" value={money(snapshot.penalties_paid)} />
                       </div>
                     </article>
                   )) : <p className="muted">No monthly snapshots found.</p>}
@@ -438,7 +441,9 @@ export function MemberStatementPage({
               <DetailValue label="Loan Interest Assessed" value={money(focusedStatement?.totals?.loan_interest_assessed)} />
               <DetailValue label="Loan Interest Paid" value={money(focusedStatement?.totals?.loan_interest_repaid)} />
               <DetailValue label="Common Interest" value={money(focusedStatement?.totals?.common_interest)} />
-              <DetailValue label="Penalties" value={money(focusedStatement?.totals?.penalties)} />
+              <DetailValue label="Penalties assessed" value={money(focusedStatement?.totals?.penalties)} />
+                  <DetailValue label="Penalties collected" value={money(focusedStatement?.totals?.penalties_paid)} />
+                  <DetailValue label="Penalties outstanding" value={money(focusedStatement?.totals?.penalties_outstanding)} />
             </div>
           </section>
 
@@ -460,13 +465,14 @@ export function MemberStatementPage({
               <Badge text={`${snapshots.length} records`} tone="blue" />
             </div>
             <DataTable
-              columns={["Month", "Savings", "Loan", "Common Interest", "Penalty", "Compliance"]}
+              columns={["Month", "Savings", "Loan", "Common Interest", "Penalties assessed", "Penalties collected", "Compliance"]}
               rows={snapshots.map((snapshot) => [
                 snapshot.month_number ? `Month ${snapshot.month_number}` : dateOnly(snapshot.created_at),
                 money(snapshot.accumulated_savings || snapshot.closing_savings_balance),
                 money(snapshot.closing_loan_balance || snapshot.outstanding_loan_balance),
                 money(snapshot.common_interest_due || snapshot.common_interest_balance),
-                money(snapshot.penalty_due || snapshot.penalty_balance),
+                money(snapshot.penalties_assessed),
+                money(snapshot.penalties_paid),
                 <Badge text={titleCase(snapshot.borrowing_compliance_status || snapshot.compliance_status)} tone={transactionTone(snapshot.borrowing_compliance_status)} />,
               ])}
               empty="No monthly snapshots found."

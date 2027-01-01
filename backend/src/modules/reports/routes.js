@@ -1,3 +1,5 @@
+import { decimal } from "../../services/precision.js";
+import { periodPenalties, penaltyColumns, penaltySummary, due, memberPenaltyBalance, periodMemberBalance } from "../../services/penaltyReport.js";
 import { monthlyPoolReport } from "../../services/commonInterestService.js";
 import { getCycleFinancialPosition, poolMonthOrder } from "../../services/commonInterestService.js";
 import { csvEscape } from "../../utils/csv.js";
@@ -108,8 +110,8 @@ reportsRouter.get("/dashboard", requireRole("ADMIN", "AUDITOR"), async (req, res
         COALESCE(SUM(CASE WHEN lt.transaction_type IN ('LOAN_DISBURSEMENT','LOAN_TOP_UP','CONVERTED_PENALTY_LOAN','LOAN_INTEREST_ASSESSMENT') AND rev.id IS NULL THEN lt.amount ELSE 0 END),0)
           - COALESCE(SUM(CASE WHEN lt.transaction_type IN ('PRINCIPAL_REPAYMENT','LOAN_INTEREST_REPAYMENT') AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS loans,
         COALESCE(SUM(CASE WHEN lt.transaction_type = 'COMMON_INTEREST_ASSESSMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS common_interest,
-        COALESCE(SUM(CASE WHEN lt.transaction_type = 'PENALTY_ASSESSMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0)
-          - COALESCE(SUM(CASE WHEN lt.transaction_type = 'PENALTY_PAYMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS penalties
+        (SELECT row_to_json(summary) FROM
+          (SELECT ${penaltySummary} FROM penalties p WHERE p.cycle_id=$1) summary) AS penalty_summary
        FROM ledger_transactions lt
        LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id = lt.id
        WHERE lt.cycle_id = $1 AND lt.is_reversal = FALSE`,
@@ -179,7 +181,7 @@ reportsRouter.get("/dashboard", requireRole("ADMIN", "AUDITOR"), async (req, res
       data: {
         cycle: cycle.rows[0],
         cycleMonth: cycleMonth.rows[0] || null,
-        totals: totals.rows[0],
+        totals: { ...totals.rows[0], penalties: totals.rows[0].penalty_summary?.outstanding ?? totals.rows[0].penalties },
         financialPosition,
         activeMembers: overview.rows[0].active_members,
         monthCount: overview.rows[0].month_count,
@@ -243,7 +245,8 @@ reportsRouter.get("/member-statement/:cycleMemberId", requireCycleMemberAccessFr
         COALESCE(SUM(CASE WHEN lt.transaction_type = 'COMMON_INTEREST_ASSESSMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS common_interest,
         COALESCE(SUM(CASE WHEN lt.transaction_type = 'COMMON_INTEREST_PAYMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS common_interest_paid,
         COALESCE(SUM(CASE WHEN lt.transaction_type = 'PENALTY_ASSESSMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS penalties,
-        COALESCE(SUM(CASE WHEN lt.transaction_type = 'PENALTY_PAYMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS penalties_paid
+        COALESCE(SUM(CASE WHEN lt.transaction_type = 'PENALTY_PAYMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS penalties_paid,
+        coalesce(${req.query.cycleMonthId ? periodMemberBalance : memberPenaltyBalance},0) AS penalties_outstanding
        FROM ledger_transactions lt
        LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id = lt.id
        WHERE lt.cycle_member_id = $1${totalsMonthFilter}
@@ -323,7 +326,8 @@ reportsRouter.get("/member-statement", async (req, res, next) => {
         COALESCE(SUM(CASE WHEN lt.transaction_type = 'COMMON_INTEREST_ASSESSMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS common_interest,
         COALESCE(SUM(CASE WHEN lt.transaction_type = 'COMMON_INTEREST_PAYMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS common_interest_paid,
         COALESCE(SUM(CASE WHEN lt.transaction_type = 'PENALTY_ASSESSMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS penalties,
-        COALESCE(SUM(CASE WHEN lt.transaction_type = 'PENALTY_PAYMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS penalties_paid
+        COALESCE(SUM(CASE WHEN lt.transaction_type = 'PENALTY_PAYMENT' AND rev.id IS NULL THEN lt.amount ELSE 0 END),0) AS penalties_paid,
+        coalesce(${req.query.cycleMonthId ? periodMemberBalance : memberPenaltyBalance},0) AS penalties_outstanding
        FROM ledger_transactions lt
        LEFT JOIN ledger_transactions rev ON rev.reversed_transaction_id = lt.id
        WHERE lt.cycle_member_id = $1${cycleMonthFilter}
@@ -519,17 +523,22 @@ reportsRouter.get("/declarations", async (req, res, next) => {
   }
 });
 
+function penaltyTotals(rows) {
+  const fields = { opening:"opening_due", assessed:"amount_assessed", paid:"amount_paid",
+    waived:"waived_amount", converted:"converted_amount", outstanding:"outstanding_amount" };
+  return Object.fromEntries(Object.entries(fields).map(([key, field]) => [key,
+    rows.reduce((sum,row) => row.status === "REVERSED" ? sum : sum.plus(row[field] ?? 0), decimal(0)).toNumber()
+  ]));
+}
+
 reportsRouter.get("/penalties", async (req, res, next) => {
   try {
     const { cycle, cycleMonth } = await resolveReportContext(req);
     if (!cycle) return res.json({ data: { cycle: null, cycleMonth: null, rows: [], totals: {} } });
     if (req.query.cycleMemberId) await ensureCycleMemberAccess(req, req.query.cycleMemberId);
-    const params = [cycle.id];
+    const periodId = req.query.cycleMonthId || cycleMonth?.id;
+    const params = periodId ? [cycle.id,periodId] : [cycle.id];
     let where = "WHERE p.cycle_id = $1";
-    if (req.query.cycleMonthId || cycleMonth?.id) {
-      params.push(req.query.cycleMonthId || cycleMonth.id);
-      where += ` AND p.cycle_month_id = $${params.length}`;
-    }
     if (req.query.cycleMemberId) {
       params.push(req.query.cycleMemberId);
       where += ` AND p.cycle_member_id = $${params.length}`;
@@ -543,9 +552,9 @@ reportsRouter.get("/penalties", async (req, res, next) => {
       where += ` AND m.user_id = $${params.length}`;
     }
     const rows = await query(
-      `SELECT p.*, pt.name AS penalty_type, m.member_code, m.first_name, m.last_name, cmn.month_number,
-        (p.amount_assessed - p.amount_paid) AS outstanding_amount
-       FROM penalties p
+      `${periodId ? periodPenalties : ""} SELECT p.*, pt.name AS penalty_type, m.member_code, m.first_name, m.last_name, cmn.month_number,
+        ${penaltyColumns(periodId)}
+       FROM ${periodId ? "period_penalties" : "penalties"} p
        JOIN penalty_types pt ON pt.id = p.penalty_type_id
        JOIN cycle_members cm ON cm.id = p.cycle_member_id
        JOIN members m ON m.id = cm.member_id
@@ -554,12 +563,7 @@ reportsRouter.get("/penalties", async (req, res, next) => {
        ORDER BY p.assessed_at DESC`,
       params
     );
-    const totals = rows.rows.reduce((acc, row) => ({
-      assessed: acc.assessed + Number(row.amount_assessed || 0),
-      paid: acc.paid + Number(row.amount_paid || 0),
-      outstanding: acc.outstanding + Number(row.outstanding_amount || 0),
-      converted: acc.converted + (row.status === "CONVERTED_TO_LOAN" ? Number(row.amount_assessed || 0) : 0),
-    }), { assessed: 0, paid: 0, outstanding: 0, converted: 0 });
+    const totals = penaltyTotals(rows.rows);
     return sendReport(req, res, { data: { cycle, cycleMonth, rows: rows.rows, totals } }, { filename: "penalty-report" });
   } catch (error) {
     next(error);
@@ -584,7 +588,7 @@ reportsRouter.get("/converted-penalties", async (req, res, next) => {
     }
     const rows = await query(
       `SELECT p.*, pt.name AS penalty_type, m.member_code, m.first_name, m.last_name, cmn.month_number,
-        ld.amount AS converted_loan_amount, ld.ledger_transaction_id AS converted_loan_ledger_transaction_id
+        p.amount_assessed-p.amount_paid AS converted_amount, ld.amount AS converted_loan_amount, ld.ledger_transaction_id AS converted_loan_ledger_transaction_id
        FROM penalties p
        JOIN penalty_types pt ON pt.id = p.penalty_type_id
        JOIN cycle_members cm ON cm.id = p.cycle_member_id
@@ -596,8 +600,8 @@ reportsRouter.get("/converted-penalties", async (req, res, next) => {
       params
     );
     const totals = rows.rows.reduce((acc, row) => ({
-      converted: acc.converted + Number(row.amount_assessed || 0),
-      convertedLoanAmount: acc.convertedLoanAmount + Number(row.converted_loan_amount || 0),
+      converted: decimal(acc.converted).plus(row.converted_amount ?? 0).toNumber(),
+      convertedLoanAmount: decimal(acc.convertedLoanAmount).plus(row.converted_loan_amount ?? 0).toNumber(),
     }), { converted: 0, convertedLoanAmount: 0 });
     return sendReport(req, res, { data: { cycle, cycleMonth, rows: rows.rows, totals } }, { filename: "converted-penalty-report" });
   } catch (error) {
@@ -666,12 +670,19 @@ reportsRouter.get("/group-surplus", async (req, res, next) => {
       opening_balance: row.openingBalance,
       social_fund_collected: row.socialFundCollected,
       membership_collected: row.membershipCollected,
-      penalties_collected: row.penaltiesCollected,
+      penalties_collected: row.penaltiesCollected, // Legacy API field used by share-out.
+      penalties_assessed: row.penaltyReview.assessed,
+      penalties_paid: row.penaltyReview.paid,
+      penalties_waived: row.penaltyReview.waived,
+      penalty_basis: row.penaltyBasis,
       net_posted_expenses: row.netPostedExpenses,
       interest_earned: row.interestEarned,
       closing_balance: row.closingBalance,
     }));
-    return sendReport(req, res, { data: { cycle, rows, totals: schedule.totals } }, { filename: "group-surplus-report" });
+    return sendReport(req, res, { data: { cycle, rows, totals: schedule.totals } }, {
+      filename: "group-surplus-report",
+      columns: Object.keys(rows[0] || {}).filter(key => key !== "penalties_collected"),
+    });
   } catch (error) {
     next(error);
   }
@@ -843,10 +854,13 @@ reportsRouter.get("/center", async (req, res, next) => {
           COALESCE(b.loan_interest_repaid,0) AS loan_interest_repaid,
           COALESCE(b.common_interest,0) AS common_interest,
           COALESCE(b.penalties,0) AS penalties,
-          COALESCE(b.penalties_paid,0) AS penalties_paid
+          COALESCE(b.penalties_paid,0) AS penalties_paid, coalesce(pb.balance,0) AS penalties_outstanding
          FROM cycle_members cm
          JOIN members m ON m.id=cm.member_id
          LEFT JOIN balances b ON b.cycle_member_id=cm.id
+         LEFT JOIN (SELECT p.cycle_member_id, sum(${due}) AS balance FROM penalties p
+           WHERE p.cycle_id=$1 ${selectedMemberId ? "AND p.cycle_member_id=$2" : ""}
+           GROUP BY p.cycle_member_id) pb ON pb.cycle_member_id=cm.id
          LEFT JOIN (
            SELECT cycle_member_id, SUM(savings_residual) AS savings, SUM(loan_residual) AS loan
            FROM monthly_interest_residuals WHERE cycle_id=$1
@@ -922,17 +936,18 @@ reportsRouter.get("/center", async (req, res, next) => {
       )).rows;
     } else if (report === "penalties") {
       rows = (await query(
-        `SELECT p.cycle_member_id, p.amount_assessed, p.amount_paid, p.status, pt.name AS penalty_type, m.member_code, m.first_name, m.last_name, cmn.month_number,
-          (p.amount_assessed - p.amount_paid) AS outstanding_amount
-         FROM penalties p
+        `${monthId ? periodPenalties : ""} SELECT p.cycle_member_id, p.amount_assessed, p.amount_paid, p.status, pt.name AS penalty_type, m.member_code, m.first_name, m.last_name, cmn.month_number,
+          ${monthId ? "p.opening_due" : "0 AS opening_due"}, ${penaltyColumns(monthId)}
+         FROM ${monthId ? "period_penalties" : "penalties"} p
          JOIN penalty_types pt ON pt.id = p.penalty_type_id
          JOIN cycle_members cm ON cm.id = p.cycle_member_id
          JOIN members m ON m.id = cm.member_id
          JOIN cycle_months cmn ON cmn.id = p.cycle_month_id
-         WHERE p.cycle_id = $1 ${monthId ? "AND p.cycle_month_id = $2" : ""}
+         WHERE p.cycle_id = $1
          ORDER BY p.assessed_at DESC`,
         monthId ? [cycle.id, monthId] : [cycle.id]
       )).rows;
+      totals = penaltyTotals(rows);
     } else {
       const dashboardTotals = await query(
         `SELECT

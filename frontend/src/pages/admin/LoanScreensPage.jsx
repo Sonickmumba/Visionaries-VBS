@@ -463,7 +463,7 @@ export function LoanScreensPage({
       if (repaymentForm.cycleMemberId) await loadMemberLedger(repaymentForm.cycleMemberId);
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
-      else setError(financialMessages[financialError(err)]);
+      else setErrors({ repayment: err.code === "REPAYMENT_EXCESS" ? err.message : financialMessages[financialError(err)] });
     } finally {
       setBusy("");
     }
@@ -735,7 +735,8 @@ export function LoanScreensPage({
         )}
       >
         <form onSubmit={submitRepayment}>
-          <RepaymentForm form={repaymentForm} setForm={setRepaymentForm} context={{...context,members:repaymentMembers}} errors={errors} />
+          {errors.repayment && <p role="alert" className="font-semibold text-red-800">{errors.repayment}</p>}
+          <RepaymentForm form={repaymentForm} setForm={update => { setErrors({}); setRepaymentForm(update); }} context={{...context,members:repaymentMembers}} errors={errors} />
         </form>
       </Modal>
     </Page>

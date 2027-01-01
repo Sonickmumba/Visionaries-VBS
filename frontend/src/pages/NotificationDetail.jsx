@@ -9,6 +9,7 @@ const amounts = {
   loan_interest_repayment_amount:"Interest repayment", common_interest_payment_amount:"Common interest payment",
   other_obligation_amount:"Other obligations", requested_amount:"Requested", approved_amount:"Approved",
   principal_amount:"Principal", interest_amount:"Interest", amount_assessed:"Assessed", amount_paid:"Paid",
+  outstanding_amount:"Currently outstanding", waived_amount:"Waived", converted_amount:"Converted to loan",
   unborrowed_money:"Unborrowed money", common_interest_pool:"Common interest pool",
   total_net_shareout:"Net share-out", total_group_surplus:"Group surplus",
 };
@@ -56,13 +57,15 @@ export function NotificationDetail({ event, api, onBack, onRelated, onLoaded, sa
       <dl className="financial-breakdown">
         {data.first_name && <div><dt>Member</dt><dd>{data.first_name} {data.last_name}</dd></div>}
         <div><dt>Current status</dt><dd className="capitalize">{label(data.status)}</dd></div>
+        {data.assessment_month != null && <div><dt>Assessment month</dt><dd>Month {data.assessment_month}</dd></div>}
+        {data.penalty_status && <div><dt>Penalty status</dt><dd className="capitalize">{label(data.penalty_status)}</dd></div>}
         {data.category_name && <div><dt>Category</dt><dd>{data.category_name}</dd></div>}
         {Object.entries({contribution_type:"Contribution",transaction_type:"Transaction",original_type:"Original transaction",penalty_type:"Penalty",origin_type:"Origin",
           allocation_method:"Allocation method",run_number:"Run",eligible_member_count:"Eligible members"})
           .map(([key,name]) => data[key] != null && <div key={key}><dt>{name}</dt>
             <dd className="capitalize">{label(String(data[key]))}</dd></div>)}
-        {Object.entries(amounts).map(([key,name]) => data[key] != null &&
-          <div key={key}><dt>{name}</dt><dd>{money(data[key])}</dd></div>)}
+        {Object.entries(amounts).map(([key,name]) => data[key] != null && (!(key === "waived_amount" || key === "converted_amount") || Number(data[key]) > 0) &&
+          <div key={key}><dt>{key === "amount" && data.penalty_status ? "Transaction amount" : name}</dt><dd>{money(data[key])}</dd></div>)}
       </dl>
       {Object.entries(references).map(([key,name]) => data[key] &&
         <p key={key} className="mt-3 text-sm">{name}<br/><code className="break-all">{data[key]}</code></p>)}

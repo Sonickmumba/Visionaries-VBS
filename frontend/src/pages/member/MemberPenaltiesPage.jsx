@@ -1,4 +1,5 @@
-import { penaltyDue } from "../../utils/penaltyDisplay.js";
+import { PenaltyHistory } from "../../components/PenaltyHistory.jsx";
+import { penaltyDue, penaltyBreakdown } from "../../utils/penaltyDisplay.js";
 import { money } from "../../utils/money.js";
 import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Banknote, ClipboardList, FileText, Gauge, PiggyBank, Receipt, RefreshCw } from "lucide-react";
@@ -70,6 +71,7 @@ function MemberPenaltiesMobileHero({ summary, activeMembership, setPage }) {
 
       <div className="member-penalties-hero-strip">
         <DetailValue label="Paid" value={money(summary.paid)} />
+        <DetailValue label="Waived" value={money(summary.waived)} />
         <DetailValue label="Converted" value={money(summary.converted)} />
       </div>
     </section>
@@ -104,22 +106,19 @@ export function memberPenaltySummary(data) {
   if (data?.summary?.outstanding != null) {
     const { assessed, paid, outstanding, converted, total } = data.summary;
     return { assessed:Number(assessed), paid:Number(paid), outstanding:Number(outstanding),
-      converted:Number(converted), count:Number(total), totalDue:totals.penaltyDue };
+      waived:Number(data.summary.waived ?? 0), converted:Number(converted), count:Number(total), totalDue:totals.penaltyDue };
   }
   return {
-    assessed: penalties.reduce((sum, penalty) => sum + Number(penalty.amount_assessed || 0), 0),
-    paid: penalties.reduce((sum, penalty) => sum + Number(penalty.amount_paid || 0), 0),
-    outstanding: penalties.reduce((sum, penalty) => sum + penaltyDue(penalty), 0),
-    converted: penalties.filter((penalty) => penalty.status === "CONVERTED_TO_LOAN").reduce((sum, penalty) => sum + Number(penalty.outstanding_amount ?? Number(penalty.amount_assessed || 0) - Number(penalty.amount_paid || 0)), 0),
+    ...penaltyBreakdown(penalties),
     totalDue: totals.penaltyDue,
     count: penalties.length,
   };
 }
 
-function PenaltyRows({ penalties = [] }) {
+function PenaltyRows({ penalties = [], memberApi }) {
   return (
     <DataTable
-      columns={["Month", "Type", "Assessed", "Paid", "Outstanding", "Status"]}
+      columns={["Month", "Type", "Assessed", "Paid", "Outstanding", "Status", "History"]}
       rows={penalties.map((penalty) => [
         penalty.month_number ? `Month ${penalty.month_number}` : dateOnly(penalty.assessed_at),
         penalty.penalty_name || penalty.penalty_code || "-",
@@ -127,6 +126,7 @@ function PenaltyRows({ penalties = [] }) {
         money(penalty.amount_paid),
         money(penaltyDue(penalty)),
         <Badge text={titleCase(penalty.status)} tone={statusTone(penalty.status)} />,
+        <PenaltyHistory key={penalty.id} penalty={penalty} request={memberApi} />,
       ])}
       empty="No penalties found."
     />
@@ -185,12 +185,13 @@ export function MemberPenaltiesPage({
         </>
       )}
     >
-      {error ? <Alert tone="danger" title="Penalties failed">{error}</Alert> : null}
+      {error ? <Alert tone="danger" title="Penalties failed">{error} <Button onClick={() => load()} disabled={loading}>Refresh account</Button></Alert> : null}
 
-      {loading ? <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft"><Skeleton lines={8} /></section> : !activeMembership ? (
+      {loading ? <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft"><Skeleton lines={8} /></section> : error && !activeMembership ? null : !activeMembership ? (
         <EmptyState title="No active cycle membership" message="Ask an administrator to enroll you into a cycle before penalty details can appear." />
       ) : (
         <>
+          <p className="mb-3 text-sm">Totals cover the full cycle. Open settlement history to see when payments were received or reversed. Waived and converted balances are no longer due as penalties.</p>
           <div className="member-penalties-mobile">
             <MobileScreenShell>
               <MobileHeader
@@ -232,26 +233,29 @@ export function MemberPenaltiesPage({
                   <DetailValue label="Assessed" value={money(summary.assessed)} />
                   <DetailValue label="Paid" value={money(summary.paid)} />
                   <DetailValue label="Outstanding" value={money(summary.outstanding)} />
-                  <DetailValue label="Converted To Loan" value={money(summary.converted)} />
+                  <DetailValue label="Waived" value={money(summary.waived)} />
+        <DetailValue label="Converted To Loan" value={money(summary.converted)} />
                 </div>
               </section>
 
               <section className="member-mobile-section">
                 <div className="member-mobile-section-head">
                   <h2>Penalty Register</h2>
-                  <Badge text={`${penalties.length} records`} tone="blue" />
+                  <Badge text={`${summary.count} records`} tone="blue" />
                 </div>
                 <div className="member-mobile-list">
                   {penalties.length ? penalties.map((penalty) => (
+                    <div key={penalty.id}>
                     <MobileListCard
-                      key={penalty.id}
                       title={penalty.penalty_name || penalty.penalty_code || "Penalty"}
                       subtitle={penalty.month_number ? `Month ${penalty.month_number}` : dateOnly(penalty.assessed_at)}
                       meta={`Assessed ${money(penalty.amount_assessed)} · Paid ${money(penalty.amount_paid)}`}
-                      value={money(penaltyDue(penalty))}
+                      value={`Due ${money(penaltyDue(penalty))}`}
                       status={{ label: titleCase(penalty.status), tone: statusTone(penalty.status) }}
                       icon={FileText}
                     />
+                    <PenaltyHistory penalty={penalty} request={memberApi} />
+                    </div>
                   )) : <p className="muted">No penalties found.</p>}
                 </div>
               </section>
@@ -276,7 +280,8 @@ export function MemberPenaltiesPage({
                 <DetailValue label="Paid" value={money(summary.paid)} />
                 <DetailValue label="Outstanding" value={money(summary.outstanding)} />
                 <DetailValue label="Statement Due" value={money(summary.totalDue)} />
-                <DetailValue label="Converted To Loan" value={money(summary.converted)} />
+                <DetailValue label="Waived" value={money(summary.waived)} />
+        <DetailValue label="Converted To Loan" value={money(summary.converted)} />
                 <DetailValue label="Penalty Records" value={summary.count} />
               </div>
             </section>
@@ -284,9 +289,9 @@ export function MemberPenaltiesPage({
             <section className="panel rounded-app border border-mist bg-cream p-4 shadow-soft">
               <div className="panel-head mb-3 flex items-center justify-between gap-3">
                 <h2 className="m-0 text-lg font-extrabold text-charcoal">Penalty Register</h2>
-                <Badge text={`${penalties.length} records`} tone="blue" />
+                <Badge text={`${summary.count} records`} tone="blue" />
               </div>
-              <PenaltyRows penalties={penalties} />
+              <PenaltyRows penalties={penalties} memberApi={memberApi} />
             </section>
           </div>
           {data.pagination?.totalPages > 1 && <nav aria-label="Penalty history" className="my-4 flex items-center justify-between">

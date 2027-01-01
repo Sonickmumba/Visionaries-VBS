@@ -1,3 +1,4 @@
+import { penaltyAmount } from "../../services/penaltyAmounts.js";
 import { enrollParticipant, effectivePeriod, recordTransition } from "../../services/participation.js";
 import { memberImpact, requireCurrentImpact } from "../../services/memberImpact.js";
 import { lockInterestCycle } from "../../services/interestGuard.js";
@@ -339,7 +340,7 @@ cyclesRouter.post("/:cycleId/months/generate", requireRole("ADMIN"), async (req,
 cyclesRouter.post("/:cycleId/penalty-types", requireRole("ADMIN"), validate(z.object({
   code: z.string().min(1),
   name: z.string().min(1),
-  amount: z.number().nonnegative(),
+  amount: penaltyAmount,
   description: z.string().optional().nullable(),
   isConvertibleToLoan: z.boolean().default(true),
 })), async (req, res, next) => {

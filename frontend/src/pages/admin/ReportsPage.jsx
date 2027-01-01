@@ -1,3 +1,4 @@
+import { penaltyBreakdown } from "../../utils/penaltyDisplay.js";
 import { useNotificationReady } from "../../contexts/NotificationDestination.jsx";
 import { PoolFunds } from "../../components/PoolFunds.jsx";
 import { schedules, scheduleFooter, reportGroups } from "./reportSchedules.js";
@@ -49,18 +50,18 @@ export const REPORT_DEFINITIONS = {
   "cycle-summary": {
     label: "Cycle Summary",
     mode: "center",
-    columns: ["Month", "Status", "Savings", "Loans", "Common Interest", "Penalties"],
+    columns: ["Month", "Status", "Savings", "Loans", "Common Interest", "Penalties Assessed"],
   },
   "member-statements": {
     label: "Member Statements",
     mode: "center",
-    columns: ["Member", "Savings", "Savings Interest", "Borrowed", "Loan Interest", "Common Interest", "Penalties", "Action"],
+    columns: ["Member", "Savings", "Savings Interest", "Borrowed", "Loan Interest", "Common Interest", "Penalties Due", "Action"],
     supportsMember: true,
   },
   "monthly-pool": {
     label: "Monthly Pool",
     mode: "center",
-    columns: ["Month", "Status", "Source", "Gross Contributions", "Less Expenses", "Net Pool Funds", "Loans to Date", "Unborrowed", "CI Pool", "Loans Issued (Month)", "Penalties"],
+    columns: ["Month", "Status", "Source", "Gross Contributions", "Less Expenses", "Net Pool Funds", "Loans to Date", "Unborrowed", "CI Pool", "Loans Issued (Month)", "Penalties Assessed"],
   },
   savings: {
     label: "Savings",
@@ -87,7 +88,7 @@ export const REPORT_DEFINITIONS = {
   penalties: {
     label: "Penalties",
     mode: "center",
-    columns: ["Month", "Member", "Type", "Assessed", "Paid", "Outstanding", "Status"],
+    columns: ["Month", "Member", "Type", "Opening due", "Assessed", "Paid", "Waived", "Converted", "Outstanding", "Status"],
     supportsMonth: true,
   },
   "converted-penalties": {
@@ -101,14 +102,14 @@ export const REPORT_DEFINITIONS = {
     label: "Cycle Closing",
     mode: "endpoint",
     endpoint: "/reports/cycle-closing",
-    columns: ["Month", "Month Status", "Closing", "Savings", "Savings Interest", "Loans", "Common Interest", "Penalties"],
+    columns: ["Month", "Month Status", "Closing", "Savings", "Savings Interest", "Loans", "Common Interest", "Penalties Assessed"],
     supportsMonth: true,
   },
   "group-surplus": {
     label: "Group Surplus",
     mode: "endpoint",
     endpoint: "/reports/group-surplus",
-    columns: ["Month", "Opening", "Social Fund", "Membership", "Penalties", "Less Expenses", "Interest", "Closing"],
+    columns: ["Month", "Opening", "Social Fund", "Membership", "Penalties Assessed", "Penalties Collected", "Waived", "Included in Surplus", "Less Expenses", "Interest", "Closing"],
   },
   shareout: {
     label: "Shareout",
@@ -129,10 +130,10 @@ const REPORT_GUIDE = {
   loans: ["Borrowing compliance", "Review cumulative borrowing, repayments, loan interest, and minimum-borrowing shortfalls."],
   "common-interest": ["Interest sharing", "Explain common-interest allocation from compliance status and assigned base."],
   declarations: ["Declaration visibility", "See submitted activity, timing, savings, loan requests, and repayments."],
-  penalties: ["Penalty follow-up", "Monitor assessed, paid, outstanding, waived, or converted penalty balances."],
+  penalties: ["Penalty follow-up", "Month identifies the assessment. For a selected period, opening due is carried in and paid shows receipts in that period."],
   "converted-penalties": ["Conversion audit", "Trace unpaid penalties that became loan balances and retained their origin."],
   "cycle-closing": ["Closing readiness", "Review finalized monthly outputs before cycle reporting and shareout."],
-  "group-surplus": ["Surplus growth", "Track social fund, membership, penalties, posted expenses and interest for equal sharing."],
+  "group-surplus": ["Surplus growth", "Valid assessments earn interest from the assessment month. Waived balances and reversals are excluded. Collections are shown separately. Posted cycles retain their saved basis."],
   shareout: ["Member payout", "Preview accumulated savings, surplus share, deductions, and net shareout."],
 };
 
@@ -192,7 +193,7 @@ export function buildReportRows(rows, report, onSelect, formatAmount = money) {
       formatAmount(row.borrowed),
       formatAmount(row.loan_interest_assessed),
       formatAmount(row.common_interest),
-      formatAmount(reportValue(row, report, "Penalties")),
+      formatAmount(reportValue(row, report, "Penalties Due")),
       <Button type="button" variant="secondary" size="sm" onClick={() => onSelect(row)}>View Details</Button>,
     ]);
   }
@@ -258,8 +259,11 @@ export function buildReportRows(rows, report, onSelect, formatAmount = money) {
       `Month ${row.month_number}`,
       <><strong>{memberName(row)}</strong><br /><span className="muted">{row.member_code}</span></>,
       row.penalty_type,
+      formatAmount(row.opening_due ?? 0),
       formatAmount(row.amount_assessed),
       formatAmount(row.amount_paid),
+      formatAmount(row.waived_amount),
+      formatAmount(row.converted_amount),
       formatAmount(row.outstanding_amount),
       <Badge text={titleCase(row.status)} />,
     ]);
@@ -293,7 +297,10 @@ export function buildReportRows(rows, report, onSelect, formatAmount = money) {
       formatAmount(row.opening_balance),
       formatAmount(row.social_fund_collected),
       formatAmount(row.membership_collected),
-      formatAmount(row.penalties_collected),
+      formatAmount(row.penalties_assessed ?? row.penalties_collected),
+      formatAmount(row.penalties_paid),
+      formatAmount(row.penalties_waived),
+      formatAmount(row.penalty_basis),
       formatAmount(row.net_posted_expenses),
       formatAmount(row.interest_earned),
       formatAmount(row.closing_balance),
@@ -321,8 +328,8 @@ export function buildReportRows(rows, report, onSelect, formatAmount = money) {
 
 function reportValue(row, report, column) {
   if (column === "Member") return [memberName(row), row.member_code].filter(Boolean).join(" · ");
-  if (report === "member-statements" && column === "Penalties") {
-    return combinedDisplayAmount(row.penalties, row.penalties_paid, true);
+  if (report === "member-statements" && column === "Penalties Due") {
+    return row.penalties_outstanding ?? combinedDisplayAmount(row.penalties, row.penalties_paid, true);
   }
   if (report === "declarations" && column === "Repayments") {
     const { principal_repayment_amount: principal, loan_interest_repayment_amount: interest } = row;
@@ -506,7 +513,7 @@ const keyMap = {
       Savings: "total_savings_deposits",
       Loans: "total_loans_issued",
       "Common Interest": "common_interest_pool",
-      Penalties: "total_penalties_assessed",
+      "Penalties Assessed": "total_penalties_assessed",
     },
     "member-statements": {
       Member: "member_code",
@@ -515,7 +522,7 @@ const keyMap = {
       Borrowed: "borrowed",
       "Loan Interest": "loan_interest_assessed",
       "Common Interest": "common_interest",
-      Penalties: "penalties",
+      "Penalties Due": "penalties_outstanding",
     },
     "monthly-pool": {
       Month: "month_number",
@@ -528,7 +535,7 @@ const keyMap = {
       "Loans Issued (Month)": "total_loans_issued",
       Unborrowed: "unborrowed_money",
       "CI Pool": "common_interest_pool",
-      Penalties: "total_penalties_assessed",
+      "Penalties Assessed": "total_penalties_assessed",
     },
     savings: {
       Member: "member_code",
@@ -566,8 +573,11 @@ const keyMap = {
       Month: "month_number",
       Member: "member_code",
       Type: "penalty_type",
+      "Opening due": "opening_due",
       Assessed: "amount_assessed",
       Paid: "amount_paid",
+      Waived: "waived_amount",
+      Converted: "converted_amount",
       Outstanding: "outstanding_amount",
       Status: "status",
     },
@@ -588,14 +598,17 @@ const keyMap = {
       "Savings Interest": "total_savings_interest",
       Loans: "total_loans_issued",
       "Common Interest": "total_common_interest_charged",
-      Penalties: "total_penalties_assessed",
+      "Penalties Assessed": "total_penalties_assessed",
     },
     "group-surplus": {
       Month: "month_number",
       Opening: "opening_balance",
       "Social Fund": "social_fund_collected",
       Membership: "membership_collected",
-      Penalties: "penalties_collected",
+      "Penalties Assessed": "penalties_assessed",
+      "Penalties Collected": "penalties_paid",
+      Waived: "penalties_waived",
+      "Included in Surplus": "penalty_basis",
       "Less Expenses": "net_posted_expenses",
       Interest: "interest_earned",
       Closing: "closing_balance",
@@ -812,6 +825,7 @@ export function ReportsPage({
   const definition = REPORT_DEFINITIONS[report];
   const rows = useMemo(() => matchReportRows(source || [], report, query, sort), [source, report, query, sort]);
   const footer = useMemo(() => scheduleFooter(rows, definition), [rows, definition]);
+  const penaltyStats = useMemo(() => report === "penalties" ? penaltyBreakdown(rows) : null, [report, rows]);
   const totals = useMemo(() => reportTotals({ rows, totals: hasSearch ? {} : data?.totals || {} }), [rows, hasSearch, data]);
   const latestPool = report === "monthly-pool" && !loading && !error
     ? rows.reduce((latest, row) => row.source !== "UPCOMING" && (!latest || row.month_number > latest.month_number)
@@ -895,7 +909,10 @@ export function ReportsPage({
             <Card title="Report Rows" value={loading || error ? "—" : rows.length} note={hasSearch ? "Matching records" : definition.label} icon={FileBarChart} />
             {totals.savings != null && <Card title="Savings" value={<MoneyDisplay value={totals.savings} state={amountState} />} note="Principal or monthly total" icon={PiggyBank} />}
             {totals.loans != null && <Card title="Loans" value={<MoneyDisplay value={totals.loans} state={amountState} />} note="Issued or borrowed" tone="blue" icon={Banknote} />}
-            {totals.charges != null && <Card title="Charges" value={<MoneyDisplay value={totals.charges} state={amountState} />} note="Reported charges or deductions" tone="amber" icon={Scale} />}
+            {penaltyStats && Object.entries(penaltyStats).map(([key,value]) => (
+              <Card key={key} title={key === "paid" ? "Collected" : titleCase(key)} value={<MoneyDisplay value={value} state={amountState} />} note={hasSearch ? "Matching records" : "Excludes reversals"} icon={Scale} />
+            ))}
+            {!penaltyStats && totals.charges != null && <Card title="Charges" value={<MoneyDisplay value={totals.charges} state={amountState} />} note="Reported charges or deductions" tone="amber" icon={Scale} />}
           </div>
 
           <Modal

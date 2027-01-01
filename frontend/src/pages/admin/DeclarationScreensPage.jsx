@@ -328,6 +328,12 @@ function SubmittedDeclarationCards({ declarations, selectedId, busy, onOpen }) {
   );
 }
 
+function missedChargeLabel(item) {
+  if (item.failure_penalty_status) return item.failure_penalty_status.replaceAll("_", " ");
+  if (item.has_failure_penalty) return "PENALTY ASSESSED";
+  return item.failure_penalty_type_id ? "MISSING" : "NO ACTIVE CHARGE";
+}
+
 function MissedDeclarationCards({ members, busy, onAssess, locked }) {
   return (
     <div className="declaration-mobile-cards grid gap-3" aria-label="Missing declaration cards">
@@ -340,11 +346,11 @@ function MissedDeclarationCards({ members, busy, onAssess, locked }) {
               <strong>{memberName(item)}</strong>
               <span>{item.member_code || "Member code unavailable"}</span>
             </div>
-            <Badge text={item.has_failure_penalty ? "PENALTY ASSESSED" : "MISSING"} tone={item.has_failure_penalty ? "green" : "red"} />
+            <Badge text={missedChargeLabel(item)} tone={item.has_failure_penalty ? "green" : "red"} />
           </div>
           <div className="declaration-card-values grid gap-2.5 md:grid-cols-2">
             <DetailValue label="Penalty" value={money(item.failure_penalty_amount)} />
-            <DetailValue label="Status" value={item.has_failure_penalty ? "Assessed" : "Pending"} />
+            <DetailValue label="Status" value={missedChargeLabel(item)} />
           </div>
           <div className="declaration-card-foot flex items-center justify-between gap-2.5">
             <span className="text-xs font-extrabold text-charcoal/75">Failure-to-declare review</span>
@@ -352,11 +358,11 @@ function MissedDeclarationCards({ members, busy, onAssess, locked }) {
               type="button"
               variant={item.has_failure_penalty ? "secondary" : "danger"}
               size="sm"
-              disabled={locked || item.has_failure_penalty}
+              disabled={locked || item.has_failure_penalty || !item.failure_penalty_type_id}
               onClick={() => onAssess(item)}
               loading={busy === `missed-${item.cycle_member_id}`}
             >
-              {item.has_failure_penalty ? "Penalty Assessed" : "Assess Penalty"}
+              {item.has_failure_penalty ? "Already reviewed" : "Assess Penalty"}
             </AdminButton>
           </div>
         </article>
@@ -731,16 +737,16 @@ export function DeclarationScreensPage({
                 memberName(item),
                 item.member_code || "-",
                 money(item.failure_penalty_amount),
-                <Badge text={item.has_failure_penalty ? "PENALTY ASSESSED" : "MISSING"} tone={item.has_failure_penalty ? "green" : "red"} />,
+                <Badge text={missedChargeLabel(item)} tone={item.has_failure_penalty ? "green" : "red"} />,
                 <AdminButton
                   type="button"
                   variant={item.has_failure_penalty ? "secondary" : "danger"}
                   size="sm"
-                  disabled={locked || item.has_failure_penalty}
+                  disabled={locked || item.has_failure_penalty || !item.failure_penalty_type_id}
                   onClick={() => assessMissedPenalty(item)}
                   loading={busy === `missed-${item.cycle_member_id}`}
                 >
-                  {item.has_failure_penalty ? "Penalty Assessed" : "Assess Penalty"}
+                  {item.has_failure_penalty ? "Already reviewed" : "Assess Penalty"}
                 </AdminButton>,
               ])}
               empty="No missing declarations for this month."

@@ -1,11 +1,12 @@
+import { PenaltyHistory } from "../../components/PenaltyHistory.jsx";
 import { FinancialReview } from "../../components/ui/FinancialReview.jsx";
-import { penaltyDue } from "../../utils/penaltyDisplay.js";
+import { penaltyDue, penaltyBreakdown } from "../../utils/penaltyDisplay.js";
 import { financialError, financialMessages } from "../../utils/financialFeedback.js";
-import { AdminButton } from "../../contexts/WorkspaceRole.jsx";
+import { AdminButton, AdminOnly } from "../../contexts/WorkspaceRole.jsx";
 import { TransactionFeedback } from "../../components/ui/index.jsx";
 import { money } from "../../utils/money.js";
 import { PeriodSummary } from "../../contexts/FinancialPeriod.jsx";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   BadgeDollarSign,
@@ -57,8 +58,9 @@ function initials(item) {
     .join("") || "M";
 }
 
-function outstanding(penalty) {
-  return Math.max(0, Number(penalty?.amount_assessed || 0) - Number(penalty?.amount_paid || 0));
+function validPenaltyAmount(value) {
+  return /^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(String(value)) &&
+    Number(value) > 0 && Number(value) < 1e12;
 }
 
 function statusTone(status) {
@@ -77,7 +79,9 @@ export function validatePenaltyAssessment(form, context) {
   if (!context?.cycle?.id || !context?.cycleMonth?.id) errors.context = "Penalty context is not ready.";
   if (!form.cycleMemberId) errors.cycleMemberId = "Choose a member.";
   if (!form.penaltyTypeId) errors.penaltyTypeId = "Choose a penalty type.";
-  if (form.amount !== "" && Number(form.amount) <= 0) errors.amount = "Penalty amount must be greater than zero.";
+  if (form.amount !== "" && !validPenaltyAmount(form.amount)) {
+    errors.amount = Number(form.amount) <= 0 ? "Penalty amount must be greater than zero." : "Enter up to 12 digits and two decimal places.";
+  }
   return errors;
 }
 
@@ -97,7 +101,8 @@ export function validatePenaltyPayment({ penalty, amount }) {
   const value = Number(amount || 0);
   if (!penalty) errors.penalty = "Choose a penalty.";
   if (!Number.isFinite(value) || value <= 0) errors.paymentAmount = "Payment amount must be greater than zero.";
-  if (penalty && value > outstanding(penalty)) errors.paymentAmount = `Payment exceeds outstanding balance of ${money(outstanding(penalty))}.`;
+  else if (!validPenaltyAmount(amount)) errors.paymentAmount = "Enter up to 12 digits and two decimal places.";
+  else if (penalty && value > penaltyDue(penalty)) errors.paymentAmount = `Payment exceeds outstanding balance of ${money(penaltyDue(penalty))}.`;
   return errors;
 }
 
@@ -111,6 +116,10 @@ export async function assessPenalty({ form, context, penaltiesApi = api }) {
   return penaltiesApi("/penalties", { method: "POST", body: penaltyAssessmentPayload({ form, context }) });
 }
 
+function reviewedVersion(penalty) {
+  return penalty.record_version ? { expectedVersion: penalty.record_version } : {};
+}
+
 export async function payPenalty({ penalty, amount, penaltiesApi = api }) {
   const errors = validatePenaltyPayment({ penalty, amount });
   if (Object.keys(errors).length) {
@@ -118,7 +127,7 @@ export async function payPenalty({ penalty, amount, penaltiesApi = api }) {
     error.validationErrors = errors;
     throw error;
   }
-  return penaltiesApi(`/penalties/${penalty.id}/pay`, { method: "POST", body: { amount: Number(amount) } });
+  return penaltiesApi(`/penalties/${penalty.id}/pay`, { method: "POST", body: { ...reviewedVersion(penalty), amount: Number(amount), ...(penalty.payment_month ? {paymentMonthId:penalty.payment_month.id} : {}) } });
 }
 
 export async function convertPenaltyToLoan({ penalty, reason, penaltiesApi = api }) {
@@ -127,7 +136,7 @@ export async function convertPenaltyToLoan({ penalty, reason, penaltiesApi = api
     error.validationErrors = { conversionReason: "Conversion reason is required." };
     throw error;
   }
-  return penaltiesApi(`/penalties/${penalty.id}/convert-to-loan`, { method: "POST", body: { reason: reason.trim() } });
+  return penaltiesApi(`/penalties/${penalty.id}/convert-to-loan`, { method: "POST", body: { ...reviewedVersion(penalty), reason: reason.trim() } });
 }
 
 export async function waivePenaltyById({ penalty, reason, penaltiesApi = api }) {
@@ -136,7 +145,7 @@ export async function waivePenaltyById({ penalty, reason, penaltiesApi = api }) 
     error.validationErrors = { waiveReason: "Waive reason is required." };
     throw error;
   }
-  return penaltiesApi(`/penalties/${penalty.id}/waive`, { method: "POST", body: { reason: reason.trim() } });
+  return penaltiesApi(`/penalties/${penalty.id}/waive`, { method: "POST", body: { ...reviewedVersion(penalty), reason: reason.trim() } });
 }
 
 export async function reversePenaltyById({ penalty, reason, penaltiesApi = api }) {
@@ -145,7 +154,7 @@ export async function reversePenaltyById({ penalty, reason, penaltiesApi = api }
     error.validationErrors = { reverseReason: "Reverse reason is required." };
     throw error;
   }
-  return penaltiesApi(`/penalties/${penalty.id}/reverse`, { method: "POST", body: { reason: reason.trim() } });
+  return penaltiesApi(`/penalties/${penalty.id}/reverse`, { method: "POST", body: { ...reviewedVersion(penalty), reason: reason.trim() } });
 }
 
 function DetailValue({ label, value }) {
@@ -184,7 +193,7 @@ function PenaltyRegisterCards({ penalties, selected, onSelect }) {
             <div className="penalty-avatar grid h-11 w-11 place-items-center rounded-mobile bg-cream text-sm font-black text-emerald" aria-hidden="true">{initials(penalty)}</div>
             <div>
               <strong className="block break-words text-sm font-extrabold text-charcoal">{memberName(penalty)}</strong>
-              <span className="block break-words text-xs font-extrabold text-charcoal/70">{penalty.penalty_name || "Penalty"}</span>
+              <span className="block break-words text-xs font-extrabold text-charcoal/70">{penalty.penalty_name || "Penalty"} · {penalty.cycle_name} · Month {penalty.month_number}</span>
             </div>
             <Badge text={penalty.status} tone={statusTone(penalty.status)} />
           </div>
@@ -226,6 +235,7 @@ function PenaltyTypeCards({ penaltyTypes }) {
 }
 
 function PenaltyDetail({
+  penaltiesApi,
   selected,
   paymentAmount,
   setPaymentAmount,
@@ -243,6 +253,10 @@ function PenaltyDetail({
   onClose,
   busy,
 }) {
+  const locked = selected.month_status === "LOCKED";
+  const payable = canAct(selected) && selected.payment_month &&
+    (selected.payment_month.id === selected.cycle_month_id ||
+      (locked && selected.payment_month.number > selected.month_number));
   return (
     <section className="penalty-detail grid gap-3.5">
       <div className="penalty-detail-hero mb-0 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3">
@@ -250,36 +264,48 @@ function PenaltyDetail({
         <div>
           <span className="text-xs font-black uppercase text-emerald">Penalty Detail</span>
           <h2 className="my-0.5 text-xl font-extrabold text-charcoal">{memberName(selected)}</h2>
-          <p className="m-0 text-sm font-extrabold text-charcoal/75">{selected.penalty_name || "Penalty"} · {dateOnly(selected.assessed_at)}</p>
+          <p className="m-0 text-sm font-extrabold text-charcoal/75">{selected.cycle_name} · {selected.penalty_name || "Penalty"} · {dateOnly(selected.assessed_at)}</p>
         </div>
         <Badge text={selected.status} tone={statusTone(selected.status)} />
       </div>
       <div className="penalty-detail-strip mb-0 grid gap-2.5 md:grid-cols-4">
         <DetailValue label="Assessed" value={money(selected.amount_assessed)} />
         <DetailValue label="Paid" value={money(selected.amount_paid)} />
-        <DetailValue label="Month" value={selected.month_number ?? "—"} />
+        <DetailValue label="Assessment month" value={selected.month_number ?? "—"} />
         <DetailValue label="Outstanding" value={money(penaltyDue(selected))} />
       </div>
       <div className="detail-grid penalty-detail-grid grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         <DetailValue label="Type" value={selected.penalty_name || "-"} />
         <DetailValue label="Assessed" value={money(selected.amount_assessed)} />
         <DetailValue label="Paid" value={money(selected.amount_paid)} />
-        <DetailValue label="Month" value={selected.month_number ?? "—"} />
+        <DetailValue label="Assessment month" value={selected.month_number ?? "—"} />
         <DetailValue label="Outstanding" value={money(penaltyDue(selected))} />
         <DetailValue label="Assessed Date" value={dateOnly(selected.assessed_at)} />
         <DetailValue label="Decision notes" value={selected.notes || "—"} />
       </div>
-      <div className="form-grid four grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-        <CurrencyInput label="Payment amount" value={paymentAmount} onChange={setPaymentAmount} error={errors.paymentAmount} />
-        <Field label="Conversion reason" value={conversionReason} onChange={setConversionReason} error={errors.conversionReason} />
+      <PenaltyHistory key={selected.id} penalty={selected} request={penaltiesApi} />
+      <AdminOnly>
+      {canAct(selected) && <p className="font-bold">{payable
+        ? `Payment will be recorded in Month ${selected.payment_month.number}.`
+        : "No available payment month. Refresh the penalties register."}</p>}
+      {locked && canAct(selected) && <p>The assessment month is locked. Only payments in the current open month are available.</p>}
+      {!locked && canAct(selected) && selected.is_convertible_to_loan === false && <p>This penalty type cannot be converted to a loan.</p>}
+      {canAct(selected) && <div className="form-grid four grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+        {payable && <CurrencyInput label="Payment amount" value={paymentAmount} onChange={setPaymentAmount} error={errors.paymentAmount} />}
+        {!locked && <>
+        {selected.is_convertible_to_loan !== false && <Field label="Conversion reason" value={conversionReason} onChange={setConversionReason} error={errors.conversionReason} />}
         <Field label="Waive reason" value={waiveReason} onChange={setWaiveReason} error={errors.waiveReason} />
-        <Field label="Reverse reason" value={reverseReason} onChange={setReverseReason} error={errors.reverseReason} />
-      </div>
+        {selected.status === "ASSESSED" && <Field label="Reverse reason" value={reverseReason} onChange={setReverseReason} error={errors.reverseReason} />}
+        </>}
+      </div>}
+      </AdminOnly>
       <div className="button-row flex flex-wrap items-center gap-2.5">
-        <AdminButton type="button" onClick={onPay} disabled={!canAct(selected)} loading={busy === "pay"}>Mark Paid</AdminButton>
-        <AdminButton type="button" variant="danger" onClick={onConvert} disabled={!canAct(selected) || outstanding(selected) <= 0} loading={busy === "convert"}>Convert to Loan</AdminButton>
-        <AdminButton type="button" variant="secondary" onClick={onWaive} disabled={!canAct(selected)} loading={busy === "waive"}>Waive</AdminButton>
-        <AdminButton type="button" variant="secondary" icon={RotateCcw} onClick={onReverse} disabled={selected.status !== "ASSESSED" || Number(selected.amount_paid || 0) > 0} loading={busy === "reverse"}>Reverse</AdminButton>
+        {canAct(selected) && <>
+        <AdminButton type="button" onClick={onPay} disabled={!payable || Boolean(busy)} loading={busy === "pay"}>Record payment</AdminButton>
+        <AdminButton type="button" variant="danger" onClick={onConvert} disabled={locked || Boolean(busy) || selected.is_convertible_to_loan === false || !canAct(selected) || penaltyDue(selected) <= 0} loading={busy === "convert"}>Convert to Loan</AdminButton>
+        <AdminButton type="button" variant="secondary" onClick={onWaive} disabled={locked || Boolean(busy) || !canAct(selected)} loading={busy === "waive"}>Waive</AdminButton>
+        <AdminButton type="button" variant="secondary" icon={RotateCcw} onClick={onReverse} disabled={locked || Boolean(busy) || selected.status !== "ASSESSED" || Number(selected.amount_paid || 0) > 0} loading={busy === "reverse"}>Reverse</AdminButton>
+        </>}
         <Button type="button" variant="secondary" onClick={onClose}>Close Detail</Button>
       </div>
     </section>
@@ -327,6 +353,8 @@ export function PenaltyScreensPage({
   initialContext = undefined,
   initialPenaltyTypes = [],
 }) {
+  const latestRequest = useRef(0);
+  const [summary, setSummary] = useState(null);
   const [penalties, setPenalties] = useState(initialPenalties || []);
   const [pagination, setPagination] = useState({ page: 1, totalPages: 1 });
   const [context, setContext] = useState(initialContext || { cycle: null, cycleMonth: null, members: [] });
@@ -348,6 +376,7 @@ export function PenaltyScreensPage({
   const [busy, setBusy] = useState("");
 
   async function loadPenalties(page = pagination.page) {
+    const request = ++latestRequest.current;
     setLoading(true);
     setError("");
     try {
@@ -356,13 +385,16 @@ export function PenaltyScreensPage({
       params.set("limit", "50");
       if (statusFilter) params.set("status", statusFilter);
       const response = await penaltiesApi(`/penalties?${params.toString()}`);
+      if (request !== latestRequest.current) return;
+      if (page > 1 && !response.data?.length) return await loadPenalties(1);
+      setSummary(response.summary);
       setPenalties(response.data || []);
       setPagination(response.pagination || { page, totalPages: 1 });
       setSelected(current => current && (response.data || []).find(item => item.id === current.id) || null);
     } catch (err) {
-      setError(financialMessages[financialError(err, "calculation")]);
+      if (request === latestRequest.current) setError(financialMessages[financialError(err, "calculation")]);
     } finally {
-      setLoading(false);
+      if (request === latestRequest.current) setLoading(false);
     }
   }
 
@@ -389,7 +421,7 @@ export function PenaltyScreensPage({
 
   function choosePenalty(penalty) {
     setSelected(penalty);
-    const remaining = outstanding(penalty);
+    const remaining = penaltyDue(penalty);
     setPaymentAmount(remaining > 0 ? String(remaining) : "");
     setConversionReason("Unpaid penalty converted by admin review");
     setWaiveReason("Waived by admin review");
@@ -400,14 +432,7 @@ export function PenaltyScreensPage({
   }
 
   function openAssessment() {
-    const member = context.members?.[0];
-    const type = penaltyTypes?.[0];
-    setAssessForm({
-      ...ASSESS_FORM,
-      cycleMemberId: member?.cycle_member_id || "",
-      penaltyTypeId: type?.id || "",
-      amount: type?.amount ? String(type.amount) : "",
-    });
+    setAssessForm({ ...ASSESS_FORM });
     setErrors({});
     setModal("assess");
   }
@@ -433,16 +458,29 @@ export function PenaltyScreensPage({
 
   async function runAction(kind, action) {
     if (!selected) return;
+    if (kind === "pay") {
+      const validation = validatePenaltyPayment({penalty:selected, amount:paymentAmount});
+      setErrors(validation);
+      if (Object.keys(validation).length) return;
+      setReview({
+        action:"Penalty payment", subject:memberName(selected),
+        period:`${selected.cycle_name} · Payment in Month ${selected.payment_month.number}`,
+        amounts:[{label:"Outstanding",value:penaltyDue(selected)}, {label:"Payment",value:Number(paymentAmount)}],
+        consequence:`Record this payment against ${selected.penalty_name} assessed in Month ${selected.month_number}?`,
+        confirm:() => postDecision(kind,action),
+      });
+      return;
+    }
     const consequences = {
       convert: "Move the unpaid amount to loan debt under the existing loan interest rules?",
-      waive: "Waive this penalty and remove the unpaid amount from collection?",
+      waive: "Waive the unpaid amount and exclude it from group surplus from the assessment month?",
       reverse: "Reverse this assessment in the ledger?"
     };
     if (!consequences[kind]) return postDecision(kind, action);
     setReview({
       action:({convert:"Penalty conversion", waive:"Penalty waiver", reverse:"Penalty reversal"})[kind],
       subject:memberName(selected), period:selected.month_number ? "Month " + selected.month_number : undefined,
-      amounts:[{label:"Outstanding", value:outstanding(selected)}],
+      amounts:[{label:"Outstanding", value:penaltyDue(selected)}],
       consequence:consequences[kind] + " " + ({convert:conversionReason, waive:waiveReason, reverse:reverseReason})[kind],
       confirm:() => postDecision(kind,action)
     });
@@ -466,6 +504,11 @@ export function PenaltyScreensPage({
       await loadPenalties(pagination.page);
     } catch (err) {
       if (err.validationErrors) setErrors(err.validationErrors);
+      else if (err.code === "PENALTY_CHANGED") {
+        setSelected(null);
+        await loadPenalties(pagination.page);
+        setError("This penalty changed after review. Check the latest balance before trying again.");
+      }
       else if (err.reviewId) { setMessage({ reviewId: err.reviewId }); setSelected(null); }
       else setError(financialMessages[financialError(err)]);
     } finally {
@@ -473,17 +516,7 @@ export function PenaltyScreensPage({
     }
   }
 
-  const totals = useMemo(() => {
-    const assessed = penalties.reduce((sum, penalty) => sum + Number(penalty.amount_assessed || 0), 0);
-    const paid = penalties.reduce((sum, penalty) => sum + Number(penalty.amount_paid || 0), 0);
-    const remaining = penalties.reduce((sum, penalty) => sum + penaltyDue(penalty), 0);
-    return {
-      assessed,
-      paid,
-      outstanding: remaining,
-      converted: penalties.filter((penalty) => penalty.status === "CONVERTED_TO_LOAN").length,
-    };
-  }, [penalties]);
+  const totals = useMemo(() => summary ?? penaltyBreakdown(penalties), [summary, penalties]);
 
   return (
     <Page
@@ -501,19 +534,20 @@ export function PenaltyScreensPage({
       {error ? <Alert tone="danger" title="Penalty action failed">{error}</Alert> : null}
       {errors.context ? <Alert tone="danger" title="Penalty context unavailable">{errors.context}</Alert> : null}
 
-      {pagination.totalPages > 1 && <p>Summary for page {pagination.page} of {pagination.totalPages}</p>}
-      <PenaltyHero context={context} totals={totals} count={penalties.length} />
+      <p className="text-sm">All cycles · Totals cover every matching record across all pages. Reversed charges are excluded.</p>
+      <PenaltyHero context={context} totals={totals} count={summary?.total ?? penalties.length} />
 
       <div className="admin-mobile-action-row penalty-mobile-actions-row mobile-only flex gap-2" aria-label="Penalty quick actions">
         <Button type="button" icon={RefreshCw} onClick={() => loadPenalties(pagination.page)} loading={loading}>Refresh</Button>
         <AdminButton type="button" variant="secondary" icon={AlertTriangle} onClick={openAssessment}>Assess</AdminButton>
       </div>
 
-      <div className="metrics penalty-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <Card title="Assessed" value={money(totals.assessed)} note={`${penalties.length} penalties`} tone="amber" icon={AlertTriangle} />
+      <div className="metrics penalty-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+        <Card title="Assessed" value={money(totals.assessed)} note={`${summary?.total ?? penalties.length} penalties`} tone="amber" icon={AlertTriangle} />
         <Card title="Paid" value={money(totals.paid)} note="Collected penalties" icon={Receipt} />
         <Card title="Outstanding" value={money(totals.outstanding)} note="Needs action" tone="red" icon={BadgeDollarSign} />
-        <Card title="Converted" value={totals.converted} note="Penalty loans" tone="blue" icon={Banknote} />
+        <Card title="Waived" value={money(totals.waived)} note="Released balance" icon={Receipt} />
+        <Card title="Converted" value={money(totals.converted)} note="Penalty loans" tone="blue" icon={Banknote} />
       </div>
 
       {review && <FinancialReview {...review} onCancel={() => setReview(null)}
@@ -527,6 +561,7 @@ export function PenaltyScreensPage({
         {selected ? (
           <div className="penalty-detail-modal pr-0.5">
             <PenaltyDetail
+              penaltiesApi={penaltiesApi}
               selected={selected}
               paymentAmount={paymentAmount}
               setPaymentAmount={setPaymentAmount}
@@ -579,9 +614,10 @@ export function PenaltyScreensPage({
               <PenaltyRegisterCards penalties={penalties} selected={selected} onSelect={choosePenalty} />
               <div className="penalty-desktop-table">
                 <DataTable
-                  columns={["Member", "Type", "Assessed", "Paid", "Outstanding", "Status", "Action"]}
+                  columns={["Member", "Cycle / Month", "Type", "Assessed", "Paid", "Outstanding", "Status", "Action"]}
                   rows={penalties.map((penalty) => [
                     memberName(penalty),
+                    `${penalty.cycle_name ?? "—"} · Month ${penalty.month_number ?? "—"}`,
                     penalty.penalty_name,
                     money(penalty.amount_assessed),
                     money(penalty.amount_paid),
@@ -639,7 +675,7 @@ export function PenaltyScreensPage({
         )}
       >
         <form onSubmit={submitAssessment}>
-          <AssessmentForm form={assessForm} setForm={setAssessForm} context={context} penaltyTypes={penaltyTypes} errors={errors} />
+          <AssessmentForm form={assessForm} setForm={setAssessForm} context={context} penaltyTypes={penaltyTypes.filter(type => type.is_active !== false)} errors={errors} />
         </form>
       </Modal>
     </Page>

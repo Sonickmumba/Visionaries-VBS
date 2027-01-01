@@ -1,3 +1,4 @@
+import { penaltyColumns } from "./penaltyReport.js";
 import { visibleNotification } from "./notificationAccess.js";
 
 // Only these projections can be reached from the inbox. No proofs, notes,
@@ -26,12 +27,16 @@ export async function notificationDetail(query, user, id) {
   const table = event?.source_table;
   if (!Object.hasOwn(sources, table)) return null;
   const { fields, group, ledger = [] } = sources[table];
+  const assessment = table === "penalties";
+  const transaction = table === "ledger_transactions";
   const contribution = table === "contribution_payments";
   // Recheck visibility and the original context in the lookup itself. Neither
   // the table nor the record ID is taken from the browser.
   const { rows: [record] } = await query(`
     SELECT s.id, c.name AS cycle_name, t.month_number, m.first_name, m.last_name,
       ${fields}
+      ${assessment || transaction ? `, ${penaltyColumns(false)}` : ""}
+      ${transaction ? ", pt.name AS penalty_type, p.amount_assessed, p.amount_paid, origin.month_number AS assessment_month, p.status AS penalty_status" : ""}
       ${ledger.map(key => `, (SELECT rev.id FROM ledger_transactions rev
         WHERE rev.reversed_transaction_id=s.${key} AND rev.cycle_id=n.cycle_id LIMIT 1)
         AS ${key === "id" ? "reversal_id" : key.replace("ledger_transaction_id","reversal_id")}`).join("")}
@@ -41,6 +46,12 @@ export async function notificationDetail(query, user, id) {
     LEFT JOIN cycle_months t ON t.id=n.cycle_month_id AND t.cycle_id=n.cycle_id
     LEFT JOIN cycle_members cm ON cm.id=n.cycle_member_id AND cm.cycle_id=c.id
     LEFT JOIN members m ON m.id=cm.member_id
+    ${assessment ? "JOIN penalties p ON p.id=s.id" : ""}
+    ${transaction ? `LEFT JOIN penalties p ON s.source_table='penalties' AND p.id=s.source_id
+      AND p.cycle_id=s.cycle_id AND p.cycle_member_id=s.cycle_member_id
+      AND s.transaction_type IN ('PENALTY_PAYMENT','REVERSAL')
+      LEFT JOIN penalty_types pt ON pt.id=p.penalty_type_id AND pt.cycle_id=p.cycle_id
+      LEFT JOIN cycle_months origin ON origin.id=p.cycle_month_id AND origin.cycle_id=p.cycle_id` : ""}
     ${contribution ? "JOIN ledger_transactions l ON l.id=s.ledger_transaction_id AND l.cycle_id=n.cycle_id AND l.cycle_member_id=s.cycle_member_id" : ""}
     WHERE n.id=$3 AND n.source_table=$4 AND ${visibleNotification}
       AND ${group ? "n.cycle_member_id IS NULL" : "s.cycle_member_id IS NOT DISTINCT FROM n.cycle_member_id"}
@@ -48,6 +59,9 @@ export async function notificationDetail(query, user, id) {
         (contribution ? "l" : "s") + ".cycle_month_id=t.id"}
     `, [...params, table]);
   if (!record) return null;
+  if (transaction && !record.penalty_status) {
+    for (const key of ["waived_amount","converted_amount","outstanding_amount"]) delete record[key];
+  }
   if (record.reversed_transaction_id) record.status = "REVERSAL";
   else if (record.reversal_id) record.status = "REVERSED";
   else if (record.principal_reversal_id || record.interest_reversal_id) {

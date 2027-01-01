@@ -113,3 +113,14 @@ describe("ledger screens", () => {
     expect(css).toContain("@media (max-width: 767px)");
   });
 });
+
+it("directs penalty decisions to review while allowing open payment corrections", () => {
+  const check = (transaction_type, overrides = {}) => validateLedgerReversal({
+    transaction: { ...transaction, transaction_type, source_table:"penalties", ...overrides }, reason:"Correction",
+  });
+  expect(check("PENALTY_PAYMENT")).toEqual({});
+  expect(check("PENALTY_PAYMENT", {cycle_month_status:"LOCKED"}).transaction).toMatch(/locked/);
+  for (const type of ["PENALTY_ASSESSMENT","ADMIN_ADJUSTMENT","CONVERTED_PENALTY_LOAN"]) {
+    expect(check(type).transaction).toBeTruthy();
+  }
+});

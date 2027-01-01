@@ -87,6 +87,13 @@ function userStatus(user) {
   return { text: "Active", tone: "green" };
 }
 
+export const closingPresets = [
+  { code: "AUTO_MISSED_REPAYMENT", name: "Missed loan repayment", amount: "200",
+    description: "Opening loan with no principal or loan interest paid. Common interest does not count. Both penalties can apply." },
+  { code: "FAILURE_TO_DECLARE", name: "Failure to declare", amount: "50",
+    description: "No declaration or a declaration marked missed." },
+];
+
 export function validatePenaltyType(form, selectedCycleId) {
   const errors = {};
   if (!selectedCycleId) errors.cycleId = "Select a cycle.";
@@ -788,6 +795,26 @@ export function SettingsPage({
                 <div className="panel-head mb-3 flex items-center justify-between gap-3"><h2 className="m-0 text-lg font-extrabold text-charcoal">Add Penalty Type</h2></div>
                 <fieldset className="min-w-0" disabled={locked("penalty")}>
                 <form id="penalty-type-form" onChangeCapture={() => {setDirty("penalty"); setMessage("");}} onSubmit={submitPenaltyType} className="settings-form mb-5 grid gap-3.5">
+                  <div className="grid gap-2 text-sm">
+                    <strong>Automatic penalties at monthly closing</strong>
+                    <p>Choose a preset to fill the form. Review the amount and save to enable it for this cycle. Existing types are managed below.</p>
+                    {closingPresets.map(preset => {
+                      const existing = context.penaltyTypes?.find(type => type.code === preset.code);
+                      return <div key={preset.code}>
+                        <Button type="button" size="sm" variant="secondary" disabled={Boolean(existing)}
+                          onClick={() => {
+                            setPenaltyForm({ ...preset, isConvertibleToLoan: false, isActive: true });
+                            setDirty("penalty");
+                            setErrors({});
+                            setMessage("");
+                          }}>
+                          {preset.name} · {existing ? money(existing.amount) : money(preset.amount)}
+                          {existing ? (existing.is_active ? " (active)" : " (disabled)") : ""}
+                        </Button>
+                        <p>{preset.description}</p>
+                      </div>;
+                    })}
+                  </div>
                   <div className="form-grid three grid gap-3 md:grid-cols-3">
                     <Field label="Code" value={penaltyForm.code} onChange={(value) => setPenaltyForm((current) => ({ ...current, code: value }))} error={errors.code} placeholder="LATE_PAYMENT" />
                     <Field label="Name" value={penaltyForm.name} onChange={(value) => setPenaltyForm((current) => ({ ...current, name: value }))} error={errors.name} placeholder="Late payment" />

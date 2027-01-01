@@ -1,3 +1,4 @@
+import { closingPenaltyPlan } from "./penaltyAssessment.js";
 import { decimal } from "./precision.js";
 import { lockInterestCycle } from "./interestGuard.js";
 import { insertRows } from "../db/batch.js";
@@ -51,43 +52,8 @@ export async function executeClosing(client, req) {
     [req.body.cycleId, req.body.cycleMonthId]
   );
 
-  const penaltyType = (await client.query("SELECT * FROM penalty_types WHERE cycle_id = $1 AND code = 'FAILURE_TO_DECLARE' LIMIT 1", [req.body.cycleId])).rows[0];
-  const assessed = penaltyType ? await client.query(
-    `SELECT cycle_member_id FROM penalties WHERE cycle_month_id=$1 AND penalty_type_id=$2 AND status <> 'WAIVED'`,
-    [req.body.cycleMonthId, penaltyType.id]) : { rows: [] };
-  const alreadyAssessed = new Set(assessed.rows.map(row => row.cycle_member_id));
-  const missed = penaltyType ? activeMembers.rows.filter(member =>
-    (!member.declaration_id || member.declaration_status === "MISSED") &&
-    !alreadyAssessed.has(member.cycle_member_id)) : [];
-  const penaltyIds = await postLedgerBatch(client, missed.map(member => ({
-    cycleId: req.body.cycleId,
-    cycleMonthId: req.body.cycleMonthId,
-    cycleMemberId: member.cycle_member_id,
-    transactionType: "PENALTY_ASSESSMENT",
-    amount: penaltyType.amount,
-    description: "Failure to declare penalty",
-    sourceTable: "monthly_closing_runs",
-    sourceId: run.id,
-    postedBy: req.user.id,
-    entries: [
-      { accountType: "PENALTY", debit: penaltyType.amount },
-      { accountType: "ADJUSTMENT", credit: penaltyType.amount },
-    ],
-  })));
-  await insertRows(client, `INSERT INTO penalties
-    (cycle_id, cycle_month_id, cycle_member_id, penalty_type_id, declaration_id,
-     amount_assessed, assessed_by, assessment_ledger_transaction_id, notes)`,
-    missed.map((member,index) => [
-      req.body.cycleId,
-      req.body.cycleMonthId,
-      member.cycle_member_id,
-      penaltyType.id,
-      member.declaration_id || null,
-      penaltyType.amount,
-      req.user.id,
-      penaltyIds[index],
-      "Auto-assessed during monthly closing",
-    ]));
+  const plan = await closingPenaltyPlan(client.query.bind(client), cycle.id, req.body.cycleMonthId, true);
+  const assessments = [];
   const initial = await closingBalances(client, req.body);
   const interest = [];
   const calculations = new Map();
@@ -100,6 +66,9 @@ export async function executeClosing(client, req) {
       current,
     });
 
+    for (const penaltyType of plan(member.cycle_member_id, calculation)) {
+      assessments.push({ member, penaltyType });
+    }
     calculations.set(member.cycle_member_id, calculation);
     if (calculation.savingsInterest > 0 && !member.savings) {
       interest.push({
@@ -138,6 +107,35 @@ export async function executeClosing(client, req) {
     }
   }
 
+  const penaltyIds = await postLedgerBatch(client, assessments.map(({ member, penaltyType }) => ({
+    cycleId: req.body.cycleId,
+    cycleMonthId: req.body.cycleMonthId,
+    cycleMemberId: member.cycle_member_id,
+    transactionType: "PENALTY_ASSESSMENT",
+    amount: penaltyType.amount,
+    description: penaltyType.description,
+    sourceTable: "monthly_closing_runs",
+    sourceId: run.id,
+    postedBy: req.user.id,
+    entries: [
+      { accountType: "PENALTY", debit: penaltyType.amount },
+      { accountType: "ADJUSTMENT", credit: penaltyType.amount },
+    ],
+  })));
+  await insertRows(client, `INSERT INTO penalties
+    (cycle_id, cycle_month_id, cycle_member_id, penalty_type_id, declaration_id,
+     amount_assessed, assessed_by, assessment_ledger_transaction_id, notes)`,
+    assessments.map(({ member, penaltyType },index) => [
+      req.body.cycleId,
+      req.body.cycleMonthId,
+      member.cycle_member_id,
+      penaltyType.id,
+      member.declaration_id || null,
+      penaltyType.amount,
+      req.user.id,
+      penaltyIds[index],
+      "Auto-assessed during monthly closing",
+    ]));
   const postingIds = await postLedgerBatch(client, interest);
   const postings = new Map(activeMembers.rows.map(member => [member.cycle_member_id, member]));
   interest.forEach((posting, index) => {
@@ -155,7 +153,7 @@ export async function executeClosing(client, req) {
 
   const finalBalances = await closingBalances(client, req.body);
   const snapshotRows = activeMembers.rows.map(member => {
-    // Only interest postings were added since the first read. Keep the exact
+    // Include posted penalties from the final ledger. Keep the exact
     // projection and pair it with the amounts actually present on the ledger.
     const { current } = finalBalances(member.cycle_member_id);
     const calculation = calculations.get(member.cycle_member_id);
@@ -183,7 +181,7 @@ export async function executeClosing(client, req) {
       calculation.borrowingShortfall,
       current.commonInterestAssessed,
       calculation.commonInterestPaid,
-      calculation.penaltiesAssessed,
+      current.penaltiesAssessed,
       calculation.penaltiesPaid,
       calculation.penaltiesConvertedToLoan,
       calculation.exact.savingsInterest,
@@ -347,6 +345,10 @@ export async function executeClosing(client, req) {
       totalLoansIssued: result.summary?.total_loans_issued,
       totalCommonInterestCharged: result.summary?.total_common_interest_charged,
       totalPenaltiesAssessed: result.summary?.total_penalties_assessed,
+      // One cycle-visible closing notice, even for thousands of assessments.
+      automaticPenalties: assessments.length,
+      automaticPenaltyAmount: assessments.reduce((sum, item) =>
+        sum.plus(item.penaltyType.amount), decimal(0)).toFixed(2),
     },
   });
   return result;

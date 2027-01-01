@@ -63,7 +63,7 @@ function SurplusCards({ rows }) {
             <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Opening</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(row.opening_balance ?? row.openingBalance)}</strong></div>
             <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Social</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(row.social_fund_collected ?? row.socialFundCollected)}</strong></div>
             <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Membership</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(row.membership_collected ?? row.membershipCollected)}</strong></div>
-            <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Assessed penalties</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(row.penalties_collected ?? row.penaltiesCollected)}</strong></div>
+            <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Penalties in surplus</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(row.penaltyBasis ?? row.penalties_collected ?? row.penaltiesCollected)}</strong></div>
             <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Less posted expenses</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(row.net_posted_expenses ?? row.netPostedExpenses)}</strong></div>
             <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Interest</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(row.interest_earned ?? row.interestEarned)}</strong></div>
             <div className="rounded-app bg-mist/60 p-2.5"><span className="text-xs font-bold text-charcoal/70">Closing</span><strong className="mt-1 block text-sm font-black text-charcoal">{money(row.closing_balance ?? row.closingBalance)}</strong></div>
@@ -82,7 +82,7 @@ const ledgerLabels = {
 };
 const sources = {
   socialFundCollected:"Social fund", membershipCollected:"Membership fund",
-  penaltiesCollected:"Penalties assessed", netPostedExpenses:"Less posted expenses", interestEarned:"Surplus interest", closingBalance:"Combined surplus",
+  penaltyBasis:"Penalties in surplus", netPostedExpenses:"Less posted expenses", interestEarned:"Surplus interest", closingBalance:"Combined surplus",
 };
 const debts = {
   total_outstanding_loans:"Outstanding loans", total_unpaid_penalties:"Unpaid penalties",
@@ -97,8 +97,8 @@ export function PenaltyReview({ totals, rows }) {
   if (!totals) return null;
   return <section aria-label="Penalty reconciliation">
     <h3>Penalty reconciliation</h3>
-    <p>Assessments enter the surplus. Only payments add cash. Conversions move debt to loans.
-      Waivers clear unpaid amounts without reversing the original assessment.</p>
+    <p>Valid assessments earn interest from their original month. Waived balances and reversals are excluded.
+      Payments and loan conversions settle the original penalty without adding it again. Posted cycles retain their saved basis.</p>
     <Figures labels={penaltyLabels} data={totals} />
     {rows.map(row => row.penaltyReview && (
       <details key={row.cycle_month_id || row.month_number}>
@@ -148,7 +148,7 @@ export function ReconciliationWarnings({ ledger }) {
   if (Number(ledger.excess_paid) > 0)
     notes.push(`Excess common-interest payments total ${money(ledger.excess_paid)} across ${ledger.excess_members} member accounts. Other balances still due total ${money(ledger.still_due)}. Share-out does not automatically refund these credits.`);
   if (Number(ledger.penalties_assessed ?? 0) !== Number(ledger.penalties_paid ?? 0))
-    notes.push(`Assessed penalties (${money(ledger.penalties_assessed ?? 0)}) differ from payments (${money(ledger.penalties_paid ?? 0)}). Surplus uses assessments.`);
+    notes.push(`Assessed penalties (${money(ledger.penalties_assessed ?? 0)}) differ from payments (${money(ledger.penalties_paid ?? 0)}). Check waivers, conversions and outstanding balances in Surplus.`);
   if (ledger.active_members != null && ledger.fee_payers != null && Number(ledger.active_members) !== Number(ledger.fee_payers))
     notes.push(`Check eligibility. The cycle has ${ledger.active_members} active members and ${ledger.fee_payers} membership fee payers.`);
   return notes.length ? <Alert title="Reconcile before settlement" tone="warning">
@@ -280,7 +280,7 @@ export function ShareoutPage({ readOnly = false, auditor = false, title = "Share
     {!loading && surplus?.totals?.penaltyReview?.mismatches > 0 &&
       <Alert title="Check penalty records" tone="warning">
         The ledger and penalty records disagree for {surplus.totals.penaltyReview.mismatches} member and month combinations.
-        Review the flagged months in Surplus before relying on these figures.
+        Review the flagged months and any unassigned entries. Final posting is blocked until reconciled.
       </Alert>}
     {!loading && !posted && <ReconciliationWarnings ledger={review?.ledger} />}
     {warnings.length > 0 && <Alert tone="warning" title="Readiness warnings">{warnings.map(w => <p key={w}>{w}</p>)}</Alert>}
@@ -304,11 +304,11 @@ export function ShareoutPage({ readOnly = false, auditor = false, title = "Share
       </>}
       {tab === "surplus" && <>
         <h2>Monthly surplus · {percent(cycle?.common_interest_rate)} per month</h2>
-        <p>Posted expenses reduce the combined social fund, membership fees and assessed penalties before monthly interest accrues. Members share the surplus equally. Any remaining ngwee are distributed one at a time so shares differ by at most one ngwee at two-decimal precision.</p>
+        <p>Posted expenses reduce the combined social fund, membership fees and valid penalties after waivers before monthly interest accrues. Members share the surplus equally. Any remaining ngwee are distributed one at a time so shares differ by at most one ngwee at two-decimal precision.</p>
         <Figures labels={sources} data={surplus?.totals} />
         <PenaltyReview totals={surplus?.totals?.penaltyReview} rows={surplusRows} />
         <SurplusCards rows={surplusRows} />
-        <div className="shareout-desktop-table"><DataTable columns={["Month","Opening","Social fund","Membership","Assessed penalties","Less expenses","Interest","Closing"]}
+        <div className="shareout-desktop-table"><DataTable columns={["Month","Opening","Social fund","Membership","Penalties in surplus","Less expenses","Interest","Closing"]}
           rows={surplusRows.map(row => [row.month_number,money(row.openingBalance),...Object.keys(sources).map(key => money(row[key]))])} /></div>
       </>}
       {["members","debts"].includes(tab) && <>

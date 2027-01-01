@@ -1,3 +1,4 @@
+import { penaltyDue } from "../../utils/penaltyDisplay.js";
 import { PoolFunds } from "../../components/PoolFunds.jsx";
 import { poolSource } from "../../utils/poolSource.js";
 import { displayAmount, money } from "../../utils/money.js";
@@ -60,6 +61,7 @@ export async function loadMemberPortalData({ memberApi = api } = {}) {
     activeMembership,
     statement: statement.data,
     penalties: penalties.data || [],
+    penaltySummary: penalties.summary,
   };
 }
 
@@ -90,7 +92,7 @@ export function memberDashboardTotals(portal) {
     borrowed,
     outstandingLoan: borrowed + loanInterest - principalRepaid - loanInterestRepaid,
     commonInterestDue: commonInterest - commonInterestPaid,
-    penaltyDue: penalties - penaltiesPaid,
+    penaltyDue: Number(totals.penalties_outstanding ?? (penalties - penaltiesPaid)),
     borrowingShortfall: Math.max(0, minimumBorrowing - borrowed),
     borrowingStatus: borrowed <= 0 ? "NEVER_BORROWED" : borrowed < minimumBorrowing ? "BORROWED_BELOW_MINIMUM" : "AT_OR_ABOVE_MINIMUM",
     groupPoolScope,
@@ -116,7 +118,7 @@ export function dashboardDisplay(portal) {
     savingsInterest: values.savings_interest,
     accumulatedSavings: displayAmount(result.accumulatedSavings, values.savings_principal, values.savings_interest),
     outstandingLoan: displayAmount(result.outstandingLoan, values.borrowed, values.principal_repaid, values.loan_interest_assessed, values.loan_interest_repaid),
-    penaltyDue: displayAmount(result.penaltyDue, values.penalties, values.penalties_paid),
+    penaltyDue: values.penalties_outstanding ?? displayAmount(result.penaltyDue, values.penalties, values.penalties_paid),
     commonInterestDue: displayAmount(result.commonInterestDue, values.common_interest, values.common_interest_paid),
     savingsCapRemaining: displayAmount(result.savingsCapRemaining, membership?.savings_cap, values.savings_principal),
     borrowed: values.borrowed,
@@ -193,6 +195,11 @@ function MemberMobileHero({ portal, setPage }) {
       </div>
     </section>
   );
+}
+
+function PenaltyAmounts({ summary }) {
+  if (!summary) return null;
+  return <p className="mb-3 text-sm">Assessed {money(summary.assessed)} · Collected {money(summary.paid)} · Waived {money(summary.waived)} · Converted {money(summary.converted)}</p>;
 }
 
 function MemberDashboardMobile({ savingsSummary, portal, totals, transactions, penalties, activeMembership, setPage, loading, load }) {
@@ -292,15 +299,16 @@ function MemberDashboardMobile({ savingsSummary, portal, totals, transactions, p
 
         <MobileDisclosure
           title="Penalty Snapshot"
-          badge={<Badge text={`${penalties.length} records`} tone={totals.penaltyDue > 0 ? "red" : "green"} />}
+          badge={<Badge text={`${portal?.penaltySummary?.total ?? penalties.length} records`} tone={totals.penaltyDue > 0 ? "red" : "green"} />}
         >
+          <PenaltyAmounts summary={portal?.penaltySummary} />
           <div className="member-mobile-list">
             {penalties.slice(0, 3).length ? penalties.slice(0, 3).map((penalty, index) => (
               <MobileListCard
                 key={`${penalty.penalty_name || penalty.penalty_type}-${index}`}
                 title={penalty.penalty_name || penalty.penalty_type || "Penalty"}
                 subtitle={titleCase(penalty.status)}
-                value={money(penalty.outstanding_amount ?? Number(penalty.amount_assessed || 0) - Number(penalty.amount_paid || 0))}
+                value={money(penaltyDue(penalty))}
                 status={{ label: titleCase(penalty.status), tone: totals.penaltyDue > 0 ? "red" : "green" }}
                 icon={AlertTriangle}
               />
@@ -445,15 +453,16 @@ export function MemberDashboardPage({
             <section className="panel min-w-0 rounded-app border border-mist bg-cream p-4 shadow-soft">
               <div className="panel-head mb-3 flex items-center justify-between gap-3">
                 <h2 className="text-lg font-extrabold text-charcoal">Penalty Snapshot</h2>
-                <Badge text={`${penalties.length} records`} tone={totals.penaltyDue > 0 ? "red" : "green"} />
+                <Badge text={`${portal?.penaltySummary?.total ?? penalties.length} records`} tone={totals.penaltyDue > 0 ? "red" : "green"} />
               </div>
+              <PenaltyAmounts summary={portal?.penaltySummary} />
               <DataTable
                 columns={["Type", "Assessed", "Paid", "Outstanding", "Status"]}
                 rows={penalties.slice(0, 5).map((penalty) => [
                   penalty.penalty_name || penalty.penalty_type || "-",
                   money(penalty.amount_assessed),
                   money(penalty.amount_paid),
-                  money(penalty.outstanding_amount ?? Number(penalty.amount_assessed || 0) - Number(penalty.amount_paid || 0)),
+                  money(penaltyDue(penalty)),
                   <Badge text={titleCase(penalty.status)} />,
                 ])}
                 empty="No penalties found."

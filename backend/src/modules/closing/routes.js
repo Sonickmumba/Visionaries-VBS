@@ -1,3 +1,4 @@
+import { closingPenaltyPlan } from "../../services/penaltyAssessment.js";
 import { reviewCommonInterest } from "../../services/commonInterestService.js";
 import { decimal } from "../../services/precision.js";
 import { executeClosing } from "../../services/executeClosing.js";
@@ -74,13 +75,7 @@ closingRouter.get("/preview", async (req, res, next) => {
 
     const cycleMonth = (await query("SELECT * FROM cycle_months WHERE id = $1", [cycleMonthId])).rows[0];
     if (!cycleMonth || cycleMonth.cycle_id !== cycle.id) return res.json({ data: null });
-    const penaltyType = (await query("SELECT * FROM penalty_types WHERE cycle_id = $1 AND code = 'FAILURE_TO_DECLARE' LIMIT 1", [cycle.id])).rows[0];
-    // Match executeClosing's missed-declaration guard in one lookup for the month.
-    const assessed = penaltyType ? (await query(
-      "SELECT cycle_member_id FROM penalties WHERE cycle_month_id=$1 AND penalty_type_id=$2 AND status <> 'WAIVED'",
-      [cycleMonthId, penaltyType.id]
-    )).rows : [];
-    const alreadyAssessed = new Set(assessed.map(row => row.cycle_member_id));
+    const plan = cycleMonth.status === "LOCKED" ? () => [] : await closingPenaltyPlan(query, cycle.id, cycleMonthId);
     const activeMembers = await query(
       `SELECT cm.id AS cycle_member_id, m.first_name, m.last_name, m.member_code, d.status AS declaration_status
        FROM cycle_members cm
@@ -102,8 +97,8 @@ closingRouter.get("/preview", async (req, res, next) => {
         current,
       });
 
-      const pendingPenalty = calculation.declarationStatus === "MISSED" && !alreadyAssessed.has(member.cycle_member_id)
-        ? Number(penaltyType?.amount || 0) : 0;
+      const pendingPenalties = plan(member.cycle_member_id, calculation);
+      const pendingPenalty = pendingPenalties.reduce((sum, type) => sum.plus(type.amount), decimal(0)).toNumber();
       members.push({
         ...member,
         declarationStatus: calculation.declarationStatus,
@@ -126,6 +121,7 @@ closingRouter.get("/preview", async (req, res, next) => {
         penaltiesAssessed: calculation.penaltiesAssessed,
         penaltiesPaid: calculation.penaltiesPaid,
         pendingPenalty,
+        pendingPenalties,
         penaltyAmount: decimal(calculation.penaltiesAssessed).plus(pendingPenalty).toNumber(),
       });
     }

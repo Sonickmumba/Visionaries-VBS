@@ -13,6 +13,8 @@
     "smoke:staging": "node scripts/stagingSmoke.js",
     "test": "vitest run",
     "test:regression": "vitest run tests/regression.test.js tests/adminWorkflow.qa.test.js tests/memberWorkflow.qa.test.js tests/financialAccuracy.qa.test.js tests/commonInterestService.test.js tests/authSession.test.js tests/paymentProofService.test.js",
+    "test:cycle-replay": "node scripts/cycleRegression.js",
+    "test:penalty-concurrency": "node scripts/penaltyRegression.js",
     "test:expenses": "node scripts/expenseRegression.js"
   },
   "dependencies": {

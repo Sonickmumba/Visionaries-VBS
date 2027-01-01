@@ -1,3 +1,5 @@
+import { repaymentConflict } from "../../services/repaymentConflict.js";
+import { penaltyAmount } from "../../services/penaltyAmounts.js";
 import { getPagination, paginationMeta } from "../../utils/pagination.js";
 import { financialWrite } from "../../services/idempotencyService.js";
 import express from "express";
@@ -27,7 +29,7 @@ import {
   validatePaymentProofRequest,
   verifyCloudinaryUploadedAsset,
 } from "../../services/paymentProofService.js";
-import { badRequest, forbidden, notFound } from "../../utils/httpError.js";
+import { badRequest, conflict, forbidden, notFound } from "../../utils/httpError.js";
 
 export const declarationsRouter = express.Router();
 declarationsRouter.use(requireAuth, (req, res, next) => {
@@ -63,7 +65,7 @@ const missedDeclarationSchema = z.object({
   cycleMonthId: z.string().uuid(),
   cycleMemberId: z.string().uuid(),
   penaltyTypeId: z.string().uuid().optional().nullable(),
-  amount: z.number().nonnegative().optional().default(0),
+  amount: penaltyAmount.optional().default(0),
   notes: z.string().optional().nullable(),
 });
 
@@ -194,19 +196,17 @@ declarationsRouter.get("/queue", requireRole("ADMIN", "AUDITOR"), async (req, re
 
     const missed = await query(
       `SELECT cm.id AS cycle_member_id, cm.cycle_id, m.id AS member_id, m.first_name, m.last_name, m.member_code,
-        pt.id AS failure_penalty_type_id,
-        pt.amount AS failure_penalty_amount,
-        EXISTS (
-          SELECT 1
-          FROM penalties p
-          WHERE p.cycle_month_id = $1
-            AND p.cycle_member_id = cm.id
-            AND p.penalty_type_id = pt.id
-            AND p.status <> 'REVERSED'
-        ) AS has_failure_penalty
+        CASE WHEN pt.is_active AND pt.amount>0 THEN pt.id END AS failure_penalty_type_id,
+        CASE WHEN pt.is_active AND pt.amount>0 THEN pt.amount END AS failure_penalty_amount,
+        prior.status AS failure_penalty_status, prior.status IS NOT NULL AS has_failure_penalty
        FROM cycle_members cm
        JOIN members m ON m.id = cm.member_id
-       LEFT JOIN penalty_types pt ON pt.cycle_id = cm.cycle_id AND pt.code = 'FAILURE_TO_DECLARE'
+       LEFT JOIN penalty_types pt ON pt.cycle_id=cm.cycle_id AND pt.code='FAILURE_TO_DECLARE'
+       LEFT JOIN LATERAL (
+         SELECT p.status FROM penalties p
+         WHERE p.cycle_month_id=$1 AND p.cycle_member_id=cm.id AND p.penalty_type_id=pt.id
+         ORDER BY (p.status='REVERSED'), p.assessed_at DESC, p.id DESC LIMIT 1
+       ) prior ON TRUE
        WHERE participates_in_month(cm.id,cm.status,$1::uuid)
          AND cm.cycle_id = (SELECT cycle_id FROM cycle_months WHERE id = $1)
          AND NOT EXISTS (
@@ -370,6 +370,16 @@ declarationsRouter.post("/", validate(declarationSchema), requireConsistentCycle
 declarationsRouter.post("/missed", requireRole("ADMIN"), validate(missedDeclarationSchema), requireConsistentCycleReferences(), requireUnlockedMonthFromBody(), async (req, res, next) => {
   try {
     const result = await financialWrite(req, res, async (client) => {
+      const assess = req.body.amount > 0;
+      if (assess) {
+        const { rows } = await client.query(
+          `SELECT pt.id FROM cycle_months m JOIN penalty_types pt ON pt.cycle_id=m.cycle_id
+           WHERE m.id=$1 AND m.cycle_id=$2 AND pt.id=$3 AND pt.is_active
+             AND pt.code='FAILURE_TO_DECLARE' AND pt.amount=$4 FOR SHARE OF m,pt`,
+          [req.body.cycleMonthId, req.body.cycleId, req.body.penaltyTypeId, req.body.amount]
+        );
+        if (!rows.length) throw conflict("Missed declaration charge unavailable or changed. Refresh the queue.");
+      }
       const existingDeclaration = await client.query(
         "SELECT * FROM declarations WHERE cycle_month_id = $1 AND cycle_member_id = $2 FOR UPDATE",
         [req.body.cycleMonthId, req.body.cycleMemberId]
@@ -398,49 +408,46 @@ declarationsRouter.post("/missed", requireRole("ADMIN"), validate(missedDeclarat
       }
 
       let penalty = null;
-      if (req.body.penaltyTypeId && Number(req.body.amount || 0) > 0) {
+      if (assess) {
         const existingPenalty = await client.query(
-          `SELECT * FROM penalties
+          `SELECT id FROM penalties
            WHERE cycle_month_id = $1
              AND cycle_member_id = $2
              AND penalty_type_id = $3
-             AND status <> 'REVERSED'
            LIMIT 1`,
           [req.body.cycleMonthId, req.body.cycleMemberId, req.body.penaltyTypeId]
         );
-        penalty = existingPenalty.rows[0] || null;
-        if (!penalty) {
-          const ledger = await postLedger(client, {
-            cycleId: req.body.cycleId,
-            cycleMonthId: req.body.cycleMonthId,
-            cycleMemberId: req.body.cycleMemberId,
-            transactionType: "PENALTY_ASSESSMENT",
-            amount: req.body.amount,
-            description: "Failure to declare penalty",
-            postedBy: req.user.id,
-            entries: [
-              { accountType: "PENALTY", debit: req.body.amount },
-              { accountType: "ADJUSTMENT", credit: req.body.amount },
-            ],
-          });
-          const createdPenalty = await client.query(
-            `INSERT INTO penalties
-              (cycle_id, cycle_month_id, cycle_member_id, penalty_type_id, amount_assessed, assessed_by, assessment_ledger_transaction_id, notes)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-             RETURNING *`,
-            [
-              req.body.cycleId,
-              req.body.cycleMonthId,
-              req.body.cycleMemberId,
-              req.body.penaltyTypeId,
-              req.body.amount,
-              req.user.id,
-              ledger.id,
-              req.body.notes || "Assessed from missed declaration queue",
-            ]
-          );
-          penalty = createdPenalty.rows[0];
-        }
+        if (existingPenalty.rows.length) throw conflict("A decision already exists for this penalty. Review the penalty register.");
+        const ledger = await postLedger(client, {
+          cycleId: req.body.cycleId,
+          cycleMonthId: req.body.cycleMonthId,
+          cycleMemberId: req.body.cycleMemberId,
+          transactionType: "PENALTY_ASSESSMENT",
+          amount: req.body.amount,
+          description: "Failure to declare penalty",
+          postedBy: req.user.id,
+          entries: [
+            { accountType: "PENALTY", debit: req.body.amount },
+            { accountType: "ADJUSTMENT", credit: req.body.amount },
+          ],
+        });
+        const createdPenalty = await client.query(
+          `INSERT INTO penalties
+            (cycle_id, cycle_month_id, cycle_member_id, penalty_type_id, amount_assessed, assessed_by, assessment_ledger_transaction_id, notes)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+           RETURNING *`,
+          [
+            req.body.cycleId,
+            req.body.cycleMonthId,
+            req.body.cycleMemberId,
+            req.body.penaltyTypeId,
+            req.body.amount,
+            req.user.id,
+            ledger.id,
+            req.body.notes || "Assessed from missed declaration queue",
+          ]
+        );
+        penalty = createdPenalty.rows[0];
       }
 
       const activity = { declaration, penalty };
@@ -757,6 +764,7 @@ declarationsRouter.post("/:id/cancel", requireRole("ADMIN"), requireUnlockedMont
 });
 
 declarationsRouter.post("/:id/approve-inputs", requireRole("ADMIN"), requireUnlockedMonthForDeclarationParam(), async (req, res, next) => {
+  let attempt;
   try {
     const approved = await financialWrite(req, res, async (client) => {
       const before = (await client.query("SELECT * FROM declarations WHERE id = $1 FOR UPDATE", [req.params.id])).rows[0];
@@ -822,6 +830,11 @@ declarationsRouter.post("/:id/approve-inputs", requireRole("ADMIN"), requireUnlo
       let interestLedgerId = null;
       const existingPrincipal = await hasPosting("PRINCIPAL_REPAYMENT");
       const existingInterest = await hasPosting("LOAN_INTEREST_REPAYMENT");
+      attempt = {
+        cycleMemberId: before.cycle_member_id,
+        principalAmount: existingPrincipal ? 0 : before.principal_repayment_amount,
+        interestAmount: existingInterest ? 0 : before.loan_interest_repayment_amount,
+      };
       if (Number(before.principal_repayment_amount || 0) > 0 && !existingPrincipal) {
         const ledger = await postLedger(client, {
           cycleId: before.cycle_id,
@@ -963,7 +976,7 @@ declarationsRouter.post("/:id/approve-inputs", requireRole("ADMIN"), requireUnlo
     });
     res.json({ data: approved });
   } catch (error) {
-    next(error);
+    next(await repaymentConflict(error, query, attempt));
   }
 });
 

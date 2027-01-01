@@ -4,7 +4,7 @@ import path from "path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import {
-  closingExceptions,
+  closingExceptions, closingReason,
   closingPreviewQuery,
   closingRunPayload,
   closingStepIndex,
@@ -188,4 +188,13 @@ it("separates penalties and repayments from the unrounded closing loan", () => {
   expect(html).toContain("Penalties converted to loans</dt><dd>K0.00");
   expect(html).toContain("Interest repaid</dt><dd>K400.00");
   expect(html).toContain("K39,675.125");
+});
+
+it("shows both closing penalties and flags missed repayment even with a declaration", () => {
+  const member = { declarationStatus: "APPROVED", penaltyAmount: 200, pendingPenalty: 200,
+    pendingPenalties: [{description:"Missed loan repayment", amount:"200.00"}] };
+  expect(closingExceptions([member])).toEqual([member]);
+  expect(closingReason(member)).toContain("Missed loan repayment");
+  member.pendingPenalties.push({description:"Failure to declare", amount:"50.00"});
+  expect(closingReason(member)).toMatch(/200.*Failure to declare.*50/);
 });

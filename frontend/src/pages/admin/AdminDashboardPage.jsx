@@ -135,7 +135,9 @@ export function dashboardViewModel(data) {
       {
         title: "Unpaid Penalties",
         value: money(totals.penalties),
-        note: "Needs follow-up",
+        note: totals.penalty_summary
+          ? `Cycle · Assessed ${money(totals.penalty_summary.assessed)} · Collected ${money(totals.penalty_summary.paid)} · Waived ${money(totals.penalty_summary.waived)} · Converted ${money(totals.penalty_summary.converted)}`
+          : "Needs follow-up",
         tone: penalties > 0 ? "red" : "amber",
         icon: AlertTriangle,
         page: "penalties",

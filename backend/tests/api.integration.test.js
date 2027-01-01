@@ -1042,7 +1042,6 @@ describe("API integration smoke tests", () => {
   });
 
   it("updates penalty payment status and audits the payment", async () => {
-    mocks.query.mockResolvedValueOnce({ rows: [{ status: "OPEN" }] });
     const before = {
       id: "55555555-5555-4555-8555-555555555555",
       cycle_id: "11111111-1111-4111-8111-111111111111",
@@ -1053,6 +1052,8 @@ describe("API integration smoke tests", () => {
       status: "ASSESSED",
     };
     mocks.clientQuery
+      .mockResolvedValueOnce({ rows: [before] })
+      .mockResolvedValueOnce({ rows: [] }) // No locked periods or live assessments
       .mockResolvedValueOnce({ rows: [before] })
       .mockResolvedValueOnce({ rows: [{ id: "payment-ledger", transaction_type: "PENALTY_PAYMENT" }] })
       .mockResolvedValueOnce({ rows: [] })
@@ -1286,15 +1287,15 @@ describe("API integration smoke tests", () => {
       .mockResolvedValueOnce({ rows: [{ id: "closing-run", cycle_id: cycleId, cycle_month_id: cycleMonthId, run_number: 1 }] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [{ cycle_member_id: cycleMemberId }] })
-      .mockResolvedValueOnce({ rows: [{ id: "penalty-type", amount: "100" }] })
+      .mockResolvedValueOnce({ rows: [{ id: "penalty-type", code: "FAILURE_TO_DECLARE", amount: "100" }] })
       .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] }) // penalty header
-      .mockResolvedValueOnce({ rows: [] }) // penalty lines
-      .mockResolvedValueOnce({ rows: [] }) // penalty record
       .mockResolvedValueOnce({ rows: [
         { ...previousSums, cycle_member_id: cycleMemberId, current_month: false },
         { ...currentSums, cycle_member_id: cycleMemberId, current_month: true },
       ] })
+      .mockResolvedValueOnce({ rows: [] }) // penalty header
+      .mockResolvedValueOnce({ rows: [] }) // penalty lines
+      .mockResolvedValueOnce({ rows: [] }) // penalty record
       .mockResolvedValueOnce({ rows: [] }) // interest headers
       .mockResolvedValueOnce({ rows: [] }) // interest lines
       .mockResolvedValueOnce({ rows: [] }) // existing common interest
@@ -1839,9 +1840,29 @@ it("reconciles UI11 statements, the residual and posted ledger in an isolated cy
     const reconciled = await schedule();
     expect(reconciled.totals.penaltyReview).toEqual({assessed:"300",paid:"75",due:"75",converted:"75",waived:"75",mismatches:0});
     expect(reconciled.rows[0].penaltyReview).toEqual(reconciled.totals.penaltyReview);
-    expect(reconciled.totals.closingBalance).toBe(346.15);
+    await db.exec("SAVEPOINT unassigned_penalty");
+    await db.query(`INSERT INTO ledger_transactions(cycle_id,cycle_member_id,transaction_type,amount)
+      VALUES ($1,$2,'PENALTY_PAYMENT',50)`,[cycleId,ids[0]]);
+    expect((await schedule()).totals.penaltyReview).toMatchObject({paid:"75",mismatches:1});
+    await db.exec("ROLLBACK TO unassigned_penalty");
+    expect(reconciled.totals).toMatchObject({penaltyBasis:225,closingBalance:259.90});
+    const netPreview = await buildShareoutPreview(db,{cycleId,persist:false});
+    expect(netPreview.totals).toMatchObject({totalGroupSurplus:259.90,totalSurplusAllocated:259.90,totalUnpaidPenalties:75});
+    expect(netPreview.members.map(row=>row.groupSurplusShare)).toEqual([86.63,86.63,86.64]);
+    await db.exec("SAVEPOINT reconciled_post");
+    await db.query("UPDATE cycle_months SET status='LOCKED' WHERE cycle_id=$1",[cycleId]);
+    await buildShareoutPreview(db,{cycleId,persist:true,generatedBy:user.id});
+    const settled = await postShareout(db,{cycleId,postedBy:user.id});
+    expect(settled.totals).toMatchObject({totalGroupSurplus:259.90,totalNetShareout:384.90});
+    expect((await schedule()).totals.penaltyBasis).toBe(225);
+    await db.exec("ROLLBACK TO reconciled_post");
     await db.query("UPDATE ledger_transactions SET cycle_member_id=$1 WHERE transaction_type='PENALTY_PAYMENT' AND cycle_member_id=$2",[ids[0],ids[1]]);
     expect((await schedule()).totals.penaltyReview).toMatchObject({paid:"75",mismatches:2});
+    await db.query("UPDATE cycle_months SET status='LOCKED' WHERE cycle_id=$1",[cycleId]);
+    const penaltyFlagged = await buildShareoutPreview(db,{cycleId,persist:false});
+    expect(penaltyFlagged.readiness.warnings.join(" ")).toMatch(/penalty register/);
+    expect(penaltyFlagged.totals.totalSurplusAllocated).toBe(259.90);
+    await expect(postShareout(db,{cycleId,postedBy:user.id})).rejects.toThrow(/penalty register/);
     await db.exec("ROLLBACK");
     // Login suspension preserves entitlement. Inactive group membership excludes the enrolment.
     await db.exec("BEGIN");
@@ -2467,9 +2488,23 @@ it("protects exited participants from new commitments while allowing repayments"
       expect((await db.query("SELECT id FROM "+table)).rows).toHaveLength(0);
     }
     expect((await db.query("SELECT id FROM ledger_transactions")).rows).toHaveLength(1);
+    const rejected = await submit("loans/repayments",{principalAmount:90,interestAmount:10.30});
+    expect(rejected.status).toBe(409);
+    expect(rejected.body.details).toEqual({code:"REPAYMENT_EXCESS",requested:"100.30",balance:"100.00",excess:"0.30"});
+    expect((await db.query("SELECT id FROM ledger_transactions")).rows).toHaveLength(1);
+    expect((await db.query("SELECT id FROM loan_repayments")).rows).toHaveLength(0);
     expect((await submit("loans/repayments",{principalAmount:10})).status).toBe(201);
     expect((await submit("declarations",{principalRepaymentAmount:5,saveAsDraft:true})).status).toBe(201);
     await db.query("UPDATE cycle_members SET status='ACTIVE' WHERE id=$1",[a]);
+    const declaration = await id(`INSERT INTO declarations(cycle_id,cycle_month_id,cycle_member_id,
+      savings_amount,principal_repayment_amount,loan_interest_repayment_amount)
+      VALUES ($1,$2,$3,25,80,10.01)`, [cycleId,august,a]);
+    const approval = await submit("declarations/"+declaration+"/approve-inputs",{reason:"Review repayment"});
+    expect(approval.status).toBe(409);
+    expect(approval.body.details).toEqual({code:"REPAYMENT_EXCESS",requested:"90.01",balance:"90.00",excess:"0.01"});
+    expect((await db.query("SELECT id FROM ledger_transactions")).rows).toHaveLength(2);
+    expect((await db.query("SELECT status FROM declarations WHERE id=$1",[declaration])).rows[0].status).toBe("SUBMITTED");
+    expect((await submit("loans/repayments",{principalAmount:80,interestAmount:10})).status).toBe(201);
     expect((await submit("loans/requests",{requestedAmount:20})).status).toBe(201);
   } finally {
     mocks.query.mockReset();
@@ -2725,6 +2760,366 @@ it("reconciles membership conflicts without writing or confusing a separate logi
     expect((await db.query("SELECT amount FROM ledger_transactions")).rows).toEqual([{amount:"100.00"}]);
     expect((await db.query("SELECT id FROM cycle_participation_events")).rows).toHaveLength(0);
     expect(mocks.query.mock.calls.every(([sql])=>/^\s*SELECT/i.test(sql))).toBe(true);
+  } finally {
+    mocks.query.mockReset();
+    mocks.withTransaction.mockReset();
+    await db.close();
+  }
+},30000);
+
+it("settles the final ngwee exactly and only once across payment retries", async () => {
+  const db = new PGlite({ extensions: { pgcrypto } });
+  try {
+    const dir = new URL("../migrations/", import.meta.url);
+    for (const file of readdirSync(dir).filter(f => f.endsWith(".sql")).sort()) {
+      await db.exec(readFileSync(new URL(file, dir), "utf8"));
+    }
+    mocks.query.mockReset().mockImplementation((sql,params) => db.query(sql,params));
+    mocks.withTransaction.mockReset().mockImplementation(work => db.transaction(work));
+    const id = async (sql,params=[]) => (await db.query(sql+" RETURNING id",params)).rows[0].id;
+    await id(`INSERT INTO users(id,email,password_hash,role,email_verified_at)
+      VALUES ('00000000-0000-0000-0000-000000000001','test@example.invalid','unused','ADMIN',now())`);
+    const cycleId = await id(`INSERT INTO cycles(name,start_date,end_date,status,savings_cap,
+      minimum_borrowing_amount,savings_interest_rate,loan_interest_rate,common_interest_rate,
+      declaration_start_day,declaration_end_day,payout_start_day,payout_end_day)
+      VALUES ('Test','2026-07-01','2026-12-31','ACTIVE',30000,20000,.15,.15,.15,28,3,4,5)`);
+    const month = number => id(`INSERT INTO cycle_months(cycle_id,month_number,period_start,period_end,
+      declaration_window_start,declaration_window_end,payout_window_start,payout_window_end)
+      VALUES ($1,$2,'2026-07-01','2026-07-31',current_date,current_date,current_date,current_date)`,[cycleId,number]);
+    const cycleMonthId = await month(1);
+    const memberId = await id("INSERT INTO members(first_name,last_name) VALUES ('Test','Member')");
+    const cycleMemberId = await id("INSERT INTO cycle_members(cycle_id,member_id) VALUES ($1,$2)", [cycleId,memberId]);
+    const penaltyTypeId = await id("INSERT INTO penalty_types(cycle_id,code,name,amount) VALUES ($1,'TEST','Test',50)", [cycleId]);
+    const post = (path, body, key) => inject({
+      method:"POST", url:"/api/penalties"+path, body, headers:{"idempotency-key":key},
+    });
+    const ref = {cycleId,cycleMonthId,cycleMemberId,penaltyTypeId};
+    expect((await post("", {...ref, amount:50.001}, "invalid-assessment")).status).toBe(400);
+    const created = await post("", ref, "assessment");
+    expect(created.status).toBe(201);
+    const pay = (amount,key) => post("/"+created.body.data.id+"/pay", {amount}, key);
+    expect((await pay(49.99,"first")).body.data.status).toBe("PARTIALLY_PAID");
+    expect((await pay(0.001,"too-small")).status).toBe(400);
+    expect((await pay(0.02,"too-much")).status).toBe(400);
+    const last = await pay(0.01,"final");
+    expect(last.body.data).toMatchObject({status:"PAID",amount_paid:"50.00"});
+    expect((await pay(0.01,"final")).body).toEqual(last.body);
+    expect((await pay(0.01,"extra")).status).toBe(409);
+    expect((await db.query(`SELECT count(*)::int AS payments,sum(amount) AS total
+      FROM ledger_transactions WHERE transaction_type='PENALTY_PAYMENT'`)).rows)
+      .toEqual([{payments:2,total:"50.00"}]);
+  } finally {
+    mocks.query.mockReset();
+    mocks.withTransaction.mockReset();
+    await db.close();
+  }
+}, 30000);
+
+it("keeps missed charges consistent across the queue, preview, replacement and closing", async () => {
+  const db = new PGlite({ extensions: { pgcrypto } });
+  try {
+    const dir = new URL("../migrations/", import.meta.url);
+    for (const file of readdirSync(dir).filter(f => f.endsWith(".sql")).sort()) {
+      await db.exec(readFileSync(new URL(file, dir), "utf8"));
+    }
+    mocks.query.mockReset().mockImplementation((sql,params) => db.query(sql,params));
+    mocks.withTransaction.mockReset().mockImplementation(work => db.transaction(work));
+    const id = async (sql,params=[]) => (await db.query(sql+" RETURNING id",params)).rows[0].id;
+    await id(`INSERT INTO users(id,email,password_hash,role,email_verified_at)
+      VALUES ('00000000-0000-0000-0000-000000000001','test@example.invalid','unused','ADMIN',now())`);
+    const cycleId = await id(`INSERT INTO cycles(name,start_date,end_date,status,savings_cap,
+      minimum_borrowing_amount,savings_interest_rate,loan_interest_rate,common_interest_rate,
+      declaration_start_day,declaration_end_day,payout_start_day,payout_end_day)
+      VALUES ('Test','2026-07-01','2026-12-31','ACTIVE',30000,20000,.15,.15,.15,28,3,4,5)`);
+    const month = number => id(`INSERT INTO cycle_months(cycle_id,month_number,period_start,period_end,
+      declaration_window_start,declaration_window_end,payout_window_start,payout_window_end)
+      VALUES ($1,$2,'2026-07-01','2026-07-31',current_date,current_date,current_date,current_date)`,[cycleId,number]);
+    const cycleMonthId = await month(1);
+    const memberId = await id("INSERT INTO members(first_name,last_name) VALUES ('Test','Member')");
+    const cycleMemberId = await id("INSERT INTO cycle_members(cycle_id,member_id) VALUES ($1,$2)", [cycleId,memberId]);
+    const penaltyTypeId = await id(`INSERT INTO penalty_types(cycle_id,code,name,amount,is_active)
+      VALUES ($1,'FAILURE_TO_DECLARE','Missed',50,false)`,[cycleId]);
+    const ref = {cycleId,cycleMonthId,cycleMemberId,penaltyTypeId,amount:50};
+    const params = new URLSearchParams({cycleId,cycleMonthId});
+    const preview = async () => (await inject({url:"/api/monthly-closing/preview?"+params})).body.data.members[0].pendingPenalty;
+    const queue = async () => (await inject({url:"/api/declarations/queue?"+params})).body.data.missed[0];
+    let key = 0;
+    const post = (path,body=ref) => inject({method:"POST",url:"/api/"+path,body,headers:{"idempotency-key":"p2-"+(++key)}});
+    const missed = "declarations/missed";
+    const { executeClosing } = await import("../src/services/executeClosing.js");
+    const close = () => executeClosing(db,{
+      user:{id:"00000000-0000-0000-0000-000000000001"},
+      body:{cycleId,cycleMonthId,lock:true,allocationMethod:"ALL_MEMBERS_EQUAL"},
+    });
+    const chargeCount = async () => (await db.query("SELECT count(*)::int AS n FROM penalties")).rows[0].n;
+    expect(await preview()).toBe(0);
+    expect((await queue()).failure_penalty_type_id).toBeNull();
+    expect((await post(missed)).status).toBe(409);
+    await db.exec("BEGIN");
+    await close();
+    expect(await chargeCount()).toBe(0);
+    await db.exec("ROLLBACK");
+    await db.exec("UPDATE penalty_types SET is_active=true");
+    expect(await preview()).toBe(50);
+    // Exercise a second month without carrying any of these test postings into the queue scenario.
+    await db.exec("BEGIN");
+    const august = await month(2);
+    await db.query("INSERT INTO penalty_types(cycle_id,code,name,amount) VALUES ($1,'AUTO_MISSED_REPAYMENT','Repayment',200)",[cycleId]);
+    await db.query("INSERT INTO ledger_transactions(cycle_id,cycle_month_id,cycle_member_id,transaction_type,amount) VALUES ($1,$2,$3,'LOAN_DISBURSEMENT',1000)",[cycleId,cycleMonthId,cycleMemberId]);
+    expect(await preview()).toBe(50);
+    await close();
+    const augustPreview = async () => (await inject({url:"/api/monthly-closing/preview?"+new URLSearchParams({cycleId,cycleMonthId:august})})).body.data.members[0];
+    expect(await augustPreview()).toMatchObject({pendingPenalty:250,loanBroughtForward:1150});
+    const receipt = await id("INSERT INTO ledger_transactions(cycle_id,cycle_month_id,cycle_member_id,transaction_type,amount) VALUES ($1,$2,$3,'LOAN_INTEREST_REPAYMENT',1)",[cycleId,august,cycleMemberId]);
+    expect((await augustPreview()).pendingPenalty).toBe(50);
+    await db.query(`INSERT INTO ledger_transactions(cycle_id,cycle_month_id,cycle_member_id,transaction_type,amount,is_reversal,reversed_transaction_id)
+      VALUES ($1,$2,$3,'LOAN_INTEREST_REPAYMENT',1,true,$4)`,[cycleId,august,cycleMemberId,receipt]);
+    expect((await augustPreview()).pendingPenalty).toBe(250);
+    await executeClosing(db,{user:{id:"00000000-0000-0000-0000-000000000001"},
+      body:{cycleId,cycleMonthId:august,lock:true,allocationMethod:"ALL_MEMBERS_EQUAL"}});
+    expect(await chargeCount()).toBe(3);
+    const closingNotices = await db.query(`SELECT payload FROM notification_outbox WHERE payload->>'type'='MONTHLY_CLOSING_COMPLETED'
+      AND payload->>'cycleMonthId'=$1`,[august]);
+    expect(closingNotices.rows).toHaveLength(1);
+    expect(closingNotices.rows[0].payload.metadata).toMatchObject({automaticPenalties:2,automaticPenaltyAmount:"250.00"});
+    expect(await augustPreview()).toMatchObject({pendingPenalty:0,penaltiesAssessed:250});
+    expect((await db.query("SELECT penalties_assessed,loan_carried_forward FROM member_monthly_snapshots WHERE cycle_month_id=$1",[august])).rows[0])
+      .toMatchObject({penalties_assessed:"250.00",loan_carried_forward:"1322.50"});
+    await db.exec("ROLLBACK");
+    expect((await post(missed,{...ref,amount:40})).status).toBe(409);
+    const second = await id("INSERT INTO members(first_name,last_name) VALUES ('Second','Member')");
+    const other = await id("INSERT INTO cycle_members(cycle_id,member_id) VALUES ($1,$2)",[cycleId,second]);
+    const queueRef = {...ref,cycleMemberId:other};
+    expect((await post(missed,queueRef)).status).toBe(201);
+    expect((await post(missed,queueRef)).status).toBe(409);
+    const created = await post("penalties");
+    expect(created.status).toBe(201);
+    const original = created.body.data.id;
+    for (const status of ["WAIVED","REVERSED"]) {
+      await db.query("UPDATE penalties SET status=$1 WHERE id=$2",[status,original]);
+      expect((await queue()).failure_penalty_status).toBe(status);
+      expect((await post(missed)).status).toBe(409);
+      expect(await preview()).toBe(0);
+      await db.exec("BEGIN");
+      await close();
+      expect(await chargeCount()).toBe(2);
+      await db.exec("ROLLBACK");
+      if (status==="WAIVED") expect((await post("penalties")).status).toBe(409);
+    }
+    expect((await post("penalties")).status).toBe(201);
+    expect((await post("penalties")).status).toBe(409);
+    expect(await chargeCount()).toBe(3);
+    await expect(db.query(`INSERT INTO penalties(cycle_id,cycle_month_id,cycle_member_id,penalty_type_id,amount_assessed)
+      VALUES ($1,$2,$3,$4,50)`,[cycleId,cycleMonthId,cycleMemberId,penaltyTypeId]))
+      .rejects.toMatchObject({code:"23505",constraint:"one_current_penalty_assessment"});
+  } finally {
+    mocks.query.mockReset();
+    mocks.withTransaction.mockReset();
+    await db.close();
+  }
+},30000);
+
+it("reconciles penalty instalments, retries, protected periods and audit history atomically", async () => {
+  const db = new PGlite({ extensions: { pgcrypto } });
+  try {
+    const dir = new URL("../migrations/", import.meta.url);
+    for (const file of readdirSync(dir).filter(f => f.endsWith(".sql")).sort()) {
+      await db.exec(readFileSync(new URL(file, dir), "utf8"));
+    }
+    mocks.query.mockReset().mockImplementation((sql,params) => db.query(sql,params));
+    mocks.withTransaction.mockReset().mockImplementation(work => db.transaction(work));
+    const id = async (sql,params=[]) => (await db.query(sql+" RETURNING id",params)).rows[0].id;
+    await id(`INSERT INTO users(id,email,password_hash,role,email_verified_at)
+      VALUES ('00000000-0000-0000-0000-000000000001','test@example.invalid','unused','ADMIN',now())`);
+    const cycleId = await id(`INSERT INTO cycles(name,start_date,end_date,status,savings_cap,
+      minimum_borrowing_amount,savings_interest_rate,loan_interest_rate,common_interest_rate,
+      declaration_start_day,declaration_end_day,payout_start_day,payout_end_day)
+      VALUES ('Test','2026-07-01','2026-12-31','ACTIVE',30000,20000,.15,.15,.15,28,3,4,5)`);
+    const month = number => id(`INSERT INTO cycle_months(cycle_id,month_number,period_start,period_end,
+      declaration_window_start,declaration_window_end,payout_window_start,payout_window_end)
+      VALUES ($1,$2,'2026-07-01','2026-07-31',current_date,current_date,current_date,current_date)`,[cycleId,number]);
+    const cycleMonthId = await month(1);
+    const memberId = await id("INSERT INTO members(first_name,last_name) VALUES ('Test','Member')");
+    const cycleMemberId = await id("INSERT INTO cycle_members(cycle_id,member_id) VALUES ($1,$2)", [cycleId,memberId]);
+    const penaltyTypeId = await id("INSERT INTO penalty_types(cycle_id,code,name,amount) VALUES ($1,'TEST','Test',50)", [cycleId]);
+    let seq = 0;
+    const post = (path,body,key="p3-"+(++seq)) => inject({
+      method:"POST",url:"/api/"+path,body,headers:{"idempotency-key":key},
+    });
+    const created = await post("penalties",{cycleId,cycleMonthId,cycleMemberId,penaltyTypeId,amount:200});
+    const penalty = created.body.data;
+    const pay = async amount => (await post("penalties/"+penalty.id+"/pay",{amount})).body.data.payment_ledger_transaction_id;
+    const undo = (tx,key) => post("ledger/"+tx+"/reverse",{reason:"Receipt correction"},key);
+    const register = async () => (await db.query("SELECT * FROM penalties WHERE id=$1",[penalty.id])).rows[0];
+    const {getCycleFinancialPosition} = await import("../src/services/commonInterestService.js");
+    const position = () => getCycleFinancialPosition(db.query.bind(db),cycleId,cycleMonthId);
+    expect((await undo(penalty.assessment_ledger_transaction_id)).status).toBe(409);
+    const first = await pay(49.99);
+    const middle = await pay(0.01);
+    const last = await pay(150);
+    expect((await position()).pool_contributions).toBe("200.00");
+    const result = await undo(middle,"receipt-1");
+    expect(result.status).toBe(201);
+    expect((await undo(middle,"receipt-1")).body).toEqual(result.body);
+    expect((await undo(middle)).status).toBe(409);
+    expect(await register()).toMatchObject({amount_paid:"199.99",status:"PARTIALLY_PAID",payment_ledger_transaction_id:last});
+    expect((await undo(last)).status).toBe(201);
+    expect(await register()).toMatchObject({amount_paid:"49.99",payment_ledger_transaction_id:first});
+    expect((await undo(first)).status).toBe(201);
+    expect(await register()).toMatchObject({amount_paid:"0.00",status:"ASSESSED",payment_ledger_transaction_id:null});
+    expect(Number((await position()).pool_contributions)).toBe(0);
+    const full = await pay(200);
+    await db.exec("UPDATE cycle_months SET status='LOCKED'");
+    expect((await undo(full)).status).toBe(409);
+    await db.exec("UPDATE cycle_months SET status='OPEN'; UPDATE penalties SET amount_paid=199,status='PARTIALLY_PAID'");
+    expect((await undo(full)).status).toBe(409);
+    await db.exec("UPDATE penalties SET amount_paid=200,status='PAID'");
+    expect((await undo(full)).status).toBe(201);
+    expect(await register()).toMatchObject({amount_paid:"0.00",status:"ASSESSED"});
+    const audits = await db.query("SELECT after_data FROM audit_logs WHERE entity_table='penalties' AND action='REVERSE'");
+    expect(audits.rows).toHaveLength(4);
+    expect(audits.rows.map(r=>r.after_data.reversed_payment_id)).toContain(full);
+    const final = await pay(20);
+    expect((await post("penalties/"+penalty.id+"/waive",{reason:"Approved waiver"})).status).toBe(200);
+    expect((await undo(final)).status).toBe(409);
+    expect((await register()).status).toBe("WAIVED");
+    expect((await position()).pool_contributions).toBe("20.00");
+  } finally {
+    mocks.query.mockReset();
+    mocks.withTransaction.mockReset();
+    await db.close();
+  }
+},30000);
+
+it("preserves locked assessments and reports instalments in the receipt month", async () => {
+  const db = new PGlite({ extensions: { pgcrypto } });
+  try {
+    const dir = new URL("../migrations/", import.meta.url);
+    for (const file of readdirSync(dir).filter(f => f.endsWith(".sql")).sort()) {
+      await db.exec(readFileSync(new URL(file, dir), "utf8"));
+    }
+    mocks.query.mockReset().mockImplementation((sql,params) => db.query(sql,params));
+    mocks.withTransaction.mockReset().mockImplementation(work => db.transaction(work));
+    const id = async (sql,params=[]) => (await db.query(sql+" RETURNING id",params)).rows[0].id;
+    await id(`INSERT INTO users(id,email,password_hash,role,email_verified_at)
+      VALUES ('00000000-0000-0000-0000-000000000001','test@example.invalid','unused','ADMIN',now())`);
+    const cycleId = await id(`INSERT INTO cycles(name,start_date,end_date,status,savings_cap,
+      minimum_borrowing_amount,savings_interest_rate,loan_interest_rate,common_interest_rate,
+      declaration_start_day,declaration_end_day,payout_start_day,payout_end_day)
+      VALUES ('Test','2026-07-01','2026-12-31','ACTIVE',30000,20000,.15,.15,.15,28,3,4,5)`);
+    const month = number => id(`INSERT INTO cycle_months(cycle_id,month_number,period_start,period_end,
+      declaration_window_start,declaration_window_end,payout_window_start,payout_window_end)
+      VALUES ($1,$2,'2026-07-01','2026-07-31',current_date,current_date,current_date,current_date)`,[cycleId,number]);
+    const cycleMonthId = await month(1);
+    const memberId = await id("INSERT INTO members(first_name,last_name) VALUES ('Test','Member')");
+    const cycleMemberId = await id("INSERT INTO cycle_members(cycle_id,member_id) VALUES ($1,$2)", [cycleId,memberId]);
+    const penaltyTypeId = await id("INSERT INTO penalty_types(cycle_id,code,name,amount) VALUES ($1,'TEST','Test',50)", [cycleId]);
+    let seq = 0;
+    const post = (path,body,key="p3-"+(++seq)) => inject({
+      method:"POST",url:"/api/"+path,body,headers:{"idempotency-key":key},
+    });
+    const created = await post("penalties",{cycleId,cycleMonthId,cycleMemberId,penaltyTypeId,amount:200});
+    const penalty = created.body.data;
+    const second = await month(2), third = await month(3);
+    const { executeClosing } = await import("../src/services/executeClosing.js");
+    const { calculateGroupSurplusSchedule } = await import("../src/services/shareoutService.js");
+    const close = cycleMonthId => db.transaction(tx=>executeClosing(tx,{
+      user:{id:"00000000-0000-0000-0000-000000000001"},
+      body:{cycleId,cycleMonthId,allocationMethod:"ALL_MEMBERS_EQUAL",lock:true},
+    }));
+    const history = "/api/penalties/"+penalty.id+"/history";
+    const pay = (paymentMonthId,amount,key) => post("penalties/"+penalty.id+"/pay",{paymentMonthId,amount},key);
+    const undo = tx => post("ledger/"+tx+"/reverse",{reason:"Correct receipt"});
+    const snapshot = async () => (await db.query("SELECT * FROM member_monthly_snapshots WHERE cycle_month_id=$1",[cycleMonthId])).rows[0];
+    await close(cycleMonthId);
+    const original = await snapshot();
+    expect(original.penalties_paid).toBe("0.00");
+    await expect(db.query("UPDATE penalties SET amount_assessed=300")).rejects.toMatchObject({code:"VB001"});
+    await expect(db.query("UPDATE penalties SET amount_paid=20,status='PARTIALLY_PAID'")).rejects.toMatchObject({code:"VB001"});
+    expect((await pay(cycleMonthId,50)).status).toBe(409);
+    expect((await pay(third,50)).status).toBe(409);
+    expect((await pay(undefined,50)).status).toBe(409);
+    const register = await inject({url:"/api/penalties?cycleId="+cycleId});
+    expect(register.body.data[0].payment_month).toEqual({id:second,number:2});
+    const receipt = await pay(second,50);
+    expect(receipt.status).toBe(200);
+    expect((await undo(receipt.body.data.payment_ledger_transaction_id)).status).toBe(201);
+    const {storeActivities} = await import("../src/services/notificationService.js");
+    const {notificationDetail} = await import("../src/services/notificationDetail.js");
+    const read = db.query.bind(db);
+    const events = await storeActivities(read,(await read("SELECT id,payload FROM notification_outbox")).rows);
+    const paymentEvent = events.find(e => e.type==="PENALTY_PAYMENT_POSTED");
+    expect(paymentEvent.metadata).toMatchObject({assessmentMonth:1,outstanding:"150.00",amount:50});
+    expect(paymentEvent.message).toContain("Assessed in Month 1");
+    const viewer = {id:"00000000-0000-0000-0000-000000000001", role:"ADMIN"};
+    const paymentDetail = await notificationDetail(read, viewer, paymentEvent.id);
+    expect(paymentDetail).toMatchObject({month_number:2,assessment_month:1,status:"REVERSED",penalty_type:"Test"});
+    expect(+paymentDetail.outstanding_amount).toBe(200);
+    expect(paymentDetail).not.toHaveProperty("notes");
+    expect(await notificationDetail(read,{...viewer,role:"MEMBER"},paymentEvent.id)).toBeNull();
+    const assessmentEvent = events.find(e => e.type==="PENALTY_ASSESSED");
+    expect(+(await notificationDetail(read,viewer,assessmentEvent.id)).outstanding_amount).toBe(200);
+
+    const corrected = await pay(second,50,"corrected");
+    expect(corrected.body.data.status).toBe("PARTIALLY_PAID");
+    await close(second);
+    expect((await pay(second,50,"corrected")).body).toEqual(corrected.body);
+    expect((await undo(corrected.body.data.payment_ledger_transaction_id)).status).toBe(409);
+    expect((await pay(second,1)).status).toBe(409);
+    expect((await pay(third,150.01)).status).toBe(400);
+    const last = await pay(third,150);
+    expect(last.body.data).toMatchObject({cycle_month_id:cycleMonthId,amount_paid:"200.00",status:"PAID"});
+    await close(third);
+    expect(await snapshot()).toEqual(original);
+    const summary = await calculateGroupSurplusSchedule(db,{cycleId});
+    expect(summary.totals.penaltyReview.mismatches).toBe(0);
+    expect(summary.rows.map(r=>Number(r.penaltyReview.paid))).toEqual([0,50,150]);
+    expect(summary.rows.map(r=>r.penaltyBasis)).toEqual([200,0,0]);
+    expect(summary.totals.exactClosing).toBe("304.175");
+    expect((await inject({url:history})).body.data).toHaveLength(4);
+    expect((await inject({url:history+"?limit=2"})).body.hasMore).toBe(true);
+    expect((await inject({url:history,headers:{"x-test-role":"MEMBER"}})).body.data).toEqual([]);
+    await db.query("UPDATE members SET user_id=$1 WHERE id=$2",["00000000-0000-0000-0000-000000000001",memberId]);
+    expect((await inject({url:history,headers:{"x-test-role":"MEMBER"}})).body.data).toHaveLength(4);
+    const visibleReceipt = await notificationDetail(read,{...viewer,role:"MEMBER"},paymentEvent.id);
+    expect(visibleReceipt).toMatchObject({penalty_status:"PAID",status:"REVERSED",assessment_month:1,month_number:2});
+    expect(+visibleReceipt.outstanding_amount).toBe(0);
+    for (const [period,opening,paid,due] of [[cycleMonthId,0,0,200],[second,200,50,150],[third,150,150,0]]) {
+      const params = new URLSearchParams({cycleId,cycleMonthId:period});
+      const statement = await inject({url:"/api/reports/member-statement/"+cycleMemberId+"?"+params});
+      expect(statement.status).toBe(200);
+      expect(+statement.body.data.totals.penalties_outstanding).toBe(due);
+      for (const prefix of ["penalties?","center?report=penalties&"]) {
+        const report = await inject({url:"/api/reports/"+prefix+params});
+        expect(report.status).toBe(200);
+        const row = report.body.data.rows[0];
+        expect([+row.opening_due,+row.amount_paid,+row.outstanding_amount]).toEqual([opening,paid,due]);
+      }
+    }
+    const exportResult = await inject({url:"/api/reports/group-surplus?format=csv&cycleId="+cycleId});
+    expect(exportResult.status).toBe(200);
+    expect(exportResult.body).toContain("penalties_assessed,penalties_paid");
+    expect(exportResult.body).not.toContain("penalties_collected");
+    // A partial payment is collected once. Only the unpaid remainder is resolved.
+    const fourth = await month(4);
+    for (const [status,amount,paid] of [["WAIVED",50,10],["CONVERTED_TO_LOAN",200,60],["REVERSED",50,0],["PARTIALLY_PAID",100,30]]) {
+      const type = await id("INSERT INTO penalty_types(cycle_id,code,name,amount) VALUES ($1,$2,'Fixture',50)",[cycleId,status]);
+      await db.query(`INSERT INTO penalties(cycle_id,cycle_month_id,cycle_member_id,penalty_type_id,status,amount_assessed,amount_paid)
+        VALUES ($1,$2,$3,$4,$5,$6,$7)`,[cycleId,fourth,cycleMemberId,type,status,amount,paid]);
+    }
+    for (const path of ["penalties?cycleId="+cycleId+"&","penalties/member/"+cycleMemberId+"?"]) {
+      const result = await inject({url:"/api/"+path+"limit=1"});
+      expect(result.body.data).toHaveLength(1);
+      const summary = result.body.summary;
+      expect([summary.total,+summary.assessed,+summary.paid,+summary.waived,+summary.converted,+summary.outstanding])
+        .toEqual([5,550,300,40,140,70]);
+    }
+    const dashboard = await inject({url:"/api/reports/dashboard?cycleId="+cycleId});
+    expect(+dashboard.body.data.totals.penalties).toBe(70);
+    const report = await inject({url:"/api/reports/center?report=penalties&cycleId="+cycleId+"&cycleMonthId="+fourth});
+    expect(report.body.data.totals).toMatchObject({assessed:350,paid:100,waived:40,converted:140,outstanding:70});
+    const statements = await inject({url:"/api/reports/center?report=member-statements&cycleId="+cycleId});
+    expect(+statements.body.data.rows[0].penalties_outstanding).toBe(70);
   } finally {
     mocks.query.mockReset();
     mocks.withTransaction.mockReset();

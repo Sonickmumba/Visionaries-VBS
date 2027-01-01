@@ -20,8 +20,18 @@ export const hasLiveAssessments = `EXISTS (
 )`;
 
 export async function guardExpenseChange(client, cycleId, cycleMonthId) {
-  if (!cycleMonthId || !cycleId) throw conflict("Cannot verify the expense period.");
-  await lockInterestCycle(client, cycleId);
+  return guardPoolCorrection(client, cycleId, cycleMonthId, "EXPENSE");
+}
+
+export async function guardPoolCorrection(client, cycleId, cycleMonthId, kind) {
+  if (!cycleMonthId || !cycleId) throw conflict("Cannot verify the " + kind.toLowerCase() + " period.");
+  if (kind === "RECEIPT") {
+    // Independent receipts can post together. Closing and corrections take
+    // the exclusive form of this lock and see all committed receipts.
+    await client.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('interest-cycle:' || lower($1::text), 0))", [cycleId]);
+  } else {
+    await lockInterestCycle(client, cycleId);
+  }
   const { rows } = await client.query(
     `SELECT cm.month_number FROM cycle_months cm
      LEFT JOIN common_interest_runs cir ON cir.cycle_month_id=cm.id
@@ -33,6 +43,6 @@ export async function guardExpenseChange(client, cycleId, cycleMonthId) {
   );
   if (rows.length) {
     throw conflict("A locked month or active common-interest assessment prevents this correction. Review the affected periods first.",
-      { code: "EXPENSE_PERIOD_PROTECTED", monthNumber: rows[0].month_number });
+      { code: kind + "_PERIOD_PROTECTED", monthNumber: rows[0].month_number });
   }
 }

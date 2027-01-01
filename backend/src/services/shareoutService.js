@@ -46,8 +46,11 @@ async function getCycle(db, cycleId) {
 async function getCycleMonths(db, cycleId) {
   const query = runQuery(db);
   const result = await query(
-    `SELECT cm.*, mcr.id AS monthly_closing_run_id
+    `SELECT cm.*, mcr.id AS monthly_closing_run_id,
+       CASE WHEN EXISTS (SELECT 1 FROM cycle_shareouts cs WHERE cs.cycle_id=$1 AND cs.status='POSTED')
+            THEN gsm.penalties_collected END AS posted_penalty_basis
      FROM cycle_months cm
+     LEFT JOIN group_surplus_months gsm ON gsm.cycle_month_id=cm.id
      LEFT JOIN cycle_month_summaries cms ON cms.cycle_month_id = cm.id
      LEFT JOIN monthly_closing_runs mcr ON mcr.id = cms.monthly_closing_run_id
      WHERE cm.cycle_id = $1
@@ -60,7 +63,14 @@ async function getCycleMonths(db, cycleId) {
 async function getSurplusCollections(db, cycleId) {
   const query = runQuery(db);
   const result = await query(
-    `WITH ledger AS (
+    `SELECT * FROM (WITH receipts AS (
+       SELECT t.cycle_month_id, t.cycle_member_id, p.cycle_month_id AS origin, t.amount
+       FROM ledger_transactions t JOIN penalties p ON p.id=t.source_id AND p.cycle_id=t.cycle_id
+         AND p.cycle_member_id=t.cycle_member_id
+       WHERE t.cycle_id=$1 AND t.transaction_type='PENALTY_PAYMENT' AND t.source_table='penalties'
+         AND t.cycle_month_id<>p.cycle_month_id AND NOT t.is_reversal
+         AND NOT EXISTS (SELECT FROM ledger_transactions rev WHERE rev.reversed_transaction_id=t.id)
+     ), ledger AS (
        SELECT lt.cycle_month_id, lt.cycle_member_id,
          SUM(lt.amount) FILTER (WHERE transaction_type='SOCIAL_FUND_PAYMENT') AS social,
          SUM(lt.amount) FILTER (WHERE transaction_type='MEMBERSHIP_FEE_PAYMENT') AS membership,
@@ -85,20 +95,29 @@ async function getSurplusCollections(db, cycleId) {
        FROM penalties WHERE cycle_id=$1 AND status<>'REVERSED'
        GROUP BY cycle_month_id,cycle_member_id
      )
+     , movements AS (
+       -- Reconcile the lifetime register against its assessment month.
+       -- Keep cash in the actual receipt month for the paid column.
+       SELECT cycle_month_id,cycle_member_id,sum(amount) AS adjustment FROM (
+         SELECT origin AS cycle_month_id,cycle_member_id,amount FROM receipts
+         UNION ALL SELECT cycle_month_id,cycle_member_id,-amount FROM receipts
+       ) changes GROUP BY cycle_month_id,cycle_member_id
+     )
      SELECT cycle_month_id, COALESCE(SUM(l.social),0) AS social_fund_collected,
        COALESCE(SUM(l.membership),0) AS membership_collected,
        COALESCE(SUM(l.expenses),0) AS net_posted_expenses,
        COALESCE(SUM(l.assessed),0) AS penalties_collected,
        COALESCE(SUM(l.paid),0) AS paid, COALESCE(SUM(l.converted),0) AS converted,
-       COALESCE(SUM(l.waived),0) AS waived, COALESCE(SUM(r.due),0) AS due,
+       COALESCE(SUM(r.waived),0) AS waived, COALESCE(SUM(r.due),0) AS due,
        COUNT(*) FILTER (WHERE COALESCE(l.assessed,0)<>COALESCE(r.assessed,0)
-         OR COALESCE(l.paid,0)<>COALESCE(r.paid,0)
+         OR COALESCE(l.paid,0)+COALESCE(m.adjustment,0)<>COALESCE(r.paid,0)
          OR COALESCE(l.converted,0)<>COALESCE(r.converted,0)
          OR COALESCE(l.waived,0)<>COALESCE(r.waived,0)
          OR COALESCE(r.assessed,0)<>COALESCE(r.paid,0)+COALESCE(r.converted,0)
               +COALESCE(r.waived,0)+COALESCE(r.due,0)) AS mismatches
      FROM ledger l FULL JOIN register r USING(cycle_month_id,cycle_member_id)
-     GROUP BY cycle_month_id`,
+     FULL JOIN movements m USING(cycle_month_id,cycle_member_id)
+     GROUP BY cycle_month_id) AS monthly_collections`,
     [cycleId]
   );
   return new Map(result.rows.map((row) => [row.cycle_month_id, row]));
@@ -120,12 +139,17 @@ export async function calculateGroupSurplusSchedule(db, { cycleId, calculatedBy 
   const rows = [];
   for (const month of months) {
     const collected = collections.get(month.id) || {};
+    // Assessment-month basis. Payments and conversions settle the original
+    // charge, and only the unpaid remainder of a partial waiver is excluded.
+    // Preserve the saved basis when viewing previously posted cycles.
+    const basis = month.posted_penalty_basis ?? decimal(collected.penalties_collected)
+      .minus(collected.waived ?? 0).toFixed();
     const calculated = calculateSurplusMonth({
       openingBalance,
       socialFundCollected: collected.social_fund_collected,
       membershipCollected: collected.membership_collected,
       netPostedExpenses: collected.net_posted_expenses,
-      penaltiesCollected: collected.penalties_collected,
+      penaltiesCollected: basis,
       interestRate: cycle.common_interest_rate,
       roundingPolicy,
     });
@@ -136,8 +160,8 @@ export async function calculateGroupSurplusSchedule(db, { cycleId, calculatedBy 
       month_number: month.month_number,
       interest_rate: cycle.common_interest_rate,
       ...calculated,
-      // The historical penaltiesCollected field holds assessments. Keep it
-      // unchanged for persisted schedules and expose explicit review fields.
+      // Legacy penaltiesCollected is the amount included in surplus, not receipts.
+      penaltyBasis: calculated.penaltiesCollected,
       penaltyReview: {
         assessed: decimal(collected.penalties_collected).toFixed(),
         paid: decimal(collected.paid).toFixed(),
@@ -196,6 +220,13 @@ export async function calculateGroupSurplusSchedule(db, { cycleId, calculatedBy 
     }
   }
 
+  // An unassigned or foreign month cannot appear in a cycle schedule. Keep
+  // its discrepancies visible even when there are no corresponding rows.
+  const scheduledMonths = new Set(months.map(month => month.id));
+  let unscheduledMismatches = 0;
+  for (const [monthId, collection] of collections) {
+    if (!scheduledMonths.has(monthId)) unscheduledMismatches += Number(collection.mismatches ?? 0);
+  }
   const deficits = rows.filter(row => decimal(row.exactClosing).lt(0));
   const warnings = [];
   if (deficits.length) {
@@ -216,14 +247,16 @@ export async function calculateGroupSurplusSchedule(db, { cycleId, calculatedBy 
       socialFundCollected: money(decimal(acc.socialFundCollected).plus(row.socialFundCollected), roundingPolicy),
       membershipCollected: money(decimal(acc.membershipCollected).plus(row.membershipCollected), roundingPolicy),
       netPostedExpenses: money(decimal(acc.netPostedExpenses).plus(row.netPostedExpenses), roundingPolicy),
+      penaltyBasis: money(decimal(acc.penaltyBasis).plus(row.penaltyBasis), roundingPolicy),
       penaltiesCollected: money(decimal(acc.penaltiesCollected).plus(row.penaltiesCollected), roundingPolicy),
       interestEarned: money(decimal(acc.exactInterest).plus(row.exactInterest), roundingPolicy),
       closingBalance: row.closingBalance,
     }), {
-      penaltyReview: { assessed:"0", paid:"0", converted:"0", waived:"0", due:"0", mismatches:0 },
+      penaltyReview: { assessed:"0", paid:"0", converted:"0", waived:"0", due:"0", mismatches:unscheduledMismatches },
       socialFundCollected: 0,
       membershipCollected: 0,
       netPostedExpenses: 0,
+      penaltyBasis: 0,
       penaltiesCollected: 0,
       exactClosing: "0",
       exactInterest: "0",
@@ -233,7 +266,14 @@ export async function calculateGroupSurplusSchedule(db, { cycleId, calculatedBy 
   };
 }
 
-export async function getShareoutReadiness(db, cycleId, reviewedLedger, entitlement) {
+export async function getShareoutReadiness(db, cycleId, reviewedLedger, entitlement, penaltyReview) {
+  // Preview already loaded the reconciliation. Standalone readiness uses
+  // one grouped read regardless of the number of members or months.
+  if (!penaltyReview) {
+    const collections = await getSurplusCollections(db, cycleId);
+    penaltyReview = { mismatches: 0 };
+    for (const row of collections.values()) penaltyReview.mismatches += Number(row.mismatches ?? 0);
+  }
   entitlement ??= classifyEntitlements(await getMemberShareoutInputs(db,cycleId),true).summary;
   const query = runQuery(db);
   const result = await query(
@@ -255,6 +295,9 @@ export async function getShareoutReadiness(db, cycleId, reviewedLedger, entitlem
   );
   const ledger = reviewedLedger ?? await reviewLedger(query, cycleId);
   const warnings = [];
+  if (penaltyReview.mismatches) {
+    warnings.push("Reconcile penalty register and ledger differences before posting share-out.");
+  }
   if (!entitlement.eligible) warnings.push("No active cycle participants are eligible for share-out.");
   if (entitlement.unresolved) warnings.push(`${entitlement.unresolved} excluded participant(s) have balances or contributions to review before posting.`);
   if (result.rows[0]?.pending_exits) warnings.push(`${result.rows[0].pending_exits} exit(s) pending settlement. Review before posting share-out.`);
@@ -346,7 +389,7 @@ export async function buildShareoutPreview(db, { cycleId, generatedBy = null, pe
       WHERE cm.cycle_id=$1 ORDER BY m.id FOR SHARE OF m`,[cycleId]);
   }
   const {members,summary} = classifyEntitlements(await getMemberShareoutInputs(db,cycleId));
-  const readiness = await getShareoutReadiness(db, cycleId, undefined, summary);
+  const readiness = await getShareoutReadiness(db, cycleId, undefined, summary, surplus.totals.penaltyReview);
   readiness.warnings.push(...surplus.warnings);
   if (forPosting && readiness.warnings.length) {
     throw conflict("Shareout cannot be posted until readiness issues are resolved: " + readiness.warnings.join(" "));

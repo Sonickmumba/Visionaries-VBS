@@ -17,6 +17,12 @@ export function errorHandler(error, req, res, next) {
   if (["one_disbursement_per_request", "one_reversal_per_transaction"].includes(error.constraint)) {
     return res.status(409).json({ error: "This transaction has already been processed." });
   }
+  if (error.code === "23505" && error.constraint === "one_current_penalty_assessment") {
+    return res.status(409).json({ error: "This penalty has already been assessed for the member and month." });
+  }
+  if (error.code === "23505" && error.constraint === "declarations_cycle_month_id_cycle_member_id_key") {
+    return res.status(409).json({ error: "A declaration already exists for this member and month. Refresh the queue." });
+  }
   if (error instanceof ZodError) {
     return res.status(400).json({
       error: "Validation failed",

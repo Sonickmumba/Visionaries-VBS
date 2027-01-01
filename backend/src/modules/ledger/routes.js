@@ -126,6 +126,7 @@ ledgerRouter.post("/:id/reverse", requireRole("ADMIN"), validate(z.object({
     const result = await financialWrite(req, res, async (client) => {
       const { original, reversal } = await reverseLedgerTransaction(client, {
         ledgerTransactionId: req.params.id,
+        req,
         reason: req.body.reason,
         postedBy: req.user.id,
       });

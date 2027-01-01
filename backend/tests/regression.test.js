@@ -185,6 +185,7 @@ describe("QA-004 backend regression suite", () => {
 
     const result = await reverseLedgerTransaction(client, {
       ledgerTransactionId: "ledger-1",
+      assessmentId: "penalty-1",
       reason: "Approved correction",
       postedBy: "admin-1",
     });
